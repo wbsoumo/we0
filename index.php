@@ -188,13 +188,23 @@ $defaultDomain = $rules['default_tracking_domain'] !== '' ? $rules['default_trac
                 </div>
                 <div class="card-body">
                     <form id="trafficRulesForm">
-                        <div class="mb-3">
-                            <label for="countryMode" class="form-label small fw-semibold">Country Traffic Policy</label>
-                            <select class="form-select form-select-sm" id="countryMode" name="country_mode">
-                                <option value="allow_all">Allow All Traffic (No Country Restrictions)</option>
-                                <option value="allowlist">Country Allowlist (Allow Selected Countries Only)</option>
-                                <option value="blocklist">Country Blocklist (Block Selected Countries)</option>
-                            </select>
+                        <div class="row g-2 mb-3">
+                            <div class="col-md-6">
+                                <label for="countryMode" class="form-label small fw-semibold">Country Traffic Policy</label>
+                                <select class="form-select form-select-sm" id="countryMode" name="country_mode">
+                                    <option value="allow_all">Allow All Countries</option>
+                                    <option value="allowlist">Country Allowlist (Selected Only)</option>
+                                    <option value="blocklist">Country Blocklist (Block Selected)</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="sourceMode" class="form-label small fw-semibold">Referrer / Source Policy</label>
+                                <select class="form-select form-select-sm" id="sourceMode" name="source_mode">
+                                    <option value="allow_all">Allow All Referral Sources</option>
+                                    <option value="google_or_gclid">Only Google Referer or gclid/wbraid/gbraid</option>
+                                    <option value="google_only">Only Google Referer (Strict)</option>
+                                </select>
+                            </div>
                         </div>
 
                         <div class="row g-2 mb-3" id="countryListsRow">

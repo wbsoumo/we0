@@ -194,6 +194,9 @@ $(function () {
         else if (r.country_mode === 'blocklist') tags.push('Blocklist');
         else tags.push('All Countries');
 
+        if (r.source_mode === 'google_or_gclid') tags.push('Google/gclid');
+        else if (r.source_mode === 'google_only') tags.push('Google Referer Only');
+
         if (r.bot_filtering) tags.push('Bot Filter');
         if (r.duplicate_filtering) tags.push('Dup Filter');
         if (r.rate_limiting) tags.push('Rate Limit');
@@ -206,6 +209,7 @@ $(function () {
             populateCountryDropdowns(res.countries || {});
             const r = res.rules || {};
             $('#countryMode').val(r.country_mode || 'allow_all');
+            $('#sourceMode').val(r.source_mode || 'allow_all');
             $('#countryAllowlist').val((r.country_allowlist || []).join(', '));
             $('#countryBlocklist').val((r.country_blocklist || []).join(', '));
             $('#ipWhitelist').val((r.ip_whitelist || []).join('\n'));
@@ -239,6 +243,7 @@ $(function () {
 
     $('#allowAllPresetBtn').on('click', function () {
         $('#countryMode').val('allow_all');
+        $('#sourceMode').val('allow_all');
         $('#countryAllowlist').val('');
         $('#countryBlocklist').val('');
         $('#ipBlacklist').val('');
@@ -255,6 +260,7 @@ $(function () {
         const payload = {
             action: 'rules_save',
             country_mode: $('#countryMode').val(),
+            source_mode: $('#sourceMode').val(),
             country_allowlist: $('#countryAllowlist').val(),
             country_blocklist: $('#countryBlocklist').val(),
             ip_whitelist: $('#ipWhitelist').val(),
@@ -273,6 +279,7 @@ $(function () {
                 showToast(res.message || 'Traffic rules saved.', 'success');
                 updateRulesBadge({
                     country_mode: payload.country_mode,
+                    source_mode: payload.source_mode,
                     bot_filtering: Boolean(payload.bot_filtering),
                     duplicate_filtering: Boolean(payload.duplicate_filtering),
                     rate_limiting: Boolean(payload.rate_limiting)

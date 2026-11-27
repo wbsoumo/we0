@@ -197,7 +197,8 @@ function evaluateTrafficRules(
     string $ipHash,
     string $countryCode,
     array $uaInfo,
-    array $rules
+    array $rules,
+    array $refInfo = []
 ): array {
     // 1. IP Whitelist always overrides blocks/filters
     if (!empty($rules['ip_whitelist']) && ipMatchesAnyRule($visitorIp, $rules['ip_whitelist'])) {
@@ -212,6 +213,19 @@ function evaluateTrafficRules(
     // 3. Bot Filtering
     if (!empty($rules['bot_filtering']) && !empty($uaInfo['is_bot'])) {
         return ['allowed' => false, 'reason' => 'Bot Traffic Filtered'];
+    }
+
+    // 4. Referrer / Source Policy
+    $sourceMode = (string) ($rules['source_mode'] ?? 'allow_all');
+    $trafficSource = (string) ($refInfo['traffic_source'] ?? 'Direct');
+    if ($sourceMode === 'google_only' && $trafficSource !== 'Google') {
+        return ['allowed' => false, 'reason' => 'Non-Google Referrer Blocked'];
+    }
+    if ($sourceMode === 'google_or_gclid') {
+        $hasGoogleClickId = !empty($_GET['gclid']) || !empty($_GET['wbraid']) || !empty($_GET['gbraid']);
+        if ($trafficSource !== 'Google' && !$hasGoogleClickId) {
+            return ['allowed' => false, 'reason' => 'Non-Google Source Blocked'];
+        }
     }
 
     // 4. Country Rules

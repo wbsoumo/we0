@@ -452,6 +452,7 @@ try {
                 'ok'        => true,
                 'rules'     => [
                     'country_mode'          => $rules['country_mode'],
+                    'source_mode'           => $rules['source_mode'],
                     'country_allowlist'     => $rules['country_allowlist'],
                     'country_blocklist'     => $rules['country_blocklist'],
                     'ip_whitelist'          => $rules['ip_whitelist'],
@@ -475,6 +476,11 @@ try {
             $countryMode = (string) ($_POST['country_mode'] ?? 'allow_all');
             if (!in_array($countryMode, ['allow_all', 'allowlist', 'blocklist'], true)) {
                 $countryMode = 'allow_all';
+            }
+
+            $sourceMode = (string) ($_POST['source_mode'] ?? 'allow_all');
+            if (!in_array($sourceMode, ['allow_all', 'google_or_gclid', 'google_only'], true)) {
+                $sourceMode = 'allow_all';
             }
 
             $validCodes = getIsoCountries();
@@ -502,6 +508,7 @@ try {
 
             $rules = loadTrafficRules();
             $rules['country_mode'] = $countryMode;
+            $rules['source_mode'] = $sourceMode;
             $rules['country_allowlist'] = $normalizeCountries($_POST['country_allowlist'] ?? []);
             $rules['country_blocklist'] = $normalizeCountries($_POST['country_blocklist'] ?? []);
             $rules['ip_whitelist'] = $normalizeIps($_POST['ip_whitelist'] ?? '', 'IP Whitelist');

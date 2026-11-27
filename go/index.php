@@ -75,7 +75,8 @@ $decision = evaluateTrafficRules(
     $ipHash,
     $geo['country'],
     $uaInfo,
-    $rules
+    $rules,
+    $refInfo
 );
 
 $clickStatus = $decision['allowed'] ? 'Valid' : 'Blocked';

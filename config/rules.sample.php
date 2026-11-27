@@ -5,7 +5,8 @@ if (!defined('APP_ROOT')) {
 }
 
 return [
-    'mode'                   => 'allow_all', // 'allow_all' or 'enforce_rules'
+    'country_mode'           => 'allow_all', // 'allow_all' | 'allowlist' | 'blocklist'
+    'source_mode'            => 'allow_all', // 'allow_all' | 'google_or_gclid' | 'google_only'
     'country_allowlist'      => [],
     'country_blocklist'      => [],
     'ip_whitelist'           => [],
