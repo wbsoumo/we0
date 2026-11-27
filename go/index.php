@@ -3,18 +3,12 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/includes/bootstrap.php';
 
-function renderNeutralPage(int $statusCode, string $title, string $message): never
+function renderErrorCode(int $statusCode): never
 {
     http_response_code($statusCode);
-    header('Content-Type: text/html; charset=utf-8');
+    header('Content-Type: text/plain; charset=utf-8');
     header('Cache-Control: no-store, no-cache, must-revalidate');
-    echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
-        . '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        . '<title>' . e($title) . '</title>'
-        . '<style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f8fafc;color:#1e293b;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;}'
-        . '.card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;max-width:440px;width:100%;padding:32px;text-align:center;box-shadow:0 4px 20px rgba(15,23,42,.06);}'
-        . 'h1{font-size:1.25rem;margin:0 0 8px;}p{color:#64748b;font-size:.95rem;margin:0;line-height:1.5;}</style>'
-        . '</head><body><div class="card"><h1>' . e($title) . '</h1><p>' . e($message) . '</p></div></body></html>';
+    echo (string) $statusCode;
     exit;
 }
 
@@ -28,12 +22,12 @@ if ($shortCode === '') {
 }
 
 if ($shortCode === '' || !preg_match('/^[A-Za-z0-9_-]{2,32}$/', $shortCode)) {
-    renderNeutralPage(404, 'Link Not Found', 'The requested tracking link is invalid or unavailable.');
+    renderErrorCode(404);
 }
 
 $pdo = getDbConnection();
 if ($pdo === null) {
-    renderNeutralPage(503, 'Service Unavailable', 'Tracking service is not configured yet.');
+    renderErrorCode(503);
 }
 
 $stmt = $pdo->prepare(
@@ -46,17 +40,17 @@ $stmt->execute([$shortCode]);
 $link = $stmt->fetch();
 
 if (!$link) {
-    renderNeutralPage(404, 'Link Not Found', 'The requested tracking link does not exist.');
+    renderErrorCode(404);
 }
 
 if (($link['status'] ?? '') !== 'active') {
-    renderNeutralPage(410, 'Link Unavailable', 'This tracking link is currently paused or inactive.');
+    renderErrorCode(410);
 }
 
 // Validate destination URL before doing anything
 $urlCheck = validateAffiliateUrl((string) $link['original_url']);
 if (!$urlCheck['ok']) {
-    renderNeutralPage(400, 'Invalid Destination', 'The destination URL for this link is invalid.');
+    renderErrorCode(400);
 }
 
 $rules = loadTrafficRules();
@@ -106,7 +100,7 @@ try {
 }
 
 if (!$decision['allowed']) {
-    renderNeutralPage(403, 'Access Restricted', 'Access to this link is restricted by the traffic policy.');
+    renderErrorCode(403);
 }
 
 $appendUtms = !empty($rules['append_utm_links'][$shortCode]);
