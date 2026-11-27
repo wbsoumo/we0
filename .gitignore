@@ -1,0 +1,7 @@
+config/.app_secret
+config/rules.php
+data/geo_cache.json
+data/*.mmdb
+vendor/
+.DS_Store
+*.log
