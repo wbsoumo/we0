@@ -50,7 +50,7 @@ class _WithdrawalRequestSheetState extends State<WithdrawalRequestSheet> {
   @override
   Widget build(BuildContext context) {
     final avail = widget.store.walletSummary?.availableBalance ?? 0.0;
-    return Padding(
+    return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(context).viewInsets.bottom + 24),
       child: Column(
         mainAxisSize: MainAxisSize.min,

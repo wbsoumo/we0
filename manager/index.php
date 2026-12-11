@@ -188,11 +188,11 @@ if ($basePath === '.' || $basePath === '/') {
                         <!-- Processing Status Controls -->
                         <h6 class="small fw-bold text-uppercase text-muted mb-2">Processing Status</h6>
                         <div class="d-flex flex-wrap gap-2 mb-3">
-                            <button class="btn btn-sm btn-outline-primary btn-proc-status" data-status="Processing">Processing</button>
-                            <button class="btn btn-sm btn-outline-warning btn-proc-status" data-status="In Review">In Review</button>
-                            <button class="btn btn-sm btn-gradient-emerald btn-proc-status" data-status="Completed">Completed</button>
-                            <button class="btn btn-sm btn-outline-danger btn-proc-status" data-status="Rejected">Rejected</button>
-                            <button class="btn btn-sm btn-outline-secondary btn-proc-status" data-status="Queued">Release to Queue</button>
+                            <button type="button" class="btn btn-sm btn-outline-primary btn-proc-status" data-status="Processing">Processing</button>
+                            <button type="button" class="btn btn-sm btn-outline-warning btn-proc-status" data-status="In Review">In Review</button>
+                            <button type="button" class="btn btn-sm btn-gradient-emerald btn-proc-status" data-status="Completed">Completed</button>
+                            <button type="button" class="btn btn-sm btn-outline-danger btn-proc-status" data-status="Rejected">Rejected</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary btn-proc-status" data-status="Queued">Release to Queue</button>
                         </div>
                     </div>
 

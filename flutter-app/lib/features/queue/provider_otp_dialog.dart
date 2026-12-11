@@ -54,10 +54,11 @@ class _ProviderOtpDialogState extends State<ProviderOtpDialog> {
     return AlertDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       title: const Text('Provider OTP Verification', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
           Text(
             '${widget.application.appUid} • ${widget.application.customerName}',
             style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
@@ -82,7 +83,8 @@ class _ProviderOtpDialogState extends State<ProviderOtpDialog> {
             const SizedBox(height: 8),
             Text(_error!, style: const TextStyle(color: AppColors.rose, fontSize: 12.5)),
           ],
-        ],
+          ],
+        ),
       ),
       actions: [
         TextButton(onPressed: _submitting ? null : () => Navigator.of(context).pop(), child: const Text('Cancel')),

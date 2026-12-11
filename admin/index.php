@@ -351,13 +351,12 @@ if ($basePath === '.' || $basePath === '/') {
 <!-- Dynamic Campaign Builder Modal -->
 <div class="modal fade" id="campaignModal" tabindex="-1">
     <div class="modal-dialog modal-xl modal-dialog-scrollable">
-        <div class="modal-content">
+        <form id="campaignForm" class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title fw-bold" id="campaignModalTitle">Campaign Builder</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
-            <form id="campaignForm">
-                <div class="modal-body">
+            <div class="modal-body">
                     <input type="hidden" id="campId" value="0">
                     <div class="row g-3 mb-3">
                         <div class="col-md-5"><label class="form-label small fw-semibold">Campaign Name *</label><input class="form-control form-control-sm" id="campTitle" required></div>
@@ -406,32 +405,29 @@ if ($basePath === '.' || $basePath === '/') {
                     <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
                     <button type="submit" class="btn btn-sm btn-gradient-primary">Save Campaign</button>
                 </div>
-            </form>
-        </div>
+        </form>
     </div>
 </div>
 
 <!-- User Modal -->
 <div class="modal fade" id="userModal" tabindex="-1">
-    <div class="modal-dialog">
-        <div class="modal-content">
+    <div class="modal-dialog modal-dialog-scrollable">
+        <form id="userForm" class="modal-content">
             <div class="modal-header"><h5 class="modal-title fw-bold" id="userModalTitle">User</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
-            <form id="userForm">
-                <div class="modal-body vstack gap-2">
-                    <input type="hidden" id="usrId" value="0">
-                    <div><label class="form-label small fw-semibold">Role</label><select class="form-select form-select-sm" id="usrRole"><option value="field_agent">Field Agent</option><option value="backend_manager">Backend Manager</option><option value="super_admin">Super Admin</option></select></div>
-                    <div><label class="form-label small fw-semibold">Full Name *</label><input class="form-control form-control-sm" id="usrName" required></div>
-                    <div><label class="form-label small fw-semibold">Mobile *</label><input class="form-control form-control-sm" id="usrMobile" required></div>
-                    <div><label class="form-label small fw-semibold">Email</label><input type="email" class="form-control form-control-sm" id="usrEmail"></div>
-                    <div><label class="form-label small fw-semibold">Password (leave blank to keep)</label><input type="password" class="form-control form-control-sm" id="usrPassword"></div>
-                    <div><label class="form-label small fw-semibold">Status</label><select class="form-select form-select-sm" id="usrStatus"><option value="active">Active</option><option value="inactive">Inactive</option><option value="suspended">Suspended</option></select></div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-sm btn-gradient-primary">Save User</button>
-                </div>
-            </form>
-        </div>
+            <div class="modal-body vstack gap-2">
+                <input type="hidden" id="usrId" value="0">
+                <div><label class="form-label small fw-semibold">Role</label><select class="form-select form-select-sm" id="usrRole"><option value="field_agent">Field Agent</option><option value="backend_manager">Backend Manager</option><option value="super_admin">Super Admin</option></select></div>
+                <div><label class="form-label small fw-semibold">Full Name *</label><input class="form-control form-control-sm" id="usrName" required></div>
+                <div><label class="form-label small fw-semibold">Mobile *</label><input class="form-control form-control-sm" id="usrMobile" required></div>
+                <div><label class="form-label small fw-semibold">Email</label><input type="email" class="form-control form-control-sm" id="usrEmail"></div>
+                <div><label class="form-label small fw-semibold">Password (leave blank to keep)</label><input type="password" class="form-control form-control-sm" id="usrPassword"></div>
+                <div><label class="form-label small fw-semibold">Status</label><select class="form-select form-select-sm" id="usrStatus"><option value="active">Active</option><option value="inactive">Inactive</option><option value="suspended">Suspended</option></select></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-sm btn-gradient-primary">Save User</button>
+            </div>
+        </form>
     </div>
 </div>
 
@@ -447,12 +443,12 @@ if ($basePath === '.' || $basePath === '/') {
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body" id="appModalBody"></div>
-            <div class="modal-footer justify-content-between">
-                <input type="text" class="form-control form-control-sm w-50" id="adminDecisionNote" placeholder="Decision note (optional)">
+            <div class="modal-footer flex-wrap justify-content-between gap-2">
+                <input type="text" class="form-control form-control-sm flex-grow-1" style="min-width:180px;" id="adminDecisionNote" placeholder="Decision note (optional)">
                 <div class="d-flex gap-2">
-                    <button class="btn btn-sm btn-warning" id="btnAdminReview">In Review</button>
-                    <button class="btn btn-sm btn-danger" id="btnAdminReject">Reject</button>
-                    <button class="btn btn-sm btn-gradient-emerald" id="btnAdminApprove">Approve &amp; Credit</button>
+                    <button type="button" class="btn btn-sm btn-warning" id="btnAdminReview">In Review</button>
+                    <button type="button" class="btn btn-sm btn-danger" id="btnAdminReject">Reject</button>
+                    <button type="button" class="btn btn-sm btn-gradient-emerald" id="btnAdminApprove">Approve &amp; Credit</button>
                 </div>
             </div>
         </div>

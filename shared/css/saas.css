@@ -157,6 +157,16 @@ body.saas-bg {
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+.modal-dialog-scrollable .modal-content {
+    max-height: calc(100vh - 2rem);
+    overflow: hidden;
+}
+
+.modal-dialog-scrollable .modal-body {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
 @media (max-width: 991.98px) {
     .glass-sidebar {
         position: fixed;
