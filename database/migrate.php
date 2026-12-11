@@ -115,7 +115,18 @@ function runDatabaseMigrations(PDO $pdo): array
         $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['003_campaign_visibility_chat']);
     }
 
-    return ['executed_statements' => $totalExecuted, 'version' => '003_campaign_visibility_chat'];
+    // Migration 004: WhatsApp-style Chat Read Receipts (delivered_at, read_at, read_by)
+    $check004 = $pdo->prepare('SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1');
+    $check004->execute(['004_chat_read_receipts']);
+    if ($check004->fetchColumn() === false) {
+        ensureColumnExists($pdo, 'application_notes', 'delivered_at', 'DATETIME NULL DEFAULT CURRENT_TIMESTAMP AFTER `note`');
+        ensureColumnExists($pdo, 'application_notes', 'read_at', 'DATETIME NULL DEFAULT NULL AFTER `delivered_at`');
+        ensureColumnExists($pdo, 'application_notes', 'read_by', 'BIGINT UNSIGNED NULL DEFAULT NULL AFTER `read_at`');
+        ensureIndexExists($pdo, 'application_notes', 'idx_notes_unread', 'KEY `idx_notes_unread` (`application_id`, `is_internal`, `read_at`)');
+        $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['004_chat_read_receipts']);
+    }
+
+    return ['executed_statements' => $totalExecuted, 'version' => '004_chat_read_receipts'];
 }
 
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {

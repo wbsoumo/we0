@@ -266,8 +266,8 @@ class AgentStore extends ChangeNotifier {
     return status;
   }
 
-  Future<ApplicationRecord> fetchApplicationDetail(int appId) async {
-    final detail = await repository.fetchApplicationDetail(appId);
+  Future<ApplicationRecord> fetchApplicationDetail(int appId, {bool markRead = false}) async {
+    final detail = await repository.fetchApplicationDetail(appId, markRead: markRead);
     final idx = applications.indexWhere((a) => a.id == appId);
     if (idx != -1) {
       applications = [

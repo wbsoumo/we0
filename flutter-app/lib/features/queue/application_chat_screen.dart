@@ -34,7 +34,7 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
     _record = widget.application;
     _refresh();
     if (!widget.store.previewMode) {
-      _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) => _refresh());
+      _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) => _refresh());
     }
   }
 
@@ -48,7 +48,7 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
 
   Future<void> _refresh() async {
     try {
-      final latest = await widget.store.fetchApplicationDetail(_record.id);
+      final latest = await widget.store.fetchApplicationDetail(_record.id, markRead: true);
       if (mounted) {
         setState(() => _record = latest);
       }
@@ -240,14 +240,31 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
                                     ),
                                   ),
                                   const SizedBox(height: 4),
-                                  Text(
-                                    m.createdAt,
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      color: mine
-                                          ? Colors.white.withValues(alpha: 0.7)
-                                          : AppColors.textMuted,
-                                    ),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        m.createdAt.length >= 16
+                                            ? m.createdAt.substring(11, 16)
+                                            : m.createdAt,
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          color: mine
+                                              ? Colors.white.withValues(alpha: 0.72)
+                                              : AppColors.textMuted,
+                                        ),
+                                      ),
+                                      if (mine) ...[
+                                        const SizedBox(width: 4),
+                                        Icon(
+                                          Icons.done_all_rounded,
+                                          size: 15,
+                                          color: m.isRead
+                                              ? const Color(0xFF38BDF8)
+                                              : Colors.white.withValues(alpha: 0.75),
+                                        ),
+                                      ],
+                                    ],
                                   ),
                                 ],
                               ),

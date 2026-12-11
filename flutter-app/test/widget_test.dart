@@ -201,5 +201,27 @@ void main() {
     });
     expect(w.id, 99);
     expect(w.amount, 120.75);
+
+    final unreadNote = ApplicationChatNote.fromJson({
+      'id': '7',
+      'user_id': '3',
+      'author_name': 'Agent One',
+      'author_role': 'field_agent',
+      'note': 'Submitted docs',
+      'created_at': '2026-12-11 10:15:00',
+      'read_at': null,
+    });
+    expect(unreadNote.isRead, isFalse);
+
+    final readNote = ApplicationChatNote.fromJson({
+      'id': '8',
+      'user_id': '3',
+      'author_name': 'Agent One',
+      'author_role': 'field_agent',
+      'note': 'Ready for call',
+      'created_at': '2026-12-11 10:16:00',
+      'read_at': '2026-12-11 10:16:04',
+    });
+    expect(readNote.isRead, isTrue);
   });
 }

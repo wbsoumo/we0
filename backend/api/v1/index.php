@@ -348,7 +348,14 @@ try {
 
         if ($method === 'GET' && $idSeg !== null) {
             $user = Security::requireAuth();
-            Response::success(['application' => ProcessingEngine::getApplicationDetail($idSeg, $user)]);
+            Response::success([
+                'application' => ProcessingEngine::getApplicationDetail($idSeg, $user, !empty($_GET['mark_read'])),
+            ]);
+        }
+
+        if ($method === 'POST' && $idSeg !== null && ($segments[2] ?? '') === 'chat' && ($segments[3] ?? '') === 'read') {
+            $user = Security::requireAuth();
+            Response::success(['application' => ProcessingEngine::markChatRead($idSeg, $user)], 'Chat marked read.');
         }
 
         if ($method === 'POST' && $idSeg !== null && $subAction === 'status') {

@@ -227,9 +227,13 @@ CREATE TABLE IF NOT EXISTS `application_notes` (
     `user_id` BIGINT UNSIGNED NOT NULL,
     `is_internal` TINYINT(1) NOT NULL DEFAULT 1,
     `note` TEXT NOT NULL,
+    `delivered_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
+    `read_at` DATETIME DEFAULT NULL,
+    `read_by` BIGINT UNSIGNED DEFAULT NULL,
     `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
     KEY `idx_notes_app` (`application_id`, `created_at`),
+    KEY `idx_notes_unread` (`application_id`, `is_internal`, `read_at`),
     CONSTRAINT `fk_notes_app` FOREIGN KEY (`application_id`) REFERENCES `applications` (`id`) ON DELETE CASCADE,
     CONSTRAINT `fk_notes_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

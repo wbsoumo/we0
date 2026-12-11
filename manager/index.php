@@ -52,6 +52,7 @@ if ($basePath === '.' || $basePath === '/') {
         <ul class="nav nav-pills flex-column gap-1 mb-auto" id="managerNav">
             <li><a href="#queue" class="nav-link active" data-tab="queue"><i class="bi bi-layers"></i>Live Queue</a></li>
             <li><a href="#mine" class="nav-link" data-tab="mine"><i class="bi bi-briefcase"></i>My Applications</a></li>
+            <li class="d-none" id="mgrWorkspaceNavItem"><a href="#workspace" class="nav-link" data-tab="workspace"><i class="bi bi-chat-square-text"></i>Active Workspace</a></li>
             <li><a href="#campaigns" class="nav-link" data-tab="campaigns"><i class="bi bi-megaphone"></i>Live Campaigns</a></li>
             <li><a href="#notifications" class="nav-link" data-tab="notifications"><i class="bi bi-bell"></i>Notifications</a></li>
         </ul>
@@ -146,78 +147,117 @@ if ($basePath === '.' || $basePath === '/') {
                 <ul class="list-group list-group-flush small" id="mgrNotifsList"></ul>
             </div>
         </section>
+
+        <!-- TAB: DEDICATED APPLICATION PROCESSING WORKSPACE -->
+        <section class="mgr-tab d-none" id="tab-workspace">
+            <div class="glass-card p-3 mb-3">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div class="d-flex align-items-center gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="wsBackBtn"><i class="bi bi-arrow-left me-1"></i>Back</button>
+                        <div>
+                            <div class="fw-bold" id="procTitle">Application Workspace</div>
+                            <div class="small text-muted" id="procSub">-</div>
+                        </div>
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <span class="badge text-bg-light border mono" id="wsLockBadge">-</span>
+                        <span id="procStatusBadge"></span>
+                    </div>
+                </div>
+                <div class="d-flex flex-wrap gap-2 mt-3 pt-2 border-top">
+                    <button type="button" class="btn btn-sm btn-outline-primary btn-proc-status" data-status="Processing">Processing</button>
+                    <button type="button" class="btn btn-sm btn-outline-warning btn-proc-status" data-status="In Review">In Review</button>
+                    <button type="button" class="btn btn-sm btn-gradient-emerald btn-proc-status" data-status="Completed">Completed</button>
+                    <button type="button" class="btn btn-sm btn-outline-danger btn-proc-status" data-status="Rejected">Rejected</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary btn-proc-status" data-status="Queued">Release to Queue</button>
+                </div>
+            </div>
+
+            <div class="row g-3">
+                <!-- LEFT SIDEBAR: CUSTOMER DETAILS, DOCUMENTS & OTP -->
+                <div class="col-lg-5 col-xl-4">
+                    <div class="glass-card p-3 mb-3">
+                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Customer &amp; Form Sidebar</h6>
+                        <div class="p-2 rounded border bg-white mb-3">
+                            <div class="fw-bold" id="procCustomerName">-</div>
+                            <div class="small text-muted mono" id="procCustomerMeta">-</div>
+                        </div>
+                        <div class="row g-2 mb-3" id="procDynamicFields"></div>
+
+                        <h6 class="small fw-bold text-uppercase text-muted mb-2"><i class="bi bi-folder2-open me-1"></i>Documents</h6>
+                        <div class="row g-2" id="wsDocsSidebar"></div>
+                    </div>
+
+                    <!-- Provider OTP Verification -->
+                    <div id="procOtpCard" class="glass-card p-3 mb-3 d-none">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <h6 class="small fw-bold mb-0"><i class="bi bi-shield-check text-primary me-1"></i>Official Provider OTP</h6>
+                            <span id="procOtpStatusBadge"></span>
+                        </div>
+                        <div class="d-grid gap-2">
+                            <button type="button" class="btn btn-sm btn-gradient-primary" id="btnInitiateOtp">Initiate Provider OTP</button>
+                            <div class="input-group input-group-sm">
+                                <input type="text" class="form-control mono" id="providerOtpInput" placeholder="Enter OTP">
+                                <button type="button" class="btn btn-outline-success" id="btnConfirmOtp">Verify</button>
+                            </div>
+                        </div>
+                        <div id="sandboxOtpAlert" class="small text-primary mt-2 d-none"></div>
+                    </div>
+
+                    <!-- Internal Remarks & Timeline -->
+                    <div class="glass-card p-3">
+                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Internal Manager Remarks</h6>
+                        <form id="wsInternalNoteForm" class="input-group input-group-sm mb-2">
+                            <input class="form-control" id="wsInternalNoteInput" placeholder="Private internal remark..." required>
+                            <button class="btn btn-outline-secondary" type="submit">Add</button>
+                        </form>
+                        <ul class="list-group list-group-flush small mb-3" id="wsInternalNotesList" style="max-height:130px;overflow-y:auto;"></ul>
+
+                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Status Timeline</h6>
+                        <ul class="list-group list-group-flush small" id="procHistoryList" style="max-height:170px;overflow-y:auto;"></ul>
+                    </div>
+                </div>
+
+                <!-- RIGHT SIDE: WHATSAPP-STYLE LIVE AGENT CHAT -->
+                <div class="col-lg-7 col-xl-8">
+                    <div class="glass-card p-3 h-100 d-flex flex-column">
+                        <div class="d-flex justify-content-between align-items-center pb-2 mb-2 border-bottom">
+                            <div class="d-flex align-items-center gap-2">
+                                <div class="kpi-icon kpi-emerald" style="width:36px;height:36px;"><i class="bi bi-whatsapp"></i></div>
+                                <div>
+                                    <div class="fw-bold small" id="wsChatAgentName">Field Agent</div>
+                                    <div class="text-muted" style="font-size:0.75rem;" id="wsChatAgentMeta">Live Chat • Auto-refresh 2s</div>
+                                </div>
+                            </div>
+                            <span class="badge text-bg-light border"><i class="bi bi-check2-all text-primary me-1"></i>Read Receipts On</span>
+                        </div>
+
+                        <div class="wa-chat-canvas flex-grow-1 mb-3" id="wsChatMessages"></div>
+
+                        <form id="procNoteForm" class="d-flex gap-2">
+                            <input class="form-control" id="procNoteInput" placeholder="Type message to field agent..." autocomplete="off" required>
+                            <button class="btn btn-gradient-emerald px-4" type="submit"><i class="bi bi-send-fill me-1"></i>Send</button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </section>
     </div>
 </div>
 
-<!-- Processing Workspace Modal -->
-<div class="modal fade" id="processModal" tabindex="-1">
-    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+<!-- Lightbox Preview Modal for Sidebar Documents -->
+<div class="modal fade" id="docPreviewModal" tabindex="-1">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header">
-                <div>
-                    <h5 class="modal-title fw-bold mb-0" id="procTitle">Application Workspace</h5>
-                    <small class="text-muted" id="procSub"></small>
-                </div>
+                <h6 class="modal-title fw-bold mb-0" id="docModalTitle">Document</h6>
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
-            <div class="modal-body">
-                <div class="row g-4">
-                    <div class="col-lg-7">
-                        <div class="p-3 rounded border bg-light mb-3 d-flex justify-content-between align-items-center">
-                            <div>
-                                <div class="fw-bold" id="procCustomerName">-</div>
-                                <div class="small text-muted mono" id="procCustomerMeta">-</div>
-                            </div>
-                            <div id="procStatusBadge"></div>
-                        </div>
-
-                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Customer &amp; Dynamic Fields</h6>
-                        <div class="row g-2 mb-4" id="procDynamicFields"></div>
-
-                        <!-- Provider OTP Panel -->
-                        <div id="procOtpCard" class="p-3 rounded border bg-white mb-4 d-none">
-                            <div class="d-flex justify-content-between align-items-center mb-2">
-                                <h6 class="small fw-bold mb-0"><i class="bi bi-shield-check text-primary me-1"></i>Official Provider OTP Verification</h6>
-                                <span id="procOtpStatusBadge"></span>
-                            </div>
-                            <div class="d-flex flex-wrap gap-2 align-items-center">
-                                <button type="button" class="btn btn-sm btn-gradient-primary" id="btnInitiateOtp">Initiate Provider OTP</button>
-                                <div class="input-group input-group-sm" style="max-width:260px;">
-                                    <input type="text" class="form-control mono" id="providerOtpInput" placeholder="Enter OTP">
-                                    <button type="button" class="btn btn-outline-success" id="btnConfirmOtp">Verify OTP</button>
-                                </div>
-                            </div>
-                            <div id="sandboxOtpAlert" class="small text-primary mt-2 d-none"></div>
-                        </div>
-
-                        <!-- Processing Status Controls -->
-                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Processing Status</h6>
-                        <div class="d-flex flex-wrap gap-2 mb-3">
-                            <button type="button" class="btn btn-sm btn-outline-primary btn-proc-status" data-status="Processing">Processing</button>
-                            <button type="button" class="btn btn-sm btn-outline-warning btn-proc-status" data-status="In Review">In Review</button>
-                            <button type="button" class="btn btn-sm btn-gradient-emerald btn-proc-status" data-status="Completed">Completed</button>
-                            <button type="button" class="btn btn-sm btn-outline-danger btn-proc-status" data-status="Rejected">Rejected</button>
-                            <button type="button" class="btn btn-sm btn-outline-secondary btn-proc-status" data-status="Queued">Release to Queue</button>
-                        </div>
-                    </div>
-
-                    <div class="col-lg-5">
-                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Agent Chat &amp; Internal Notes</h6>
-                        <form id="procNoteForm" class="mb-3">
-                            <div class="input-group input-group-sm mb-2">
-                                <input class="form-control" id="procNoteInput" placeholder="Message agent or add internal note..." required>
-                                <button class="btn btn-primary" type="submit">Send</button>
-                            </div>
-                            <select class="form-select form-select-sm" id="procNoteVisibility">
-                                <option value="0" selected>Send to Field Agent (Chat)</option>
-                                <option value="1">Internal Remark Only (Hidden from Agent)</option>
-                            </select>
-                        </form>
-                        <ul class="list-group list-group-flush small mb-4" id="procNotesList" style="max-height:190px;overflow-y:auto;"></ul>
-
-                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Activity Timeline</h6>
-                        <ul class="list-group list-group-flush small" id="procHistoryList" style="max-height:200px;overflow-y:auto;"></ul>
-                    </div>
+            <div class="modal-body text-center bg-light">
+                <img id="docModalImg" src="" alt="Document" class="img-fluid rounded d-none" style="max-height:70vh;">
+                <div id="docModalPdfNotice" class="py-4 d-none">
+                    <p class="small text-muted mb-2">PDF or non-image file.</p>
+                    <a id="docModalOpenLink" href="#" target="_blank" class="btn btn-sm btn-primary">Open File in New Tab</a>
                 </div>
             </div>
         </div>

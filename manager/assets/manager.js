@@ -8,10 +8,11 @@ $(function () {
     let heartbeatTimer = null;
     let pollMs = 3000;
     let lastSyncToken = '';
+    let lastChatSyncToken = '';
     let activeAppId = 0;
     let activeLockVersion = 0;
 
-    const processModal = new bootstrap.Modal('#processModal');
+    const docPreviewModal = new bootstrap.Modal('#docPreviewModal');
 
     function checkAuth() {
         PF.api('GET', 'auth/me').done(res => {
@@ -52,17 +53,27 @@ $(function () {
     $('#managerLogoutBtn').on('click', () => PF.api('POST', 'auth/logout', {}).always(() => location.reload()));
     $('#mobileSidebarBtn').on('click', () => $('#managerSidebar').toggleClass('open'));
 
+    function switchManagerTab(tab) {
+        currentTab = tab;
+        $('#managerNav a').removeClass('active');
+        $(`#managerNav a[data-tab="${tab}"]`).addClass('active');
+        $('.mgr-tab').addClass('d-none');
+        $(`#tab-${tab}`).removeClass('d-none');
+        $('#pageHeading').text($(`#managerNav a[data-tab="${tab}"]`).text().trim() || 'Workspace');
+        $('#managerSidebar').removeClass('open');
+        if (tab === 'workspace') {
+            pollMs = 2000;
+        } else {
+            loadAll();
+        }
+    }
+
     $('#managerNav a').on('click', function (e) {
         e.preventDefault();
-        currentTab = $(this).data('tab');
-        $('#managerNav a').removeClass('active');
-        $(this).addClass('active');
-        $('.mgr-tab').addClass('d-none');
-        $(`#tab-${currentTab}`).removeClass('d-none');
-        $('#pageHeading').text($(this).text().trim());
-        $('#managerSidebar').removeClass('open');
-        loadAll();
+        switchManagerTab($(this).data('tab'));
     });
+
+    $('#wsBackBtn').on('click', () => switchManagerTab('queue'));
 
     function loadAll() {
         loadDashboard();
@@ -70,6 +81,7 @@ $(function () {
         if (currentTab === 'mine') loadMyApplications();
         if (currentTab === 'campaigns') loadCampaigns();
         if (currentTab === 'notifications') loadNotifications();
+        if (currentTab === 'workspace' && activeAppId > 0) refreshWorkspace();
     }
 
     $('#refreshBtn').on('click', loadAll);
@@ -98,11 +110,15 @@ $(function () {
     function scheduleNextPoll() {
         if (pollTimer) clearTimeout(pollTimer);
         pollTimer = setTimeout(() => {
-            loadDashboard();
-            if (currentTab === 'queue') loadQueue(true);
-            if (currentTab === 'mine') loadMyApplications();
+            if (currentTab === 'workspace' && activeAppId > 0) {
+                refreshWorkspace(true);
+            } else {
+                loadDashboard();
+                if (currentTab === 'queue') loadQueue(true);
+                if (currentTab === 'mine') loadMyApplications();
+            }
             scheduleNextPoll();
-        }, pollMs);
+        }, currentTab === 'workspace' ? 2000 : pollMs);
     }
 
     function startPolling() {
@@ -251,12 +267,47 @@ $(function () {
     function renderWorkspace(a) {
         activeAppId = a.id;
         activeLockVersion = Number(a.lock_version || 1);
+        lastChatSyncToken = a.chat_sync_token || '';
+        $('#mgrWorkspaceNavItem').removeClass('d-none');
         $('#procTitle').text(`${a.app_uid} • ${a.campaign_title}`);
         $('#procSub').text(`Agent: ${a.agent_name} (${a.agent_mobile})`);
+        $('#wsChatAgentName').text(a.agent_name || 'Field Agent');
+        $('#wsChatAgentMeta').text(`${a.agent_mobile || ''} • Live Chat (2s Sync)`);
+        $('#wsLockBadge').text(a.lock_remaining_sec > 0 ? `Lock: ${a.lock_remaining_sec}s` : (a.manager_name ? `Mgr: ${a.manager_name}` : 'Unlocked'));
         $('#procCustomerName').text(a.customer_name);
         $('#procCustomerMeta').text(`${a.customer_mobile}${a.customer_email ? ' • ' + a.customer_email : ''}`);
         $('#procStatusBadge').html(PF.statusBadge(a.status));
-        $('#procDynamicFields').html(PF.renderDynamicFormValues(a.fields, a.form_data, a.documents, PF.apiBase + '/documents'));
+
+        const nonFileFields = (a.fields || []).filter(f => f.field_type !== 'file');
+        $('#procDynamicFields').html(nonFileFields.length
+            ? nonFileFields.map(f => `
+                <div class="col-12">
+                    <div class="p-2 rounded border bg-white small d-flex justify-content-between">
+                        <span class="text-muted">${PF.esc(f.label)}</span>
+                        <span class="fw-semibold text-end">${PF.esc((a.form_data || {})[f.field_key] ?? '-')}</span>
+                    </div>
+                </div>`).join('')
+            : '<div class="col-12 small text-muted">No extra text fields.</div>');
+
+        const docs = a.documents || [];
+        $('#wsDocsSidebar').html(docs.length
+            ? docs.map(d => {
+                const url = `${PF.apiBase}/documents/${d.id}`;
+                const isImg = (d.mime_type || '').startsWith('image/');
+                return `
+                    <div class="col-6">
+                        <div class="doc-preview-tile text-center">
+                            <a href="#" class="btn-doc-preview text-decoration-none" data-url="${PF.esc(url)}" data-name="${PF.esc(d.original_name)}" data-img="${isImg ? '1' : '0'}">
+                                ${isImg
+                                    ? `<img src="${PF.esc(url)}" class="img-fluid rounded mb-1" style="height:78px;width:100%;object-fit:cover;">`
+                                    : `<div class="py-3 text-primary"><i class="bi bi-file-earmark-pdf fs-3"></i></div>`}
+                                <div class="small fw-semibold text-truncate text-dark">${PF.esc(d.field_key)}</div>
+                                <div class="text-muted text-truncate" style="font-size:0.7rem;">${PF.esc(d.original_name)}</div>
+                            </a>
+                        </div>
+                    </div>`;
+            }).join('')
+            : '<div class="col-12 small text-muted">No documents uploaded.</div>');
 
         if (a.provider_otp_enabled) {
             $('#procOtpCard').removeClass('d-none');
@@ -270,17 +321,42 @@ $(function () {
             $('#procOtpCard').addClass('d-none');
         }
 
-        $('#procNotesList').html((a.notes || []).map(n => {
-            const isPub = Number(n.is_internal) === 0;
-            const badge = isPub
-                ? '<span class="badge text-bg-info ms-1">Agent Chat</span>'
-                : '<span class="badge text-bg-secondary ms-1">Internal</span>';
-            return `
-            <li class="list-group-item px-1 ${isPub ? 'bg-info bg-opacity-10 rounded mb-1' : ''}">
-                <div class="d-flex justify-content-between"><strong>${PF.esc(n.author_name)} ${badge}</strong><span class="text-muted">${PF.esc(n.created_at)}</span></div>
+        const allNotes = a.notes || [];
+        const publicChat = allNotes.filter(n => Number(n.is_internal) === 0).slice().reverse();
+        const internalNotes = allNotes.filter(n => Number(n.is_internal) === 1);
+
+        const chatEl = document.getElementById('wsChatMessages');
+        const wasAtBottom = chatEl ? (chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 60) : true;
+
+        $('#wsChatMessages').html(publicChat.length
+            ? publicChat.map(n => {
+                const isMine = n.author_role !== 'field_agent';
+                const tick = isMine
+                    ? (n.read_at
+                        ? '<i class="bi bi-check2-all wa-tick-read" title="Read by agent"></i>'
+                        : '<i class="bi bi-check2-all wa-tick-sent" title="Delivered"></i>')
+                    : '';
+                const timeStr = (n.created_at || '').slice(11, 16) || n.created_at;
+                return `
+                    <div class="wa-msg-row ${isMine ? 'mine' : 'theirs'}">
+                        <div class="wa-bubble ${isMine ? 'mine' : 'theirs'}">
+                            ${!isMine ? `<div class="fw-semibold text-primary mb-1" style="font-size:0.72rem;">${PF.esc(n.author_name)}</div>` : ''}
+                            <div>${PF.esc(n.note)}</div>
+                            <div class="wa-meta"><span>${PF.esc(timeStr)}</span>${tick}</div>
+                        </div>
+                    </div>`;
+            }).join('')
+            : '<div class="text-center text-muted small my-auto py-4">No messages with agent yet. Start the conversation below.</div>');
+
+        if (chatEl && wasAtBottom) {
+            chatEl.scrollTop = chatEl.scrollHeight;
+        }
+
+        $('#wsInternalNotesList').html(internalNotes.map(n => `
+            <li class="list-group-item px-0">
+                <div class="d-flex justify-content-between"><strong>${PF.esc(n.author_name)}</strong><span class="text-muted">${PF.esc(n.created_at)}</span></div>
                 <div>${PF.esc(n.note)}</div>
-            </li>`;
-        }).join('') || '<li class="list-group-item px-0 text-muted">No messages yet.</li>');
+            </li>`).join('') || '<li class="list-group-item px-0 text-muted">No internal notes.</li>');
 
         $('#procHistoryList').html((a.history || []).map(h => `
             <li class="list-group-item px-0">
@@ -289,50 +365,99 @@ $(function () {
             </li>`).join(''));
     }
 
+    function refreshWorkspace(fromPoll = false) {
+        if (!activeAppId) return;
+        PF.api('GET', `applications/${activeAppId}?mark_read=1`).done(res => {
+            const a = res.application;
+            if (fromPoll && a.chat_sync_token && a.chat_sync_token === lastChatSyncToken) {
+                return;
+            }
+            renderWorkspace(a);
+        });
+    }
+
     function openWorkspace(id, preloaded) {
+        activeAppId = id;
+        lastChatSyncToken = '';
+        switchManagerTab('workspace');
         if (preloaded) {
             renderWorkspace(preloaded);
-            processModal.show();
+            PF.api('POST', `applications/${id}/chat/read`, {}).done(r => {
+                if (r.application && activeAppId === id) renderWorkspace(r.application);
+            });
             return;
         }
-        PF.api('GET', 'applications/' + id).done(res => {
-            renderWorkspace(res.application);
-            processModal.show();
-        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Unable to load application.', 'error'));
+        refreshWorkspace(false);
     }
+
+    $(document).on('click', '.btn-doc-preview', function (e) {
+        e.preventDefault();
+        const url = $(this).data('url');
+        const name = $(this).data('name');
+        const isImg = $(this).data('img') === '1' || $(this).data('img') === 1;
+        $('#docModalTitle').text(name);
+        if (isImg) {
+            $('#docModalPdfNotice').addClass('d-none');
+            $('#docModalImg').attr('src', url).removeClass('d-none');
+        } else {
+            $('#docModalImg').addClass('d-none');
+            $('#docModalOpenLink').attr('href', url);
+            $('#docModalPdfNotice').removeClass('d-none');
+        }
+        docPreviewModal.show();
+    });
 
     $(document).on('click', '.btn-proc-status', function () {
         if (!activeAppId) return;
         const status = $(this).data('status');
         PF.api('POST', `applications/${activeAppId}/status`, {
             status,
-            note: $('#procNoteInput').val().trim(),
+            note: $('#wsInternalNoteInput').val().trim(),
             lock_version: activeLockVersion
         }).done(res => {
-            $('#procNoteInput').val('');
+            $('#wsInternalNoteInput').val('');
             PF.toast(`Status updated to ${status}.`);
             if (status === 'Queued') {
-                processModal.hide();
+                activeAppId = 0;
+                $('#mgrWorkspaceNavItem').addClass('d-none');
+                switchManagerTab('queue');
             } else {
                 renderWorkspace(res.application);
             }
-            loadAll();
+            loadDashboard();
         }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Status update failed.', 'error'));
     });
 
     $('#procNoteForm').on('submit', function (e) {
         e.preventDefault();
         if (!activeAppId) return;
-        const isInternal = $('#procNoteVisibility').val() === '1' ? 1 : 0;
+        const msg = $('#procNoteInput').val().trim();
+        if (!msg) return;
         PF.api('POST', `applications/${activeAppId}/notes`, {
-            note: $('#procNoteInput').val().trim(),
-            is_internal: isInternal
+            note: msg,
+            is_internal: 0
         })
             .done(res => {
                 $('#procNoteInput').val('');
                 renderWorkspace(res.application);
             })
-            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to add note.', 'error'));
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to send message.', 'error'));
+    });
+
+    $('#wsInternalNoteForm').on('submit', function (e) {
+        e.preventDefault();
+        if (!activeAppId) return;
+        const msg = $('#wsInternalNoteInput').val().trim();
+        if (!msg) return;
+        PF.api('POST', `applications/${activeAppId}/notes`, {
+            note: msg,
+            is_internal: 1
+        })
+            .done(res => {
+                $('#wsInternalNoteInput').val('');
+                renderWorkspace(res.application);
+            })
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to add remark.', 'error'));
     });
 
     $('#btnInitiateOtp').on('click', function () {

@@ -114,14 +114,15 @@ class ProcessingEngine
         return $rows;
     }
 
-    public static function getApplicationDetail(int $appId, array $user): array
+    public static function getApplicationDetail(int $appId, array $user, bool $markRead = false): array
     {
         $pdo = Database::pdo();
         $stmt = $pdo->prepare(
             'SELECT a.*, c.title AS campaign_title, c.category AS campaign_category,
                     c.provider_otp_enabled, c.provider_code, c.requires_admin_approval, c.stages_json,
                     ag.full_name AS agent_name, ag.mobile AS agent_mobile,
-                    mg.full_name AS manager_name
+                    mg.full_name AS manager_name,
+                    CASE WHEN a.lock_expires_at IS NOT NULL THEN TIMESTAMPDIFF(SECOND, NOW(), a.lock_expires_at) ELSE NULL END AS lock_remaining_sec
              FROM applications a
              INNER JOIN campaigns c ON c.id = a.campaign_id
              INNER JOIN users ag ON ag.id = a.agent_id
@@ -139,12 +140,17 @@ class ProcessingEngine
             Response::error('Access denied.', 403);
         }
 
+        if ($markRead) {
+            self::markChatNotesRead($pdo, $appId, $user);
+        }
+
         $app['id'] = (int) $app['id'];
         $app['campaign_id'] = (int) $app['campaign_id'];
         $app['agent_id'] = (int) $app['agent_id'];
         $app['assigned_manager_id'] = $app['assigned_manager_id'] !== null ? (int) $app['assigned_manager_id'] : null;
         $app['priority'] = (int) ($app['priority'] ?? 1);
         $app['lock_version'] = (int) ($app['lock_version'] ?? 1);
+        $app['lock_remaining_sec'] = $app['lock_remaining_sec'] !== null ? max(0, (int) $app['lock_remaining_sec']) : null;
         $app['commission_snapshot'] = (float) $app['commission_snapshot'];
         $app['provider_otp_enabled'] = (bool) $app['provider_otp_enabled'];
         $app['requires_admin_approval'] = (bool) $app['requires_admin_approval'];
@@ -197,13 +203,58 @@ class ProcessingEngine
         $nSql .= ' ORDER BY n.created_at DESC, n.id DESC';
         $nStmt = $pdo->prepare($nSql);
         $nStmt->execute([$appId]);
-        $app['notes'] = $nStmt->fetchAll();
+        $notes = $nStmt->fetchAll();
+        $syncParts = [];
+        foreach ($notes as &$n) {
+            $n['id'] = (int) $n['id'];
+            $n['application_id'] = (int) $n['application_id'];
+            $n['user_id'] = (int) $n['user_id'];
+            $n['is_internal'] = (int) $n['is_internal'];
+            $n['read_by'] = $n['read_by'] !== null ? (int) $n['read_by'] : null;
+            $syncParts[] = $n['id'] . ':' . ($n['read_at'] ?? '');
+        }
+        unset($n);
+        $app['notes'] = $notes;
+        $app['chat_sync_token'] = sha1(implode('|', $syncParts));
 
         $pvStmt = $pdo->prepare('SELECT id, provider_code, provider_session_id, status, response_code, response_message, verified_at, expires_at, created_at FROM provider_verifications WHERE application_id = ? ORDER BY id DESC LIMIT 10');
         $pvStmt->execute([$appId]);
         $app['verifications'] = $pvStmt->fetchAll();
 
         return $app;
+    }
+
+    public static function markChatRead(int $appId, array $user): array
+    {
+        $pdo = Database::pdo();
+        $stmt = $pdo->prepare('SELECT id, agent_id FROM applications WHERE id = ? LIMIT 1');
+        $stmt->execute([$appId]);
+        $app = $stmt->fetch();
+        if (!$app) {
+            Response::error('Application not found.', 404);
+        }
+        if ($user['role_slug'] === 'field_agent' && (int) $app['agent_id'] !== (int) $user['id']) {
+            Response::error('Access denied.', 403);
+        }
+        self::markChatNotesRead($pdo, $appId, $user);
+        return self::getApplicationDetail($appId, $user, false);
+    }
+
+    private static function markChatNotesRead(PDO $pdo, int $appId, array $user): void
+    {
+        $roleFilter = $user['role_slug'] === 'field_agent'
+            ? "r.slug <> 'field_agent'"
+            : "r.slug = 'field_agent'";
+
+        $sql = "UPDATE application_notes n
+                INNER JOIN users u ON u.id = n.user_id
+                INNER JOIN roles r ON r.id = u.role_id
+                SET n.read_at = NOW(), n.read_by = ?
+                WHERE n.application_id = ?
+                  AND n.is_internal = 0
+                  AND n.read_at IS NULL
+                  AND {$roleFilter}";
+        $pdo->prepare($sql)->execute([(int) $user['id'], $appId]);
     }
 
     public static function managerUpdateStatus(int $appId, array $manager, string $toStatus, string $note = '', ?int $expectedLockVersion = null): array
@@ -430,10 +481,10 @@ class ProcessingEngine
 
         $providerCode = (string) ($app['provider_code'] ?: 'official_provider');
         $resp = self::callProviderApi('/verify/initiate', [
-            'provider_code'   => $providerCode,
+            'provider_code' => $providerCode,
             'application_uid' => $app['app_uid'],
             'customer_mobile' => $app['customer_mobile'],
-            'customer_name'   => $app['customer_name'],
+            'customer_name' => $app['customer_name'],
         ]);
 
         if (empty($resp['session_id'])) {
@@ -448,13 +499,13 @@ class ProcessingEngine
                  (application_id, provider_code, provider_session_id, status, response_code, response_message, initiated_by, expires_at)
                  VALUES (?, ?, ?, "pending", ?, ?, ?, DATE_ADD(NOW(), INTERVAL 5 MINUTE))'
             )->execute([
-                $appId,
-                $providerCode,
-                $sessionId,
-                (string) ($resp['code'] ?? 'OTP_SENT'),
-                (string) ($resp['message'] ?? 'Verification challenge sent via official provider.'),
-                (int) $manager['id'],
-            ]);
+                        $appId,
+                        $providerCode,
+                        $sessionId,
+                        (string) ($resp['code'] ?? 'OTP_SENT'),
+                        (string) ($resp['message'] ?? 'Verification challenge sent via official provider.'),
+                        (int) $manager['id'],
+                    ]);
 
             $fromStatus = (string) $app['status'];
             $pdo->prepare(
@@ -532,8 +583,8 @@ class ProcessingEngine
 
         $resp = self::callProviderApi('/verify/confirm', [
             'provider_code' => $pv['provider_code'],
-            'session_id'    => $pv['provider_session_id'],
-            'otp'           => $otp,
+            'session_id' => $pv['provider_session_id'],
+            'otp' => $otp,
         ]);
 
         $providerStatus = (string) ($resp['status'] ?? 'failed');
@@ -548,12 +599,12 @@ class ProcessingEngine
                      verified_at = CASE WHEN ? = "successful" THEN NOW() ELSE NULL END
                  WHERE id = ?'
             )->execute([
-                $providerStatus,
-                (string) ($resp['code'] ?? strtoupper($providerStatus)),
-                (string) ($resp['message'] ?? ''),
-                $providerStatus,
-                (int) $pv['id'],
-            ]);
+                        $providerStatus,
+                        (string) ($resp['code'] ?? strtoupper($providerStatus)),
+                        (string) ($resp['message'] ?? ''),
+                        $providerStatus,
+                        (int) $pv['id'],
+                    ]);
 
             $fromStatus = (string) $app['status'];
             $toStatus = $providerStatus === 'successful' ? 'Verification Successful' : 'Verification Failed';
@@ -565,12 +616,12 @@ class ProcessingEngine
                 'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
                  VALUES (?, ?, ?, ?, ?)'
             )->execute([
-                $appId,
-                $fromStatus,
-                $toStatus,
-                (int) $actor['id'],
-                'Provider response [' . ($resp['code'] ?? $providerStatus) . ']: ' . ($resp['message'] ?? ''),
-            ]);
+                        $appId,
+                        $fromStatus,
+                        $toStatus,
+                        (int) $actor['id'],
+                        'Provider response [' . ($resp['code'] ?? $providerStatus) . ']: ' . ($resp['message'] ?? ''),
+                    ]);
 
             NotificationEngine::notifyUser(
                 (int) $app['agent_id'],
@@ -600,13 +651,13 @@ class ProcessingEngine
             }
             curl_setopt_array($ch, [
                 CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_POST           => true,
-                CURLOPT_TIMEOUT        => 10,
-                CURLOPT_HTTPHEADER     => [
+                CURLOPT_POST => true,
+                CURLOPT_TIMEOUT => 10,
+                CURLOPT_HTTPHEADER => [
                     'Content-Type: application/json',
                     'Authorization: Bearer ' . $apiKey,
                 ],
-                CURLOPT_POSTFIELDS     => json_encode($payload),
+                CURLOPT_POSTFIELDS => json_encode($payload),
             ]);
             $body = curl_exec($ch);
             $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -629,10 +680,10 @@ class ProcessingEngine
                 $pdo->prepare('REPLACE INTO system_settings (setting_key, setting_value) VALUES (?, ?)')
                     ->execute(['sandbox_otp_' . $sessionId, Security::hashToken($sessionId . ':' . $otp)]);
                 return [
-                    'session_id'  => $sessionId,
-                    'status'      => 'pending',
-                    'code'        => 'SANDBOX_OTP_SENT',
-                    'message'     => 'Sandbox provider verification challenge created.',
+                    'session_id' => $sessionId,
+                    'status' => 'pending',
+                    'code' => 'SANDBOX_OTP_SENT',
+                    'message' => 'Sandbox provider verification challenge created.',
                     'sandbox_otp' => $otp,
                 ];
             }

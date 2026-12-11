@@ -130,11 +130,14 @@ class AgentRepository {
         .toList();
   }
 
-  Future<ApplicationRecord> fetchApplicationDetail(int appId) async {
+  Future<ApplicationRecord> fetchApplicationDetail(int appId, {bool markRead = false}) async {
     if (previewMode) {
       return _previewApps.firstWhere((a) => a.id == appId);
     }
-    final res = await apiClient.get('applications/$appId');
+    final res = await apiClient.get(
+      'applications/$appId',
+      query: markRead ? {'mark_read': '1'} : null,
+    );
     return ApplicationRecord.fromJson((res['application'] as Map).cast<String, dynamic>());
   }
 

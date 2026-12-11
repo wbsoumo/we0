@@ -33,6 +33,7 @@ class ApplicationChatNote {
   final String authorRole;
   final String note;
   final String createdAt;
+  final String? readAt;
 
   const ApplicationChatNote({
     required this.id,
@@ -41,11 +42,14 @@ class ApplicationChatNote {
     required this.authorRole,
     required this.note,
     required this.createdAt,
+    this.readAt,
   });
 
   bool get isAgent => authorRole == 'field_agent';
+  bool get isRead => readAt != null && readAt!.isNotEmpty;
 
   factory ApplicationChatNote.fromJson(Map<String, dynamic> json) {
+    final rawReadAt = json['read_at']?.toString().trim();
     return ApplicationChatNote(
       id: parseInt(json['id']),
       userId: parseInt(json['user_id']),
@@ -53,6 +57,7 @@ class ApplicationChatNote {
       authorRole: (json['author_role'] ?? 'backend_manager').toString(),
       note: (json['note'] ?? '').toString(),
       createdAt: (json['created_at'] ?? '').toString(),
+      readAt: (rawReadAt == null || rawReadAt.isEmpty) ? null : rawReadAt,
     );
   }
 }

@@ -238,7 +238,7 @@ class NotificationEngine
                 $seenTokens[$tok] = true;
                 $out[] = [
                     'device_id' => (int) $d['device_id'],
-                    'user_id'   => (int) $d['user_id'],
+                    'user_id' => (int) $d['user_id'],
                     'fcm_token' => $tok,
                 ];
             }
@@ -255,7 +255,7 @@ class NotificationEngine
                 $seenTokens[$tok] = true;
                 $out[] = [
                     'device_id' => null,
-                    'user_id'   => (int) $u['user_id'],
+                    'user_id' => (int) $u['user_id'],
                     'fcm_token' => $tok,
                 ];
             }
@@ -279,10 +279,10 @@ class NotificationEngine
             return;
         }
         $dataJson = json_encode(array_filter([
-            'event_type'  => $eventType,
+            'event_type' => $eventType,
             'entity_type' => $entityType,
-            'entity_id'   => $entityId !== null ? (string) $entityId : null,
-            'deep_link'   => $deepLink,
+            'entity_id' => $entityId !== null ? (string) $entityId : null,
+            'deep_link' => $deepLink,
         ], static fn($v): bool => $v !== null), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
         $ins = $pdo->prepare(
@@ -315,9 +315,9 @@ class NotificationEngine
                 $decoded = json_decode((string) file_get_contents($jsonPath), true);
                 if (is_array($decoded) && !empty($decoded['project_id']) && !empty($decoded['client_email']) && !empty($decoded['private_key'])) {
                     return [
-                        'project_id'   => (string) $decoded['project_id'],
+                        'project_id' => (string) $decoded['project_id'],
                         'client_email' => (string) $decoded['client_email'],
-                        'private_key'  => (string) $decoded['private_key'],
+                        'private_key' => (string) $decoded['private_key'],
                     ];
                 }
             }
@@ -329,9 +329,9 @@ class NotificationEngine
 
         if ($projectId !== '' && $clientEmail !== '' && $privateKey !== '') {
             return [
-                'project_id'   => $projectId,
+                'project_id' => $projectId,
                 'client_email' => $clientEmail,
-                'private_key'  => $privateKey,
+                'private_key' => $privateKey,
             ];
         }
 
@@ -361,11 +361,11 @@ class NotificationEngine
         }
         $target = STORAGE_LOGS_DIR . '/.fcm_service_account.json';
         $payload = json_encode([
-            'type'         => 'service_account',
-            'project_id'   => (string) $decoded['project_id'],
-            'private_key'  => $privKey,
+            'type' => 'service_account',
+            'project_id' => (string) $decoded['project_id'],
+            'private_key' => $privKey,
             'client_email' => (string) $decoded['client_email'],
-            'token_uri'    => (string) ($decoded['token_uri'] ?? 'https://oauth2.googleapis.com/token'),
+            'token_uri' => (string) ($decoded['token_uri'] ?? 'https://oauth2.googleapis.com/token'),
         ], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
 
         if (@file_put_contents($target, $payload, LOCK_EX) === false) {
@@ -375,7 +375,7 @@ class NotificationEngine
         @unlink(STORAGE_LOGS_DIR . '/.fcm_oauth_cache.json');
 
         return [
-            'project_id'   => (string) $decoded['project_id'],
+            'project_id' => (string) $decoded['project_id'],
             'client_email' => (string) $decoded['client_email'],
         ];
     }
@@ -402,11 +402,11 @@ class NotificationEngine
         $now = time();
         $header = self::base64UrlEncode(json_encode(['alg' => 'RS256', 'typ' => 'JWT']));
         $claims = self::base64UrlEncode(json_encode([
-            'iss'   => $sa['client_email'],
+            'iss' => $sa['client_email'],
             'scope' => 'https://www.googleapis.com/auth/firebase.messaging',
-            'aud'   => 'https://oauth2.googleapis.com/token',
-            'iat'   => $now,
-            'exp'   => $now + 3600,
+            'aud' => 'https://oauth2.googleapis.com/token',
+            'iat' => $now,
+            'exp' => $now + 3600,
         ]));
 
         $unsigned = $header . '.' . $claims;
@@ -422,13 +422,13 @@ class NotificationEngine
         }
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_POST           => true,
+            CURLOPT_POST => true,
             CURLOPT_CONNECTTIMEOUT => 2,
-            CURLOPT_TIMEOUT        => 3,
-            CURLOPT_HTTPHEADER     => ['Content-Type: application/x-www-form-urlencoded'],
-            CURLOPT_POSTFIELDS     => http_build_query([
+            CURLOPT_TIMEOUT => 3,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/x-www-form-urlencoded'],
+            CURLOPT_POSTFIELDS => http_build_query([
                 'grant_type' => 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-                'assertion'  => $jwt,
+                'assertion' => $jwt,
             ]),
         ]);
         $resp = curl_exec($ch);
@@ -448,7 +448,7 @@ class NotificationEngine
         }
         @file_put_contents($cacheFile, json_encode([
             'access_token' => $token,
-            'expires_at'   => time() + $expiresIn,
+            'expires_at' => time() + $expiresIn,
         ]), LOCK_EX);
 
         return $token;
@@ -481,25 +481,25 @@ class NotificationEngine
             // Data-only high-priority payload guarantees background/killed BroadcastReceiver wakeup for Uber-style overlay
             $payload = [
                 'message' => [
-                    'token'   => $deviceToken,
-                    'data'    => $strData,
+                    'token' => $deviceToken,
+                    'data' => $strData,
                     'android' => [
                         'priority' => 'HIGH',
-                        'ttl'      => '120s',
+                        'ttl' => '120s',
                     ],
                 ],
             ];
         } else {
             $payload = [
                 'message' => [
-                    'token'        => $deviceToken,
+                    'token' => $deviceToken,
                     'notification' => ['title' => $title, 'body' => $body],
-                    'data'         => $strData,
-                    'android'      => [
-                        'priority'     => 'HIGH',
+                    'data' => $strData,
+                    'android' => [
+                        'priority' => 'HIGH',
                         'notification' => [
-                            'channel_id'            => 'pulseflow_high_priority',
-                            'sound'                 => 'default',
+                            'channel_id' => 'pulseflow_high_priority',
+                            'sound' => 'default',
                             'notification_priority' => 'PRIORITY_HIGH',
                         ],
                     ],
@@ -513,10 +513,10 @@ class NotificationEngine
         }
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_POST           => true,
+            CURLOPT_POST => true,
             CURLOPT_CONNECTTIMEOUT => 2,
-            CURLOPT_TIMEOUT        => 3,
-            CURLOPT_HTTPHEADER     => [
+            CURLOPT_TIMEOUT => 3,
+            CURLOPT_HTTPHEADER => [
                 'Authorization: Bearer ' . $accessToken,
                 'Content-Type: application/json',
             ],
