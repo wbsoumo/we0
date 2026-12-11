@@ -3,6 +3,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/glass_card.dart';
 import '../../data/models/application_record.dart';
 import '../../state/agent_store.dart';
+import 'application_chat_screen.dart';
 import 'provider_otp_dialog.dart';
 
 class ApplicationHistoryScreen extends StatefulWidget {
@@ -143,6 +144,16 @@ class ApplicationDetailScreen extends StatelessWidget {
                 ],
                 const SizedBox(height: 4),
                 Text('Commission: ${current.commissionSnapshot.toStringAsFixed(2)}', style: const TextStyle(color: AppColors.emerald, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ApplicationChatScreen(store: store, application: current),
+                    ),
+                  ),
+                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+                  label: const Text('Open Processing Chat'),
+                ),
               ],
             ),
           ),

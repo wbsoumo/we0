@@ -187,6 +187,7 @@ class StatusBadge extends StatelessWidget {
       case 'Completed':
       case 'Verification Successful':
       case 'published':
+      case 'public':
       case 'paid':
         return (const Color(0xFFD1FAE5), const Color(0xFF065F46));
       case 'Queued':
@@ -197,6 +198,7 @@ class StatusBadge extends StatelessWidget {
         return (const Color(0xFFDBEAFE), const Color(0xFF1E40AF));
       case 'Verification Pending':
       case 'In Review':
+      case 'need_approval':
       case 'pending':
       case 'paused':
         return (const Color(0xFFFEF3C7), const Color(0xFF92400E));
@@ -204,6 +206,8 @@ class StatusBadge extends StatelessWidget {
       case 'Verification Failed':
       case 'rejected':
         return (const Color(0xFFFFE4E6), const Color(0xFF9F1239));
+      case 'private':
+        return (const Color(0xFFEDE9FE), const Color(0xFF5B21B6));
       default:
         return (const Color(0xFFF1F5F9), const Color(0xFF475569));
     }

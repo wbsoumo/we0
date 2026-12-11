@@ -7,12 +7,21 @@ class CampaignEngine
     {
         $pdo = Database::pdo();
         $params = [];
+        $selectExtra = '';
+        $joinExtra = '';
         $where = ' WHERE 1=1';
 
         if ($onlyLive || $user['role_slug'] === 'field_agent') {
+            $joinExtra = ' LEFT JOIN campaign_agent_access caa ON caa.campaign_id = c.id AND caa.agent_id = ?';
+            $params[] = (int) $user['id'];
+            $selectExtra = ', caa.status AS raw_access_status';
             $where .= ' AND c.status = "published"
                         AND (c.starts_at IS NULL OR c.starts_at <= NOW())
-                        AND (c.ends_at IS NULL OR c.ends_at >= NOW())';
+                        AND (c.ends_at IS NULL OR c.ends_at >= NOW())
+                        AND (
+                            c.visibility IN ("public", "need_approval")
+                            OR (c.visibility = "private" AND caa.status = "approved")
+                        )';
         } elseif ($user['role_slug'] === 'backend_manager') {
             $where .= ' AND c.status IN ("published", "paused", "closed")
                         AND (
@@ -25,16 +34,23 @@ class CampaignEngine
         $sql = 'SELECT c.*,
                        (SELECT COUNT(*) FROM applications a WHERE a.campaign_id = c.id) AS total_applications,
                        (SELECT COUNT(*) FROM applications a WHERE a.campaign_id = c.id AND a.status = "Queued") AS queued_count,
-                       (SELECT COUNT(*) FROM applications a WHERE a.campaign_id = c.id AND a.status = "Approved") AS approved_count
-                FROM campaigns c' . $where . ' ORDER BY c.created_at DESC, c.id DESC';
+                       (SELECT COUNT(*) FROM applications a WHERE a.campaign_id = c.id AND a.status = "Approved") AS approved_count,
+                       (SELECT COUNT(*) FROM campaign_agent_access pcaa WHERE pcaa.campaign_id = c.id AND pcaa.status = "pending") AS pending_access_count'
+            . $selectExtra . '
+                FROM campaigns c' . $joinExtra . $where . ' ORDER BY c.priority_weight DESC, c.created_at DESC, c.id DESC';
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
         $rows = $stmt->fetchAll();
 
         foreach ($rows as &$row) {
             $row['id'] = (int) $row['id'];
+            $row['visibility'] = (string) ($row['visibility'] ?? 'public');
             $row['commission_amount'] = (float) $row['commission_amount'];
             $row['priority_weight'] = (int) ($row['priority_weight'] ?? 1);
+            $row['total_applications'] = (int) ($row['total_applications'] ?? 0);
+            $row['queued_count'] = (int) ($row['queued_count'] ?? 0);
+            $row['approved_count'] = (int) ($row['approved_count'] ?? 0);
+            $row['pending_access_count'] = (int) ($row['pending_access_count'] ?? 0);
             $row['requires_admin_approval'] = (bool) $row['requires_admin_approval'];
             $row['provider_otp_enabled'] = (bool) $row['provider_otp_enabled'];
             $row['lock_ttl_seconds'] = (int) $row['lock_ttl_seconds'];
@@ -42,11 +58,18 @@ class CampaignEngine
             $row['settings'] = json_decode((string) ($row['settings_json'] ?? '{}'), true) ?: [];
             $row['fields'] = FormEngine::getCampaignFields((int) $row['id']);
             $row['assigned_managers'] = self::getCampaignManagers((int) $row['id']);
+            if ($onlyLive || $user['role_slug'] === 'field_agent') {
+                $rawAcc = $row['raw_access_status'] ?? null;
+                $row['agent_access_status'] = $row['visibility'] === 'public'
+                    ? 'approved'
+                    : ($rawAcc ?: 'none');
+            }
+            unset($row['raw_access_status']);
         }
         return $rows;
     }
 
-    public static function getCampaign(int $campaignId): ?array
+    public static function getCampaign(int $campaignId, ?array $user = null): ?array
     {
         $pdo = Database::pdo();
         $stmt = $pdo->prepare('SELECT * FROM campaigns WHERE id = ? LIMIT 1');
@@ -56,6 +79,7 @@ class CampaignEngine
             return null;
         }
         $row['id'] = (int) $row['id'];
+        $row['visibility'] = (string) ($row['visibility'] ?? 'public');
         $row['commission_amount'] = (float) $row['commission_amount'];
         $row['priority_weight'] = (int) ($row['priority_weight'] ?? 1);
         $row['requires_admin_approval'] = (bool) $row['requires_admin_approval'];
@@ -65,7 +89,32 @@ class CampaignEngine
         $row['settings'] = json_decode((string) ($row['settings_json'] ?? '{}'), true) ?: [];
         $row['fields'] = FormEngine::getCampaignFields($campaignId);
         $row['assigned_managers'] = self::getCampaignManagers($campaignId);
+        $row['approved_agents'] = self::getCampaignApprovedAgents($campaignId);
+
+        if ($user !== null && $user['role_slug'] === 'field_agent') {
+            if ($row['visibility'] === 'public') {
+                $row['agent_access_status'] = 'approved';
+            } else {
+                $aStmt = $pdo->prepare('SELECT status FROM campaign_agent_access WHERE campaign_id = ? AND agent_id = ? LIMIT 1');
+                $aStmt->execute([$campaignId, (int) $user['id']]);
+                $row['agent_access_status'] = (string) ($aStmt->fetchColumn() ?: 'none');
+            }
+        }
         return $row;
+    }
+
+    public static function getCampaignApprovedAgents(int $campaignId): array
+    {
+        $pdo = Database::pdo();
+        $stmt = $pdo->prepare(
+            'SELECT caa.agent_id, caa.status, caa.reviewed_at, u.full_name, u.mobile
+             FROM campaign_agent_access caa
+             INNER JOIN users u ON u.id = caa.agent_id
+             WHERE caa.campaign_id = ? AND caa.status = "approved"
+             ORDER BY u.full_name ASC'
+        );
+        $stmt->execute([$campaignId]);
+        return $stmt->fetchAll();
     }
 
     public static function getCampaignManagers(int $campaignId): array
@@ -98,6 +147,8 @@ class CampaignEngine
 
         $rawStatus = (string) ($input['status'] ?? 'draft');
         $status = in_array($rawStatus, ['draft', 'published', 'paused', 'closed'], true) ? $rawStatus : 'draft';
+        $rawVis = (string) ($input['visibility'] ?? 'public');
+        $visibility = in_array($rawVis, ['public', 'need_approval', 'private'], true) ? $rawVis : 'public';
         $commission = max(0.0, round((float) ($input['commission_amount'] ?? 0), 2));
         $rawDupScope = (string) ($input['duplicate_mobile_scope'] ?? 'campaign');
         $dupScope = in_array($rawDupScope, ['none', 'campaign', 'global'], true) ? $rawDupScope : 'campaign';
@@ -157,11 +208,12 @@ class CampaignEngine
         }
 
         $managerIds = is_array($input['manager_ids'] ?? null) ? array_map('intval', $input['manager_ids']) : [];
+        $approvedAgentIds = is_array($input['approved_agent_ids'] ?? null) ? array_unique(array_filter(array_map('intval', $input['approved_agent_ids']))) : null;
 
         return Database::transaction(function (PDO $pdo) use (
-            $id, $title, $category, $description, $logoUrl, $status, $commission, $dupScope,
+            $id, $title, $category, $description, $logoUrl, $status, $visibility, $commission, $dupScope,
             $requiresApproval, $providerOtp, $providerCode, $priorityWeight, $lockTtl, $startsAt, $endsAt,
-            $stages, $settings, $cleanFields, $managerIds, $actorId
+            $stages, $settings, $cleanFields, $managerIds, $approvedAgentIds, $actorId
         ): array {
             $oldStatus = null;
             if ($id > 0) {
@@ -174,14 +226,14 @@ class CampaignEngine
 
                 $upd = $pdo->prepare(
                     'UPDATE campaigns
-                     SET title = ?, category = ?, description = ?, logo_url = ?, status = ?,
+                     SET title = ?, category = ?, description = ?, logo_url = ?, status = ?, visibility = ?,
                          commission_amount = ?, duplicate_mobile_scope = ?, requires_admin_approval = ?,
                          provider_otp_enabled = ?, provider_code = ?, priority_weight = ?, lock_ttl_seconds = ?,
                          starts_at = ?, ends_at = ?, stages_json = ?, settings_json = ?
                      WHERE id = ?'
                 );
                 $upd->execute([
-                    $title, $category, $description, $logoUrl !== '' ? $logoUrl : null, $status,
+                    $title, $category, $description, $logoUrl !== '' ? $logoUrl : null, $status, $visibility,
                     $commission, $dupScope, $requiresApproval ? 1 : 0, $providerOtp ? 1 : 0,
                     $providerCode !== '' ? $providerCode : null, $priorityWeight, $lockTtl, $startsAt, $endsAt,
                     json_encode(array_values($stages)), json_encode($settings), $id,
@@ -191,13 +243,13 @@ class CampaignEngine
                 $slug = Validator::slugify($title) . '-' . bin2hex(random_bytes(3));
                 $ins = $pdo->prepare(
                     'INSERT INTO campaigns
-                     (title, slug, category, description, logo_url, status, commission_amount,
+                     (title, slug, category, description, logo_url, status, visibility, commission_amount,
                       duplicate_mobile_scope, requires_admin_approval, provider_otp_enabled, provider_code,
                       priority_weight, lock_ttl_seconds, starts_at, ends_at, stages_json, settings_json, created_by)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
                 );
                 $ins->execute([
-                    $title, $slug, $category, $description, $logoUrl !== '' ? $logoUrl : null, $status,
+                    $title, $slug, $category, $description, $logoUrl !== '' ? $logoUrl : null, $status, $visibility,
                     $commission, $dupScope, $requiresApproval ? 1 : 0, $providerOtp ? 1 : 0,
                     $providerCode !== '' ? $providerCode : null, $priorityWeight, $lockTtl, $startsAt, $endsAt,
                     json_encode(array_values($stages)), json_encode($settings), $actorId,
@@ -236,18 +288,62 @@ class CampaignEngine
                 }
             }
 
-            Security::auditLog($actorId, $id > 0 ? 'campaign.updated' : 'campaign.created', 'campaign', $campaignId, ['status' => $status]);
+            // Optional direct agent assignment / approval whitelist from Campaign Builder
+            if ($approvedAgentIds !== null) {
+                if ($visibility === 'private') {
+                    $pdo->prepare('DELETE FROM campaign_agent_access WHERE campaign_id = ?')->execute([$campaignId]);
+                }
+                if ($approvedAgentIds !== []) {
+                    $aIns = $pdo->prepare(
+                        'INSERT INTO campaign_agent_access (campaign_id, agent_id, status, reviewed_by, reviewed_at)
+                         VALUES (?, ?, "approved", ?, NOW())
+                         ON DUPLICATE KEY UPDATE status = "approved", reviewed_by = VALUES(reviewed_by), reviewed_at = NOW()'
+                    );
+                    foreach ($approvedAgentIds as $agId) {
+                        $aIns->execute([$campaignId, $agId, $actorId]);
+                    }
+                }
+            }
+
+            Security::auditLog($actorId, $id > 0 ? 'campaign.updated' : 'campaign.created', 'campaign', $campaignId, [
+                'status' => $status,
+                'visibility' => $visibility,
+            ]);
 
             if ($status === 'published' && $oldStatus !== 'published') {
-                NotificationEngine::notifyRole(
-                    'field_agent',
-                    'campaign_published',
-                    'New Campaign Live: ' . $title,
-                    'Commission: ' . number_format($commission, 2),
-                    'campaign',
-                    $campaignId,
-                    'pulseflow://campaign/' . $campaignId
-                );
+                if ($visibility === 'public') {
+                    NotificationEngine::notifyRole(
+                        'field_agent',
+                        'campaign_published',
+                        'New Campaign Live: ' . $title,
+                        'Tap to fill form • Commission: ' . number_format($commission, 2),
+                        'campaign',
+                        $campaignId,
+                        'pulseflow://campaign/' . $campaignId . '/form'
+                    );
+                } elseif ($visibility === 'need_approval') {
+                    NotificationEngine::notifyRole(
+                        'field_agent',
+                        'campaign_published',
+                        'Apply to Join Campaign: ' . $title,
+                        'Request admin approval • Commission: ' . number_format($commission, 2),
+                        'campaign',
+                        $campaignId,
+                        'pulseflow://campaign/' . $campaignId
+                    );
+                } elseif ($visibility === 'private' && $approvedAgentIds) {
+                    foreach ($approvedAgentIds as $agId) {
+                        NotificationEngine::notifyUser(
+                            $agId,
+                            'campaign_published',
+                            'Private Campaign Assigned: ' . $title,
+                            'Tap to submit leads • Commission: ' . number_format($commission, 2),
+                            'campaign',
+                            $campaignId,
+                            'pulseflow://campaign/' . $campaignId . '/form'
+                        );
+                    }
+                }
             }
 
             return self::getCampaign($campaignId) ?? [];
@@ -318,6 +414,7 @@ class CampaignEngine
             'description'             => $src['description'],
             'logo_url'                => $src['logo_url'],
             'status'                  => 'draft',
+            'visibility'              => $src['visibility'] ?? 'public',
             'commission_amount'       => $src['commission_amount'],
             'duplicate_mobile_scope'  => $src['duplicate_mobile_scope'],
             'requires_admin_approval' => $src['requires_admin_approval'],
@@ -330,5 +427,138 @@ class CampaignEngine
             'fields'                  => $fields,
             'manager_ids'             => array_column($src['assigned_managers'], 'manager_id'),
         ], $actorId);
+    }
+
+    public static function applyForCampaign(int $campaignId, array $agent, string $note = ''): array
+    {
+        $campaign = self::getCampaign($campaignId);
+        if (!$campaign) {
+            Response::error('Campaign not found.', 404);
+        }
+        if ($campaign['status'] !== 'published') {
+            Response::error('Campaign is not currently published.', 422);
+        }
+        if ($campaign['visibility'] === 'private') {
+            Response::error('Private campaigns require direct admin invitation.', 403);
+        }
+
+        $pdo = Database::pdo();
+        $agentId = (int) $agent['id'];
+        if ($campaign['visibility'] === 'public') {
+            return ['campaign_id' => $campaignId, 'agent_id' => $agentId, 'status' => 'approved'];
+        }
+
+        $existing = $pdo->prepare('SELECT status FROM campaign_agent_access WHERE campaign_id = ? AND agent_id = ? LIMIT 1');
+        $existing->execute([$campaignId, $agentId]);
+        $cur = $existing->fetchColumn();
+        if ($cur === 'approved') {
+            return ['campaign_id' => $campaignId, 'agent_id' => $agentId, 'status' => 'approved'];
+        }
+
+        $cleanNote = Validator::cleanString($note, 255);
+        $pdo->prepare(
+            'INSERT INTO campaign_agent_access (campaign_id, agent_id, status, request_note)
+             VALUES (?, ?, "pending", ?)
+             ON DUPLICATE KEY UPDATE status = "pending", request_note = VALUES(request_note), admin_note = NULL, reviewed_by = NULL, reviewed_at = NULL'
+        )->execute([$campaignId, $agentId, $cleanNote !== '' ? $cleanNote : null]);
+
+        NotificationEngine::notifyRole(
+            'super_admin',
+            'campaign_access_requested',
+            'Campaign Access Request: ' . $campaign['title'],
+            $agent['full_name'] . ' applied to join campaign.',
+            'campaign',
+            $campaignId
+        );
+        Security::auditLog($agentId, 'campaign.access_requested', 'campaign', $campaignId);
+
+        return ['campaign_id' => $campaignId, 'agent_id' => $agentId, 'status' => 'pending'];
+    }
+
+    public static function listAccessRequests(?int $campaignId = null, ?string $status = null): array
+    {
+        $pdo = Database::pdo();
+        $where = ' WHERE 1=1';
+        $params = [];
+        if ($campaignId !== null && $campaignId > 0) {
+            $where .= ' AND caa.campaign_id = ?';
+            $params[] = $campaignId;
+        }
+        if ($status !== null && in_array($status, ['pending', 'approved', 'rejected'], true)) {
+            $where .= ' AND caa.status = ?';
+            $params[] = $status;
+        }
+
+        $stmt = $pdo->prepare(
+            'SELECT caa.*, c.title AS campaign_title, c.visibility AS campaign_visibility,
+                    u.full_name AS agent_name, u.mobile AS agent_mobile,
+                    rev.full_name AS reviewer_name
+             FROM campaign_agent_access caa
+             INNER JOIN campaigns c ON c.id = caa.campaign_id
+             INNER JOIN users u ON u.id = caa.agent_id
+             LEFT JOIN users rev ON rev.id = caa.reviewed_by'
+            . $where . ' ORDER BY FIELD(caa.status, "pending", "approved", "rejected"), caa.created_at DESC LIMIT 300'
+        );
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll();
+        foreach ($rows as &$r) {
+            $r['id'] = (int) $r['id'];
+            $r['campaign_id'] = (int) $r['campaign_id'];
+            $r['agent_id'] = (int) $r['agent_id'];
+        }
+        return $rows;
+    }
+
+    public static function reviewAgentAccess(int $campaignId, int $agentId, string $decision, int $adminId, string $adminNote = ''): array
+    {
+        if (!in_array($decision, ['approved', 'rejected', 'pending'], true)) {
+            Response::error('Invalid access decision.', 422);
+        }
+
+        $pdo = Database::pdo();
+        $c = self::getCampaign($campaignId);
+        if (!$c) {
+            Response::error('Campaign not found.', 404);
+        }
+
+        $uStmt = $pdo->prepare('SELECT u.id, u.full_name, r.slug AS role_slug FROM users u INNER JOIN roles r ON r.id = u.role_id WHERE u.id = ? LIMIT 1');
+        $uStmt->execute([$agentId]);
+        $ag = $uStmt->fetch();
+        if (!$ag || $ag['role_slug'] !== 'field_agent') {
+            Response::error('Valid Field Agent not found.', 404);
+        }
+
+        $note = Validator::cleanString($adminNote, 255);
+        $pdo->prepare(
+            'INSERT INTO campaign_agent_access (campaign_id, agent_id, status, admin_note, reviewed_by, reviewed_at)
+             VALUES (?, ?, ?, ?, ?, NOW())
+             ON DUPLICATE KEY UPDATE status = VALUES(status), admin_note = VALUES(admin_note), reviewed_by = VALUES(reviewed_by), reviewed_at = NOW()'
+        )->execute([$campaignId, $agentId, $decision, $note !== '' ? $note : null, $adminId]);
+
+        Security::auditLog($adminId, 'campaign.access_' . $decision, 'campaign', $campaignId, ['agent_id' => $agentId]);
+
+        if ($decision === 'approved') {
+            NotificationEngine::notifyUser(
+                $agentId,
+                'campaign_access_approved',
+                'Campaign Approved: ' . $c['title'],
+                'Tap to open customer registration form.',
+                'campaign',
+                $campaignId,
+                'pulseflow://campaign/' . $campaignId . '/form'
+            );
+        } elseif ($decision === 'rejected') {
+            NotificationEngine::notifyUser(
+                $agentId,
+                'campaign_access_rejected',
+                'Campaign Request Declined: ' . $c['title'],
+                $note !== '' ? $note : 'Your request to join this campaign was declined.',
+                'campaign',
+                $campaignId,
+                'pulseflow://campaign/' . $campaignId
+            );
+        }
+
+        return ['campaign_id' => $campaignId, 'agent_id' => $agentId, 'status' => $decision];
     }
 }

@@ -1,3 +1,5 @@
+import '../../core/utils/json_parse.dart';
+
 class AppNotification {
   final int id;
   final String eventType;
@@ -19,12 +21,12 @@ class AppNotification {
 
   factory AppNotification.fromJson(Map<String, dynamic> json) {
     return AppNotification(
-      id: (json['id'] as num?)?.toInt() ?? 0,
+      id: parseInt(json['id']),
       eventType: (json['event_type'] ?? '').toString(),
       title: (json['title'] ?? '').toString(),
       body: (json['body'] ?? '').toString(),
       deepLink: json['deep_link']?.toString(),
-      isRead: json['is_read'] == true || json['is_read'] == 1,
+      isRead: parseBool(json['is_read']),
       createdAt: (json['created_at'] ?? '').toString(),
     );
   }

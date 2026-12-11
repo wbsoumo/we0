@@ -99,7 +99,23 @@ function runDatabaseMigrations(PDO $pdo): array
         $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['002_queue_fcm_security']);
     }
 
-    return ['executed_statements' => $totalExecuted, 'version' => '002_queue_fcm_security'];
+    // Migration 003: Campaign Visibility (public/need_approval/private) & Agent Access Requests
+    $check003 = $pdo->prepare('SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1');
+    $check003->execute(['003_campaign_visibility_chat']);
+    if ($check003->fetchColumn() === false) {
+        $m3File = __DIR__ . '/migrations/003_campaign_visibility_chat.sql';
+        if (is_file($m3File)) {
+            $m3Sql = file_get_contents($m3File);
+            if ($m3Sql !== false) {
+                $totalExecuted += executeSqlStatements($pdo, $m3Sql);
+            }
+        }
+        ensureColumnExists($pdo, 'campaigns', 'visibility', "ENUM('public','need_approval','private') NOT NULL DEFAULT 'public' AFTER `status`");
+        ensureIndexExists($pdo, 'campaigns', 'idx_campaigns_visibility', 'KEY `idx_campaigns_visibility` (`visibility`, `status`)');
+        $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['003_campaign_visibility_chat']);
+    }
+
+    return ['executed_statements' => $totalExecuted, 'version' => '003_campaign_visibility_chat'];
 }
 
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {

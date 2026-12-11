@@ -270,11 +270,17 @@ $(function () {
             $('#procOtpCard').addClass('d-none');
         }
 
-        $('#procNotesList').html((a.notes || []).map(n => `
-            <li class="list-group-item px-0">
-                <div class="d-flex justify-content-between"><strong>${PF.esc(n.author_name)}</strong><span class="text-muted">${PF.esc(n.created_at)}</span></div>
+        $('#procNotesList').html((a.notes || []).map(n => {
+            const isPub = Number(n.is_internal) === 0;
+            const badge = isPub
+                ? '<span class="badge text-bg-info ms-1">Agent Chat</span>'
+                : '<span class="badge text-bg-secondary ms-1">Internal</span>';
+            return `
+            <li class="list-group-item px-1 ${isPub ? 'bg-info bg-opacity-10 rounded mb-1' : ''}">
+                <div class="d-flex justify-content-between"><strong>${PF.esc(n.author_name)} ${badge}</strong><span class="text-muted">${PF.esc(n.created_at)}</span></div>
                 <div>${PF.esc(n.note)}</div>
-            </li>`).join('') || '<li class="list-group-item px-0 text-muted">No notes yet.</li>');
+            </li>`;
+        }).join('') || '<li class="list-group-item px-0 text-muted">No messages yet.</li>');
 
         $('#procHistoryList').html((a.history || []).map(h => `
             <li class="list-group-item px-0">
@@ -317,7 +323,11 @@ $(function () {
     $('#procNoteForm').on('submit', function (e) {
         e.preventDefault();
         if (!activeAppId) return;
-        PF.api('POST', `applications/${activeAppId}/notes`, { note: $('#procNoteInput').val().trim(), is_internal: 1 })
+        const isInternal = $('#procNoteVisibility').val() === '1' ? 1 : 0;
+        PF.api('POST', `applications/${activeAppId}/notes`, {
+            note: $('#procNoteInput').val().trim(),
+            is_internal: isInternal
+        })
             .done(res => {
                 $('#procNoteInput').val('');
                 renderWorkspace(res.application);

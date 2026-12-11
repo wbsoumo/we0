@@ -1,3 +1,5 @@
+import '../../core/utils/json_parse.dart';
+
 class AgentUser {
   final int id;
   final String fullName;
@@ -17,7 +19,7 @@ class AgentUser {
 
   factory AgentUser.fromJson(Map<String, dynamic> json) {
     return AgentUser(
-      id: (json['id'] as num?)?.toInt() ?? 0,
+      id: parseInt(json['id']),
       fullName: (json['full_name'] ?? '').toString(),
       mobile: (json['mobile'] ?? '').toString(),
       email: json['email']?.toString(),

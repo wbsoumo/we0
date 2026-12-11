@@ -66,10 +66,35 @@ class _CampaignsListScreenState extends State<CampaignsListScreen> {
             ),
           ),
           const SizedBox(height: 14),
+          if (widget.store.errorMessage != null) ...[
+            GlassCard(
+              child: Row(
+                children: [
+                  const Icon(Icons.error_outline_rounded, color: AppColors.rose),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      widget.store.errorMessage!,
+                      style: const TextStyle(color: AppColors.rose, fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  TextButton(onPressed: () => widget.store.refreshAll(), child: const Text('Retry')),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           if (widget.store.loading && all.isEmpty)
             const Center(child: Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator()))
           else if (filtered.isEmpty)
-            const GlassCard(child: EmptyStateView(icon: Icons.search_off_rounded, title: 'No matching campaigns'))
+            GlassCard(
+              child: EmptyStateView(
+                icon: Icons.search_off_rounded,
+                title: 'No matching campaigns',
+                actionLabel: 'Refresh',
+                onAction: () => widget.store.refreshAll(),
+              ),
+            )
           else
             ...filtered.map(
               (c) => Padding(
@@ -100,7 +125,11 @@ class _CampaignsListScreenState extends State<CampaignsListScreen> {
                               ],
                             ),
                           ),
-                          StatusBadge(status: c.status),
+                          StatusBadge(
+                            status: c.visibility == 'need_approval' && c.agentAccessStatus != 'approved'
+                                ? (c.agentAccessStatus == 'pending' ? 'pending' : 'need_approval')
+                                : c.visibility,
+                          ),
                         ],
                       ),
                       const SizedBox(height: 12),

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import '../queue/application_chat_screen.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/glass_card.dart';
 import '../../data/models/application_record.dart';
@@ -139,6 +140,16 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
         onTrackQueue: () {
           Navigator.of(context).popUntil((r) => r.isFirst);
           widget.onViewQueue();
+        },
+        onOpenChat: () {
+          final rec = _submitted!;
+          Navigator.of(context).popUntil((r) => r.isFirst);
+          widget.onViewQueue();
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => ApplicationChatScreen(store: widget.store, application: rec),
+            ),
+          );
         },
       );
     }
@@ -321,8 +332,13 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
 class _SubmissionSuccessScreen extends StatelessWidget {
   final ApplicationRecord record;
   final VoidCallback onTrackQueue;
+  final VoidCallback onOpenChat;
 
-  const _SubmissionSuccessScreen({required this.record, required this.onTrackQueue});
+  const _SubmissionSuccessScreen({
+    required this.record,
+    required this.onTrackQueue,
+    required this.onOpenChat,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -355,6 +371,16 @@ class _SubmissionSuccessScreen extends StatelessWidget {
                   label: 'Track Live Queue',
                   icon: Icons.layers_rounded,
                   onPressed: onTrackQueue,
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: onOpenChat,
+                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+                  label: const Text('Open Team Chat'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(46),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
                 ),
               ],
             ),

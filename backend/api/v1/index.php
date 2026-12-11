@@ -136,12 +136,17 @@ try {
 
         if ($method === 'GET' && $idSeg !== null) {
             $user = Security::requireAuth();
-            $c = CampaignEngine::getCampaign($idSeg);
+            $c = CampaignEngine::getCampaign($idSeg, $user);
             if (!$c) {
                 Response::error('Campaign not found.', 404);
             }
-            if ($user['role_slug'] === 'field_agent' && $c['status'] !== 'published') {
-                Response::error('Campaign is not currently live.', 403);
+            if ($user['role_slug'] === 'field_agent') {
+                if ($c['status'] !== 'published') {
+                    Response::error('Campaign is not currently live.', 403);
+                }
+                if (($c['visibility'] ?? 'public') === 'private' && ($c['agent_access_status'] ?? 'none') !== 'approved') {
+                    Response::error('This private campaign is invite-only.', 403);
+                }
             }
             Response::success(['campaign' => $c]);
         }
@@ -165,6 +170,33 @@ try {
             $campaign = CampaignEngine::duplicateCampaign($idSeg, (int) $admin['id']);
             Response::success(['campaign' => $campaign], 'Campaign duplicated.', 201);
         }
+
+        if ($method === 'POST' && $idSeg !== null && $subAction === 'apply') {
+            $agent = Security::requireAuth(['field_agent']);
+            $in = getRequestInput();
+            $res = CampaignEngine::applyForCampaign($idSeg, $agent, (string) ($in['note'] ?? ''));
+            Response::success(['access' => $res], 'Application to join campaign submitted.');
+        }
+
+        if ($method === 'POST' && $idSeg !== null && $subAction === 'access') {
+            $admin = Security::requireAuth(['super_admin']);
+            $in = getRequestInput();
+            $agentId = (int) ($in['agent_id'] ?? 0);
+            $decision = (string) ($in['decision'] ?? '');
+            $note = (string) ($in['note'] ?? '');
+            if ($agentId <= 0) {
+                Response::error('agent_id is required.', 422);
+            }
+            $res = CampaignEngine::reviewAgentAccess($idSeg, $agentId, $decision, (int) $admin['id'], $note);
+            Response::success(['access' => $res], 'Agent campaign access updated.');
+        }
+    }
+
+    if ($resource === 'campaign-access' && $method === 'GET') {
+        Security::requireAuth(['super_admin']);
+        $campaignId = isset($_GET['campaign_id']) ? (int) $_GET['campaign_id'] : null;
+        $statusFilter = isset($_GET['status']) ? trim((string) $_GET['status']) : null;
+        Response::success(['requests' => CampaignEngine::listAccessRequests($campaignId, $statusFilter)]);
     }
 
     // ------------------------------------------------------------------

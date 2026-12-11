@@ -138,6 +138,70 @@ class AgentRepository {
     return ApplicationRecord.fromJson((res['application'] as Map).cast<String, dynamic>());
   }
 
+  Future<String> applyForCampaign(int campaignId, {String note = ''}) async {
+    if (previewMode) {
+      await Future.delayed(const Duration(milliseconds: 300));
+      final idx = _previewCampaigns.indexWhere((c) => c.id == campaignId);
+      if (idx != -1) {
+        _previewCampaigns[idx] = _previewCampaigns[idx].copyWith(agentAccessStatus: 'pending');
+      }
+      return 'pending';
+    }
+    final res = await apiClient.post('campaigns/$campaignId/apply', {
+      if (note.isNotEmpty) 'note': note,
+    });
+    final access = (res['access'] as Map?)?.cast<String, dynamic>() ?? const {};
+    return (access['status'] ?? 'pending').toString();
+  }
+
+  Future<ApplicationRecord> sendChatMessage(int appId, String message) async {
+    if (previewMode) {
+      await Future.delayed(const Duration(milliseconds: 200));
+      final idx = _previewApps.indexWhere((a) => a.id == appId);
+      if (idx == -1) throw ApiException('Application not found.', 404);
+      final cur = _previewApps[idx];
+      final updated = ApplicationRecord(
+        id: cur.id,
+        appUid: cur.appUid,
+        campaignId: cur.campaignId,
+        campaignTitle: cur.campaignTitle,
+        customerName: cur.customerName,
+        customerMobile: cur.customerMobile,
+        customerEmail: cur.customerEmail,
+        status: cur.status,
+        queuePosition: cur.queuePosition,
+        priority: cur.priority,
+        verificationStatus: cur.verificationStatus,
+        providerOtpEnabled: cur.providerOtpEnabled,
+        providerRef: cur.providerRef,
+        commissionSnapshot: cur.commissionSnapshot,
+        managerName: cur.managerName,
+        createdAt: cur.createdAt,
+        formData: cur.formData,
+        documents: cur.documents,
+        history: cur.history,
+        notes: [
+          ...cur.notes,
+          ApplicationChatNote(
+            id: ++_nextId,
+            userId: _previewUser.id,
+            authorName: _previewUser.fullName,
+            authorRole: 'field_agent',
+            note: message,
+            createdAt: 'Just now',
+          ),
+        ],
+      );
+      _previewApps[idx] = updated;
+      return updated;
+    }
+    final res = await apiClient.post('applications/$appId/notes', {
+      'note': message,
+      'is_internal': 0,
+    });
+    return ApplicationRecord.fromJson((res['application'] as Map).cast<String, dynamic>());
+  }
+
   Future<ApplicationRecord> submitApplication({
     required Campaign campaign,
     required String customerName,

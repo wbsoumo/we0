@@ -74,7 +74,21 @@ class ProcessingEngine
 
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
-        return $stmt->fetchAll();
+        $rows = $stmt->fetchAll();
+        foreach ($rows as &$r) {
+            $r['id'] = (int) $r['id'];
+            $r['campaign_id'] = (int) $r['campaign_id'];
+            $r['agent_id'] = (int) $r['agent_id'];
+            $r['assigned_manager_id'] = $r['assigned_manager_id'] !== null ? (int) $r['assigned_manager_id'] : null;
+            $r['queue_number'] = $r['queue_number'] !== null ? (int) $r['queue_number'] : null;
+            $r['priority'] = (int) ($r['priority'] ?? 1);
+            $r['lock_version'] = (int) ($r['lock_version'] ?? 1);
+            $r['doc_count'] = (int) ($r['doc_count'] ?? 0);
+            $r['commission_snapshot'] = (float) ($r['commission_snapshot'] ?? 0);
+            $r['provider_otp_enabled'] = !empty($r['provider_otp_enabled']);
+            $r['requires_admin_approval'] = !empty($r['requires_admin_approval']);
+        }
+        return $rows;
     }
 
     public static function getApplicationDetail(int $appId, array $user): array
@@ -253,7 +267,10 @@ class ProcessingEngine
             Response::error('Note text cannot be empty.', 422);
         }
         $pdo = Database::pdo();
-        $stmt = $pdo->prepare('SELECT id, agent_id, assigned_manager_id FROM applications WHERE id = ? LIMIT 1');
+        $stmt = $pdo->prepare(
+            'SELECT a.id, a.app_uid, a.agent_id, a.assigned_manager_id, a.customer_name
+             FROM applications a WHERE a.id = ? LIMIT 1'
+        );
         $stmt->execute([$appId]);
         $app = $stmt->fetch();
         if (!$app) {
@@ -268,6 +285,44 @@ class ProcessingEngine
 
         $pdo->prepare('INSERT INTO application_notes (application_id, user_id, is_internal, note) VALUES (?, ?, ?, ?)')
             ->execute([$appId, (int) $user['id'], $isInternal ? 1 : 0, $clean]);
+
+        if (!$isInternal) {
+            $chatLink = 'pulseflow://application/' . $appId . '/chat';
+            $preview = mb_substr($clean, 0, 140, 'UTF-8');
+            if ($user['role_slug'] === 'field_agent') {
+                if (!empty($app['assigned_manager_id'])) {
+                    NotificationEngine::notifyUser(
+                        (int) $app['assigned_manager_id'],
+                        'application_chat',
+                        'Agent Message: ' . $app['app_uid'],
+                        $user['full_name'] . ': ' . $preview,
+                        'application',
+                        $appId,
+                        $chatLink
+                    );
+                } else {
+                    NotificationEngine::notifyRole(
+                        'backend_manager',
+                        'application_chat',
+                        'Agent Message: ' . $app['app_uid'],
+                        $user['full_name'] . ': ' . $preview,
+                        'application',
+                        $appId,
+                        $chatLink
+                    );
+                }
+            } else {
+                NotificationEngine::notifyUser(
+                    (int) $app['agent_id'],
+                    'application_chat',
+                    'Message on ' . $app['app_uid'],
+                    $user['full_name'] . ': ' . $preview,
+                    'application',
+                    $appId,
+                    $chatLink
+                );
+            }
+        }
 
         return self::getApplicationDetail($appId, $user);
     }

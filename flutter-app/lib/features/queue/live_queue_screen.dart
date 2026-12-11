@@ -3,6 +3,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/glass_card.dart';
 import '../../data/models/application_record.dart';
 import '../../state/agent_store.dart';
+import 'application_chat_screen.dart';
 import 'application_history_screen.dart';
 import 'provider_otp_dialog.dart';
 
@@ -67,6 +68,11 @@ class LiveQueueScreen extends StatelessWidget {
                   app: app,
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
+                      builder: (_) => ApplicationChatScreen(store: store, application: app),
+                    ),
+                  ),
+                  onOpenDetail: () => Navigator.of(context).push(
+                    MaterialPageRoute(
                       builder: (_) => ApplicationDetailScreen(store: store, application: app),
                     ),
                   ),
@@ -93,11 +99,13 @@ class LiveQueueScreen extends StatelessWidget {
 class _QueueCard extends StatelessWidget {
   final ApplicationRecord app;
   final VoidCallback onTap;
+  final VoidCallback onOpenDetail;
   final VoidCallback onVerifyOtp;
 
   const _QueueCard({
     required this.app,
     required this.onTap,
+    required this.onOpenDetail,
     required this.onVerifyOtp,
   });
 
@@ -199,6 +207,23 @@ class _QueueCard extends StatelessWidget {
               onPressed: onVerifyOtp,
             ),
           ],
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: onTap,
+                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: 17),
+                  label: const Text('Open Chat'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                onPressed: onOpenDetail,
+                child: const Text('Details'),
+              ),
+            ],
+          ),
         ],
       ),
     );

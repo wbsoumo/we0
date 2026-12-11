@@ -72,7 +72,10 @@ window.PulseFlow = (function ($) {
             'suspended': 'text-bg-danger',
             'online': 'text-bg-success',
             'busy': 'text-bg-warning',
-            'offline': 'text-bg-secondary'
+            'offline': 'text-bg-secondary',
+            'public': 'text-bg-success',
+            'need_approval': 'text-bg-warning',
+            'private': 'text-bg-dark'
         };
         const cls = map[status] || 'text-bg-light';
         return `<span class="badge badge-status ${cls}">${esc(status)}</span>`;

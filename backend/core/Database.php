@@ -41,7 +41,7 @@ class Database
             $needsMigration = $hasMigTable === false;
             if (!$needsMigration) {
                 $chk = self::$pdo->prepare('SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1');
-                $chk->execute(['002_queue_fcm_security']);
+                $chk->execute(['003_campaign_visibility_chat']);
                 $needsMigration = $chk->fetchColumn() === false;
             }
             if ($needsMigration) {

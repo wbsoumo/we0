@@ -10,6 +10,7 @@ import 'features/campaigns/dynamic_registration_screen.dart';
 import 'features/dashboard/home_dashboard_screen.dart';
 import 'features/notifications/notifications_screen.dart';
 import 'features/profile/profile_settings_screen.dart';
+import 'features/queue/application_chat_screen.dart';
 import 'features/queue/application_history_screen.dart';
 import 'features/queue/live_queue_screen.dart';
 import 'features/wallet/wallet_screen.dart';
@@ -55,11 +56,12 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
     }
   }
 
-  void _handleDeepLink(String rawLink) {
+  Future<void> _handleDeepLink(String rawLink) async {
     final uri = Uri.tryParse(rawLink);
     if (uri == null || uri.scheme != 'pulseflow') return;
     final host = uri.host;
     final seg = uri.pathSegments.isNotEmpty ? int.tryParse(uri.pathSegments.first) : null;
+    final sub = uri.pathSegments.length > 1 ? uri.pathSegments[1] : null;
     final nav = _navigatorKey.currentState;
     if (nav == null) return;
 
@@ -71,6 +73,16 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
     if (host == 'queue') {
       setState(() => _tabIndex = 2);
       nav.popUntil((r) => r.isFirst);
+      if (seg != null) {
+        final match = _store.applications.where((a) => a.id == seg).toList();
+        if (match.isNotEmpty) {
+          nav.push(
+            MaterialPageRoute(
+              builder: (_) => ApplicationChatScreen(store: _store, application: match.first),
+            ),
+          );
+        }
+      }
       return;
     }
     if (host == 'notifications') {
@@ -78,24 +90,48 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
       return;
     }
     if (host == 'campaign' && seg != null) {
-      final match = _store.campaigns.where((c) => c.id == seg).toList();
+      var match = _store.campaigns.where((c) => c.id == seg).toList();
+      if (match.isEmpty) {
+        await _store.refreshAll(silent: true);
+        if (!mounted || !nav.mounted) return;
+        match = _store.campaigns.where((c) => c.id == seg).toList();
+      }
       if (match.isNotEmpty) {
-        _openCampaignFlow(nav.context, match.first);
+        final campaign = match.first;
+        if (sub == 'form' && campaign.canSubmitLeads) {
+          nav.push(
+            MaterialPageRoute(
+              builder: (_) => DynamicRegistrationScreen(
+                store: _store,
+                campaign: campaign,
+                onViewQueue: () => setState(() => _tabIndex = 2),
+              ),
+            ),
+          );
+        } else {
+          _openCampaignFlow(nav.context, campaign);
+        }
       } else {
         setState(() => _tabIndex = 1);
       }
       return;
     }
     if (host == 'application' && seg != null) {
-      final match = _store.applications.where((a) => a.id == seg).toList();
+      setState(() => _tabIndex = 2);
+      nav.popUntil((r) => r.isFirst);
+      var match = _store.applications.where((a) => a.id == seg).toList();
+      if (match.isEmpty) {
+        await _store.refreshAll(silent: true);
+        match = _store.applications.where((a) => a.id == seg).toList();
+      }
       if (match.isNotEmpty) {
         nav.push(
           MaterialPageRoute(
-            builder: (_) => ApplicationDetailScreen(store: _store, application: match.first),
+            builder: (_) => sub == 'detail'
+                ? ApplicationDetailScreen(store: _store, application: match.first)
+                : ApplicationChatScreen(store: _store, application: match.first),
           ),
         );
-      } else {
-        setState(() => _tabIndex = 2);
       }
     }
   }
@@ -116,6 +152,7 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
     Navigator.of(navContext).push(
       MaterialPageRoute(
         builder: (_) => CampaignDetailsScreen(
+          store: _store,
           campaign: campaign,
           onStartRegistration: () {
             Navigator.of(navContext).push(

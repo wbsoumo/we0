@@ -1,3 +1,5 @@
+import '../../core/utils/json_parse.dart';
+
 class ApplicationHistoryItem {
   final String? fromStatus;
   final String toStatus;
@@ -24,6 +26,37 @@ class ApplicationHistoryItem {
   }
 }
 
+class ApplicationChatNote {
+  final int id;
+  final int userId;
+  final String authorName;
+  final String authorRole;
+  final String note;
+  final String createdAt;
+
+  const ApplicationChatNote({
+    required this.id,
+    required this.userId,
+    required this.authorName,
+    required this.authorRole,
+    required this.note,
+    required this.createdAt,
+  });
+
+  bool get isAgent => authorRole == 'field_agent';
+
+  factory ApplicationChatNote.fromJson(Map<String, dynamic> json) {
+    return ApplicationChatNote(
+      id: parseInt(json['id']),
+      userId: parseInt(json['user_id']),
+      authorName: (json['author_name'] ?? 'Team').toString(),
+      authorRole: (json['author_role'] ?? 'backend_manager').toString(),
+      note: (json['note'] ?? '').toString(),
+      createdAt: (json['created_at'] ?? '').toString(),
+    );
+  }
+}
+
 class ApplicationDocument {
   final int id;
   final String fieldKey;
@@ -39,7 +72,7 @@ class ApplicationDocument {
 
   factory ApplicationDocument.fromJson(Map<String, dynamic> json) {
     return ApplicationDocument(
-      id: (json['id'] as num?)?.toInt() ?? 0,
+      id: parseInt(json['id']),
       fieldKey: (json['field_key'] ?? '').toString(),
       originalName: (json['original_name'] ?? '').toString(),
       mimeType: (json['mime_type'] ?? 'image/jpeg').toString(),
@@ -67,6 +100,7 @@ class ApplicationRecord {
   final Map<String, dynamic> formData;
   final List<ApplicationDocument> documents;
   final List<ApplicationHistoryItem> history;
+  final List<ApplicationChatNote> notes;
 
   const ApplicationRecord({
     required this.id,
@@ -88,33 +122,41 @@ class ApplicationRecord {
     this.formData = const {},
     this.documents = const [],
     this.history = const [],
+    this.notes = const [],
   });
 
   factory ApplicationRecord.fromJson(Map<String, dynamic> json) {
     return ApplicationRecord(
-      id: (json['id'] as num?)?.toInt() ?? 0,
+      id: parseInt(json['id']),
       appUid: (json['app_uid'] ?? '').toString(),
-      campaignId: (json['campaign_id'] as num?)?.toInt() ?? 0,
+      campaignId: parseInt(json['campaign_id']),
       campaignTitle: (json['campaign_title'] ?? '').toString(),
       customerName: (json['customer_name'] ?? '').toString(),
       customerMobile: (json['customer_mobile'] ?? '').toString(),
       customerEmail: json['customer_email']?.toString(),
       status: (json['status'] ?? 'Submitted').toString(),
-      queuePosition: (json['queue_position'] as num?)?.toInt(),
-      priority: (json['priority'] as num?)?.toInt() ?? 1,
+      queuePosition: parseIntOrNull(json['queue_position']),
+      priority: parseInt(json['priority'], 1),
       verificationStatus: (json['verification_status'] ?? 'none').toString(),
-      providerOtpEnabled: json['provider_otp_enabled'] == true || json['provider_otp_enabled'] == 1,
+      providerOtpEnabled: parseBool(json['provider_otp_enabled']),
       providerRef: json['provider_ref']?.toString(),
-      commissionSnapshot: (json['commission_snapshot'] as num?)?.toDouble() ?? 0.0,
+      commissionSnapshot: parseDouble(json['commission_snapshot']),
       managerName: json['manager_name']?.toString(),
       createdAt: (json['created_at'] ?? '').toString(),
-      formData: (json['form_data'] as Map?)?.cast<String, dynamic>() ?? const {},
+      formData: json['form_data'] is Map ? (json['form_data'] as Map).cast<String, dynamic>() : const {},
       documents: (json['documents'] as List?)
-              ?.map((e) => ApplicationDocument.fromJson((e as Map).cast<String, dynamic>()))
+              ?.whereType<Map>()
+              .map((e) => ApplicationDocument.fromJson(e.cast<String, dynamic>()))
               .toList() ??
           const [],
       history: (json['history'] as List?)
-              ?.map((e) => ApplicationHistoryItem.fromJson((e as Map).cast<String, dynamic>()))
+              ?.whereType<Map>()
+              .map((e) => ApplicationHistoryItem.fromJson(e.cast<String, dynamic>()))
+              .toList() ??
+          const [],
+      notes: (json['notes'] as List?)
+              ?.whereType<Map>()
+              .map((e) => ApplicationChatNote.fromJson(e.cast<String, dynamic>()))
               .toList() ??
           const [],
     );

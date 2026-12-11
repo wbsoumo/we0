@@ -202,17 +202,21 @@ if ($basePath === '.' || $basePath === '/') {
                     </div>
 
                     <div class="col-lg-5">
-                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Internal Remarks &amp; Notes</h6>
+                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Agent Chat &amp; Internal Notes</h6>
                         <form id="procNoteForm" class="mb-3">
-                            <div class="input-group input-group-sm">
-                                <input class="form-control" id="procNoteInput" placeholder="Add internal note..." required>
-                                <button class="btn btn-primary" type="submit">Add</button>
+                            <div class="input-group input-group-sm mb-2">
+                                <input class="form-control" id="procNoteInput" placeholder="Message agent or add internal note..." required>
+                                <button class="btn btn-primary" type="submit">Send</button>
                             </div>
+                            <select class="form-select form-select-sm" id="procNoteVisibility">
+                                <option value="0" selected>Send to Field Agent (Chat)</option>
+                                <option value="1">Internal Remark Only (Hidden from Agent)</option>
+                            </select>
                         </form>
-                        <ul class="list-group list-group-flush small mb-4" id="procNotesList" style="max-height:170px;overflow-y:auto;"></ul>
+                        <ul class="list-group list-group-flush small mb-4" id="procNotesList" style="max-height:190px;overflow-y:auto;"></ul>
 
                         <h6 class="small fw-bold text-uppercase text-muted mb-2">Activity Timeline</h6>
-                        <ul class="list-group list-group-flush small" id="procHistoryList" style="max-height:220px;overflow-y:auto;"></ul>
+                        <ul class="list-group list-group-flush small" id="procHistoryList" style="max-height:200px;overflow-y:auto;"></ul>
                     </div>
                 </div>
             </div>

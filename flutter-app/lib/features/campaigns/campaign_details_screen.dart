@@ -2,19 +2,63 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/glass_card.dart';
 import '../../data/models/campaign.dart';
+import '../../state/agent_store.dart';
 
-class CampaignDetailsScreen extends StatelessWidget {
+class CampaignDetailsScreen extends StatefulWidget {
+  final AgentStore store;
   final Campaign campaign;
   final VoidCallback onStartRegistration;
 
   const CampaignDetailsScreen({
     super.key,
+    required this.store,
     required this.campaign,
     required this.onStartRegistration,
   });
 
   @override
+  State<CampaignDetailsScreen> createState() => _CampaignDetailsScreenState();
+}
+
+class _CampaignDetailsScreenState extends State<CampaignDetailsScreen> {
+  final _noteCtrl = TextEditingController();
+  bool _applying = false;
+  String? _statusMsg;
+
+  @override
+  void dispose() {
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _applyToJoin(Campaign current) async {
+    setState(() {
+      _applying = true;
+      _statusMsg = null;
+    });
+    try {
+      await widget.store.applyForCampaign(current.id, note: _noteCtrl.text.trim());
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Application submitted to Admin for campaign access.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _statusMsg = e.toString().replaceFirst('Exception: ', ''));
+      }
+    } finally {
+      if (mounted) setState(() => _applying = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final campaign = widget.store.campaigns.firstWhere(
+      (c) => c.id == widget.campaign.id,
+      orElse: () => widget.campaign,
+    );
+
     return GlassScaffold(
       appBar: AppBar(title: const Text('Campaign Details')),
       body: ListView(
@@ -33,7 +77,7 @@ class CampaignDetailsScreen extends StatelessWidget {
                       decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(999)),
                       child: Text(campaign.category, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
                     ),
-                    StatusBadge(status: campaign.status),
+                    StatusBadge(status: campaign.visibility),
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -96,11 +140,62 @@ class CampaignDetailsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 20),
-          GradientButton(
-            label: 'Register Customer',
-            icon: Icons.app_registration_rounded,
-            onPressed: onStartRegistration,
-          ),
+          if (campaign.canSubmitLeads)
+            GradientButton(
+              label: 'Register Customer',
+              icon: Icons.app_registration_rounded,
+              onPressed: widget.onStartRegistration,
+            )
+          else if (campaign.agentAccessStatus == 'pending')
+            GlassCard(
+              child: Row(
+                children: [
+                  const Icon(Icons.hourglass_top_rounded, color: Colors.amber),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      'Access Request Pending Admin Approval',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  StatusBadge(status: 'pending'),
+                ],
+              ),
+            )
+          else
+            GlassCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (campaign.agentAccessStatus == 'rejected')
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 10),
+                      child: Text(
+                        'Previous request was declined. You may re-apply below.',
+                        style: TextStyle(color: AppColors.rose, fontWeight: FontWeight.w600, fontSize: 12.5),
+                      ),
+                    ),
+                  TextField(
+                    controller: _noteCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Application Note for Admin (optional)',
+                      hintText: 'Region, experience, or remarks',
+                    ),
+                  ),
+                  if (_statusMsg != null) ...[
+                    const SizedBox(height: 8),
+                    Text(_statusMsg!, style: const TextStyle(color: AppColors.rose, fontWeight: FontWeight.w600)),
+                  ],
+                  const SizedBox(height: 12),
+                  GradientButton(
+                    label: 'Apply to Join Campaign',
+                    icon: Icons.verified_outlined,
+                    loading: _applying,
+                    onPressed: () => _applyToJoin(campaign),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
     );

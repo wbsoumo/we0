@@ -69,6 +69,13 @@ class QueueEngine
         if ($campaign['status'] !== 'published') {
             Response::error('This campaign is not accepting submissions.', 422);
         }
+        if ($agent['role_slug'] === 'field_agent' && ($campaign['visibility'] ?? 'public') !== 'public') {
+            $accStmt = Database::pdo()->prepare('SELECT status FROM campaign_agent_access WHERE campaign_id = ? AND agent_id = ? LIMIT 1');
+            $accStmt->execute([$campaignId, (int) $agent['id']]);
+            if ($accStmt->fetchColumn() !== 'approved') {
+                Response::error('Admin approval is required before submitting leads to this campaign.', 403);
+            }
+        }
         $now = time();
         if (!empty($campaign['starts_at']) && strtotime((string) $campaign['starts_at']) > $now) {
             Response::error('Campaign has not started yet.', 422);

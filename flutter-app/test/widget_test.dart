@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pulseflow_agent/app.dart';
+import 'package:pulseflow_agent/data/models/application_record.dart';
+import 'package:pulseflow_agent/data/models/campaign.dart';
+import 'package:pulseflow_agent/data/models/wallet_models.dart';
 import 'package:pulseflow_agent/state/agent_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -81,6 +84,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Verification Successful'), findsWidgets);
 
+    // Let transient SnackBar dismiss cleanly before pushing chat screen
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    // 5b. Open Chat Screen & send agent message
+    await tester.tap(find.text('Open Chat').first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'Customer KYC completed cleanly');
+    await tester.tap(find.byIcon(Icons.send_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('Customer KYC completed cleanly'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
     // 6. Wallet & Withdrawal
     await tester.tap(find.text('Wallet'));
     await tester.pumpAndSettle();
@@ -100,5 +117,43 @@ void main() {
     expect(find.text('Notifications'), findsOneWidget);
 
     store.dispose();
+  });
+
+  test('Handles PDO stringified numeric JSON fields safely', () {
+    final c = Campaign.fromJson({
+      'id': '12',
+      'title': 'Stringified Campaign',
+      'category': 'Finance',
+      'commission_amount': '275.50',
+      'provider_otp_enabled': '1',
+      'priority_weight': '4',
+      'visibility': 'need_approval',
+      'agent_access_status': 'approved',
+    });
+    expect(c.id, 12);
+    expect(c.commissionAmount, 275.50);
+    expect(c.providerOtpEnabled, isTrue);
+    expect(c.priorityWeight, 4);
+    expect(c.visibility, 'need_approval');
+    expect(c.canSubmitLeads, isTrue);
+
+    final a = ApplicationRecord.fromJson({
+      'id': '45',
+      'app_uid': 'APP123',
+      'campaign_id': '12',
+      'commission_snapshot': '275.50',
+      'provider_otp_enabled': 0,
+      'priority': '4',
+    });
+    expect(a.id, 45);
+    expect(a.commissionSnapshot, 275.50);
+
+    final w = WalletTransaction.fromJson({
+      'id': '99',
+      'amount': '120.75',
+      'tx_type': 'credit',
+    });
+    expect(w.id, 99);
+    expect(w.amount, 120.75);
   });
 }

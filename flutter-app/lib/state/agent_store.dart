@@ -168,28 +168,88 @@ class AgentStore extends ChangeNotifier {
       errorMessage = null;
       notifyListeners();
     }
-    try {
-      final results = await Future.wait([
-        repository.fetchLiveCampaigns(),
-        repository.fetchApplications(),
-        repository.fetchWallet(),
-        repository.fetchNotifications(),
-      ]);
-      campaigns = results[0] as List<Campaign>;
-      applications = results[1] as List<ApplicationRecord>;
-      final walletTuple = results[2] as (WalletSummary, List<WalletTransaction>, List<WithdrawalRequest>);
-      walletSummary = walletTuple.$1;
-      transactions = walletTuple.$2;
-      withdrawals = walletTuple.$3;
-      notifications = results[3] as List<AppNotification>;
-      errorMessage = null;
-      _updateAdaptiveInterval();
-    } catch (e) {
-      errorMessage = e.toString();
-    } finally {
+    String? firstError;
+    var unauthorized = false;
+
+    Future<T?> safeCall<T>(Future<T> Function() fn) async {
+      try {
+        return await fn();
+      } on ApiException catch (e) {
+        if (e.statusCode == 401) {
+          unauthorized = true;
+        }
+        firstError ??= e.message;
+        return null;
+      } catch (e) {
+        firstError ??= e.toString();
+        return null;
+      }
+    }
+
+    final cFuture = safeCall(repository.fetchLiveCampaigns);
+    final aFuture = safeCall(repository.fetchApplications);
+    final wFuture = safeCall(repository.fetchWallet);
+    final nFuture = safeCall(repository.fetchNotifications);
+
+    final cRes = await cFuture;
+    final aRes = await aFuture;
+    final wRes = await wFuture;
+    final nRes = await nFuture;
+
+    if (unauthorized && !repository.previewMode) {
+      await logout();
       loading = false;
       notifyListeners();
+      return;
     }
+
+    if (cRes != null) campaigns = cRes;
+    if (aRes != null) applications = aRes;
+    if (wRes != null) {
+      walletSummary = wRes.$1;
+      transactions = wRes.$2;
+      withdrawals = wRes.$3;
+    }
+    if (nRes != null) notifications = nRes;
+
+    errorMessage = firstError;
+    _updateAdaptiveInterval();
+    loading = false;
+    notifyListeners();
+  }
+
+  Future<String> applyForCampaign(int campaignId, {String note = ''}) async {
+    final status = await repository.applyForCampaign(campaignId, note: note);
+    await refreshAll(silent: true);
+    return status;
+  }
+
+  Future<ApplicationRecord> fetchApplicationDetail(int appId) async {
+    final detail = await repository.fetchApplicationDetail(appId);
+    final idx = applications.indexWhere((a) => a.id == appId);
+    if (idx != -1) {
+      applications = [
+        ...applications.sublist(0, idx),
+        detail,
+        ...applications.sublist(idx + 1),
+      ];
+      notifyListeners();
+    }
+    return detail;
+  }
+
+  Future<ApplicationRecord> sendChatMessage(int appId, String message) async {
+    final detail = await repository.sendChatMessage(appId, message);
+    final idx = applications.indexWhere((a) => a.id == appId);
+    if (idx != -1) {
+      applications = [
+        ...applications.sublist(0, idx),
+        detail,
+        ...applications.sublist(idx + 1),
+      ];
+    }
+    notifyListeners();
+    return detail;
   }
 
   Future<void> _adaptiveQueueTick() async {

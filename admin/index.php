@@ -114,15 +114,32 @@ if ($basePath === '.' || $basePath === '/') {
 
         <!-- TAB: CAMPAIGNS -->
         <section class="admin-tab d-none" id="tab-campaigns">
-            <div class="glass-card p-3 p-md-4">
+            <div class="glass-card p-3 p-md-4 mb-4">
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                     <h2 class="h6 fw-semibold mb-0">All Campaigns</h2>
                     <button class="btn btn-sm btn-gradient-primary" id="newCampaignBtn"><i class="bi bi-plus-lg me-1"></i>New Campaign</button>
                 </div>
                 <div class="table-responsive">
                     <table class="table table-hover align-middle small mb-0">
-                        <thead><tr><th>Campaign</th><th>Category</th><th>Commission</th><th>Dup Rule</th><th>Apps</th><th>Status</th><th class="text-end">Actions</th></tr></thead>
+                        <thead><tr><th>Campaign</th><th>Visibility</th><th>Category</th><th>Commission</th><th>Dup Rule</th><th>Apps</th><th>Status</th><th class="text-end">Actions</th></tr></thead>
                         <tbody id="campaignsTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="glass-card p-3 p-md-4">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <h2 class="h6 fw-semibold mb-0">Campaign Agent Access Requests &amp; Approvals</h2>
+                    <select class="form-select form-select-sm" id="accessStatusFilter" style="width:auto;">
+                        <option value="">All Requests</option>
+                        <option value="pending" selected>Pending Only</option>
+                        <option value="approved">Approved</option>
+                        <option value="rejected">Rejected</option>
+                    </select>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle small mb-0">
+                        <thead><tr><th>Campaign</th><th>Agent</th><th>Note</th><th>Status</th><th>Updated</th><th class="text-end">Decision</th></tr></thead>
+                        <tbody id="accessRequestsTableBody"></tbody>
                     </table>
                 </div>
             </div>
@@ -397,7 +414,15 @@ if ($basePath === '.' || $basePath === '/') {
                                 <option value="closed">Closed</option>
                             </select>
                         </div>
-                        <div class="col-md-6"><label class="form-label small fw-semibold">Logo URL</label><input type="url" class="form-control form-control-sm" id="campLogoUrl"></div>
+                        <div class="col-md-3">
+                            <label class="form-label small fw-semibold">Campaign Visibility</label>
+                            <select class="form-select form-select-sm" id="campVisibility">
+                                <option value="public">Public (All Agents)</option>
+                                <option value="need_approval">Need Approval (Agents Apply)</option>
+                                <option value="private">Private (Selected Agents Only)</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3"><label class="form-label small fw-semibold">Logo URL</label><input type="url" class="form-control form-control-sm" id="campLogoUrl"></div>
                         <div class="col-md-3">
                             <label class="form-label small fw-semibold">Duplicate Mobile Rule</label>
                             <select class="form-select form-select-sm" id="campDupScope">
@@ -416,9 +441,13 @@ if ($basePath === '.' || $basePath === '/') {
                             <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="campReqApproval" checked><label class="form-check-label small" for="campReqApproval">Admin Approval</label></div>
                             <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="campProviderOtp"><label class="form-check-label small" for="campProviderOtp">Provider OTP Flow</label></div>
                         </div>
-                        <div class="col-12">
+                        <div class="col-md-6">
                             <label class="form-label small fw-semibold">Assigned Managers (leave empty for all managers)</label>
                             <select class="form-select form-select-sm" id="campManagersSelect" multiple size="3"></select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Approved Field Agents (for Private / Pre-approved)</label>
+                            <select class="form-select form-select-sm" id="campAgentsSelect" multiple size="3"></select>
                         </div>
                     </div>
 

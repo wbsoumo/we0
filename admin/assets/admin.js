@@ -9,6 +9,7 @@ $(function () {
     let campaignChart = null;
     let activeAppId = 0;
     let cachedManagers = [];
+    let cachedAgents = [];
 
     const campaignModal = new bootstrap.Modal('#campaignModal');
     const userModal = new bootstrap.Modal('#userModal');
@@ -85,11 +86,14 @@ $(function () {
         PF.api('GET', 'users', { role: 'backend_manager' }).done(res => {
             cachedManagers = res.users || [];
         });
+        PF.api('GET', 'users', { role: 'field_agent' }).done(res => {
+            cachedAgents = res.users || [];
+        });
     }
 
     function loadTabData(tab) {
         if (tab === 'overview' || tab === 'reports') loadDashboard();
-        if (tab === 'campaigns') loadCampaigns();
+        if (tab === 'campaigns') { loadCampaigns(); loadAccessRequests(); }
         if (tab === 'applications' || tab === 'overview') loadApplications();
         if (tab === 'queue') loadQueue();
         if (tab === 'agents') loadUsers('field_agent', '#agentsTableBody');
@@ -202,6 +206,7 @@ $(function () {
             $('#campaignsTableBody').html(list.map(c => `
                 <tr>
                     <td><div class="fw-semibold">${PF.esc(c.title)} <span class="badge text-bg-light border">P${c.priority_weight || 1}</span></div><div class="text-muted">${c.fields.length} fields</div></td>
+                    <td>${PF.statusBadge(c.visibility || 'public')}${c.pending_access_count > 0 ? ` <span class="badge text-bg-danger">${c.pending_access_count} req</span>` : ''}</td>
                     <td>${PF.esc(c.category)}</td>
                     <td class="fw-semibold">${PF.money(c.commission_amount)}</td>
                     <td><span class="badge text-bg-light border">${PF.esc(c.duplicate_mobile_scope)}</span></td>
@@ -216,9 +221,43 @@ $(function () {
                             ${c.status !== 'closed' ? `<button class="btn btn-outline-danger btn-status-camp" data-id="${c.id}" data-status="closed">Close</button>` : ''}
                         </div>
                     </td>
-                </tr>`).join('') || '<tr><td colspan="7" class="text-center text-muted py-4">No campaigns yet.</td></tr>');
+                </tr>`).join('') || '<tr><td colspan="8" class="text-center text-muted py-4">No campaigns yet.</td></tr>');
         });
     }
+
+    function loadAccessRequests() {
+        const status = $('#accessStatusFilter').val();
+        PF.api('GET', 'campaign-access', status ? { status } : {}).done(res => {
+            const list = res.requests || [];
+            $('#accessRequestsTableBody').html(list.map(r => `
+                <tr>
+                    <td><div class="fw-semibold">${PF.esc(r.campaign_title)}</div><div>${PF.statusBadge(r.campaign_visibility)}</div></td>
+                    <td><div>${PF.esc(r.agent_name)}</div><div class="text-muted mono">${PF.esc(r.agent_mobile)}</div></td>
+                    <td>${PF.esc(r.request_note || '-')}</td>
+                    <td>${PF.statusBadge(r.status)}</td>
+                    <td class="text-muted">${PF.esc(r.updated_at || r.created_at)}</td>
+                    <td class="text-end text-nowrap">
+                        ${r.status !== 'approved' ? `<button class="btn btn-sm btn-gradient-emerald btn-rev-access" data-cid="${r.campaign_id}" data-aid="${r.agent_id}" data-dec="approved">Approve</button>` : ''}
+                        ${r.status !== 'rejected' ? `<button class="btn btn-sm btn-outline-danger btn-rev-access" data-cid="${r.campaign_id}" data-aid="${r.agent_id}" data-dec="rejected">Reject</button>` : ''}
+                    </td>
+                </tr>`).join('') || '<tr><td colspan="6" class="text-center text-muted py-3">No campaign access requests.</td></tr>');
+        });
+    }
+
+    $('#accessStatusFilter').on('change', loadAccessRequests);
+
+    $(document).on('click', '.btn-rev-access', function () {
+        const cid = $(this).data('cid');
+        const aid = $(this).data('aid');
+        const decision = $(this).data('dec');
+        PF.api('POST', `campaigns/${cid}/access`, { agent_id: aid, decision })
+            .done(() => {
+                PF.toast(`Agent access ${decision}.`);
+                loadAccessRequests();
+                loadCampaigns();
+            })
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
+    });
 
     function addFieldRow(f) {
         const field = f || { field_key: '', label: '', field_type: 'text', is_required: true, options: [], validation_rules: {} };
@@ -260,15 +299,26 @@ $(function () {
         });
     }
 
+    function populateAgentSelect(selectedIds) {
+        const $sel = $('#campAgentsSelect').empty();
+        cachedAgents.forEach(a => {
+            const sel = (selectedIds || []).includes(Number(a.id)) ? 'selected' : '';
+            $sel.append(`<option value="${a.id}" ${sel}>${PF.esc(a.full_name)} (${PF.esc(a.mobile)})</option>`);
+        });
+    }
+
     $('#newCampaignBtn').on('click', function () {
         $('#campaignModalTitle').text('Create Campaign');
         $('#campaignForm')[0].reset();
         $('#campId').val(0);
+        $('#campStatus').val('published');
+        $('#campVisibility').val('public');
         $('#campReqApproval').prop('checked', true);
         $('#dynamicFieldsContainer').empty();
         addFieldRow({ label: 'PAN / ID Number', field_key: 'id_number', field_type: 'text', is_required: true });
         addFieldRow({ label: 'ID Document Photo', field_key: 'id_document', field_type: 'file', is_required: true });
         populateManagerSelect([]);
+        populateAgentSelect([]);
         campaignModal.show();
     });
 
@@ -285,6 +335,7 @@ $(function () {
             $('#campCategory').val(c.category);
             $('#campCommission').val(c.commission_amount);
             $('#campStatus').val(c.status);
+            $('#campVisibility').val(c.visibility || 'public');
             $('#campLogoUrl').val(c.logo_url || '');
             $('#campDupScope').val(c.duplicate_mobile_scope);
             $('#campPriorityWeight').val(c.priority_weight || 1);
@@ -298,6 +349,7 @@ $(function () {
             $('#dynamicFieldsContainer').empty();
             (c.fields || []).forEach(f => addFieldRow(f));
             populateManagerSelect((c.assigned_managers || []).map(m => Number(m.manager_id)));
+            populateAgentSelect((c.approved_agents || []).map(a => Number(a.agent_id)));
             campaignModal.show();
         });
     });
@@ -329,6 +381,7 @@ $(function () {
             category: $('#campCategory').val().trim(),
             commission_amount: Number($('#campCommission').val() || 0),
             status: $('#campStatus').val(),
+            visibility: $('#campVisibility').val(),
             logo_url: $('#campLogoUrl').val().trim(),
             duplicate_mobile_scope: $('#campDupScope').val(),
             priority_weight: Number($('#campPriorityWeight').val() || 1),
@@ -340,6 +393,7 @@ $(function () {
             requires_admin_approval: $('#campReqApproval').is(':checked'),
             provider_otp_enabled: $('#campProviderOtp').is(':checked'),
             manager_ids: ($('#campManagersSelect').val() || []).map(Number),
+            approved_agent_ids: ($('#campAgentsSelect').val() || []).map(Number),
             fields
         };
 
@@ -397,27 +451,54 @@ $(function () {
     $('#appSearchInput').on('input', loadApplications);
     $('#appStatusFilter').on('change', loadApplications);
 
+    function renderAdminAppModal(a) {
+        $('#appModalTitle').text(`${a.app_uid} • ${a.campaign_title}`);
+        $('#appModalSub').text(`Agent: ${a.agent_name} (${a.agent_mobile}) • Commission: ${PF.money(a.commission_snapshot)}`);
+        const fieldsHtml = PF.renderDynamicFormValues(a.fields, a.form_data, a.documents, PF.apiBase + '/documents');
+        const notesHtml = (a.notes || []).map(n => `
+            <li class="list-group-item small ${Number(n.is_internal) === 0 ? 'bg-info bg-opacity-10' : ''}">
+                <div class="d-flex justify-content-between">
+                    <strong>${PF.esc(n.author_name)} <span class="badge ${Number(n.is_internal) === 0 ? 'text-bg-info' : 'text-bg-secondary'}">${Number(n.is_internal) === 0 ? 'Agent Chat' : 'Internal'}</span></strong>
+                    <span class="text-muted">${PF.esc(n.created_at)}</span>
+                </div>
+                <div>${PF.esc(n.note)}</div>
+            </li>`).join('') || '<li class="list-group-item text-muted small">No messages yet.</li>';
+        const histHtml = (a.history || []).map(h => `
+            <li class="list-group-item d-flex justify-content-between small">
+                <span><strong>${PF.esc(h.to_status)}</strong> — ${PF.esc(h.note || '')}</span>
+                <span class="text-muted">${PF.esc(h.created_at)}</span>
+            </li>`).join('');
+        $('#appModalBody').html(`
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <div><strong>${PF.esc(a.customer_name)}</strong> • ${PF.esc(a.customer_mobile)}</div>
+                <div>${PF.statusBadge(a.status)}</div>
+            </div>
+            <div class="row g-2 mb-3">${fieldsHtml}</div>
+            <h6 class="small fw-bold text-uppercase text-muted mt-3">Agent Chat &amp; Notes</h6>
+            <form id="adminAppChatForm" class="input-group input-group-sm mb-2">
+                <input class="form-control" id="adminChatInput" placeholder="Message field agent..." required>
+                <button class="btn btn-primary" type="submit">Send</button>
+            </form>
+            <ul class="list-group list-group-flush mb-3" style="max-height:170px;overflow-y:auto;">${notesHtml}</ul>
+            <h6 class="small fw-bold text-uppercase text-muted">Status Timeline</h6>
+            <ul class="list-group list-group-flush">${histHtml}</ul>
+        `);
+    }
+
+    $(document).on('submit', '#adminAppChatForm', function (e) {
+        e.preventDefault();
+        if (!activeAppId) return;
+        const msg = $('#adminChatInput').val().trim();
+        if (!msg) return;
+        PF.api('POST', `applications/${activeAppId}/notes`, { note: msg, is_internal: 0 })
+            .done(res => renderAdminAppModal(res.application))
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to send message.', 'error'));
+    });
+
     $(document).on('click', '.btn-view-app', function () {
         activeAppId = Number($(this).data('id'));
         PF.api('GET', 'applications/' + activeAppId).done(res => {
-            const a = res.application;
-            $('#appModalTitle').text(`${a.app_uid} • ${a.campaign_title}`);
-            $('#appModalSub').text(`Agent: ${a.agent_name} (${a.agent_mobile}) • Commission: ${PF.money(a.commission_snapshot)}`);
-            const fieldsHtml = PF.renderDynamicFormValues(a.fields, a.form_data, a.documents, PF.apiBase + '/documents');
-            const histHtml = (a.history || []).map(h => `
-                <li class="list-group-item d-flex justify-content-between small">
-                    <span><strong>${PF.esc(h.to_status)}</strong> — ${PF.esc(h.note || '')}</span>
-                    <span class="text-muted">${PF.esc(h.created_at)}</span>
-                </li>`).join('');
-            $('#appModalBody').html(`
-                <div class="d-flex justify-content-between align-items-center mb-3">
-                    <div><strong>${PF.esc(a.customer_name)}</strong> • ${PF.esc(a.customer_mobile)}</div>
-                    <div>${PF.statusBadge(a.status)}</div>
-                </div>
-                <div class="row g-2 mb-3">${fieldsHtml}</div>
-                <h6 class="small fw-bold text-uppercase text-muted">Status Timeline</h6>
-                <ul class="list-group list-group-flush">${histHtml}</ul>
-            `);
+            renderAdminAppModal(res.application);
             $('#adminDecisionNote').val('');
             appModal.show();
         });

@@ -105,7 +105,16 @@ class WalletEngine
         $sql .= ' ORDER BY wt.created_at DESC, wt.id DESC LIMIT 200';
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
-        return $stmt->fetchAll();
+        $rows = $stmt->fetchAll();
+        foreach ($rows as &$r) {
+            $r['id'] = (int) $r['id'];
+            $r['wallet_id'] = (int) $r['wallet_id'];
+            $r['user_id'] = (int) $r['user_id'];
+            $r['application_id'] = $r['application_id'] !== null ? (int) $r['application_id'] : null;
+            $r['withdrawal_id'] = $r['withdrawal_id'] !== null ? (int) $r['withdrawal_id'] : null;
+            $r['amount'] = (float) $r['amount'];
+        }
+        return $rows;
     }
 
     public static function listWalletsWithBalances(): array
@@ -219,6 +228,9 @@ class WalletEngine
         $stmt->execute($params);
         $rows = $stmt->fetchAll();
         foreach ($rows as &$r) {
+            $r['id'] = (int) $r['id'];
+            $r['user_id'] = (int) $r['user_id'];
+            $r['wallet_id'] = (int) $r['wallet_id'];
             $r['amount'] = (float) $r['amount'];
             $r['payout_details'] = json_decode((string) $r['payout_details_json'], true) ?: [];
         }
