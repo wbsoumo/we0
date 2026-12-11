@@ -1,0 +1,140 @@
+import 'package:flutter/material.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/glass_card.dart';
+import '../../data/models/campaign.dart';
+import '../../state/agent_store.dart';
+
+class CampaignsListScreen extends StatefulWidget {
+  final AgentStore store;
+  final ValueChanged<Campaign> onOpenDetails;
+
+  const CampaignsListScreen({
+    super.key,
+    required this.store,
+    required this.onOpenDetails,
+  });
+
+  @override
+  State<CampaignsListScreen> createState() => _CampaignsListScreenState();
+}
+
+class _CampaignsListScreenState extends State<CampaignsListScreen> {
+  String _search = '';
+  String _category = 'All';
+
+  @override
+  Widget build(BuildContext context) {
+    final all = widget.store.campaigns;
+    final categories = ['All', ...{for (final c in all) c.category}];
+    final filtered = all.where((c) {
+      final matchesCat = _category == 'All' || c.category == _category;
+      final matchesQuery = _search.isEmpty ||
+          c.title.toLowerCase().contains(_search.toLowerCase()) ||
+          c.category.toLowerCase().contains(_search.toLowerCase());
+      return matchesCat && matchesQuery;
+    }).toList();
+
+    return RefreshIndicator(
+      onRefresh: () => widget.store.refreshAll(),
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: [
+          const Text('Live Campaigns', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 12),
+          TextField(
+            onChanged: (v) => setState(() => _search = v.trim()),
+            decoration: const InputDecoration(
+              hintText: 'Search campaigns...',
+              prefixIcon: Icon(Icons.search_rounded),
+            ),
+          ),
+          const SizedBox(height: 12),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: categories.map((cat) {
+                final selected = _category == cat;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(cat),
+                    selected: selected,
+                    onSelected: (_) => setState(() => _category = cat),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 14),
+          if (widget.store.loading && all.isEmpty)
+            const Center(child: Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator()))
+          else if (filtered.isEmpty)
+            const GlassCard(child: EmptyStateView(icon: Icons.search_off_rounded, title: 'No matching campaigns'))
+          else
+            ...filtered.map(
+              (c) => Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: GlassCard(
+                  onTap: () => widget.onOpenDetails(c),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              gradient: AppColors.primaryGradient,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(Icons.campaign_rounded, color: Colors.white),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(c.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5)),
+                                Text(c.category, style: const TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
+                              ],
+                            ),
+                          ),
+                          StatusBadge(status: c.status),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Commission: ${c.commissionAmount.toStringAsFixed(2)}',
+                            style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.emerald),
+                          ),
+                          Row(
+                            children: [
+                              if (c.providerOtpEnabled)
+                                Container(
+                                  margin: const EdgeInsets.only(right: 6),
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.violet.withValues(alpha: 0.1),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: const Text('OTP', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.violet)),
+                                ),
+                              const Icon(Icons.arrow_forward_ios_rounded, size: 15, color: AppColors.textMuted),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

@@ -1,0 +1,447 @@
+<?php
+declare(strict_types=1);
+
+require_once dirname(__DIR__, 2) . '/config/env.php';
+require_once dirname(__DIR__, 2) . '/core/Database.php';
+require_once dirname(__DIR__, 2) . '/core/Response.php';
+require_once dirname(__DIR__, 2) . '/core/Security.php';
+require_once dirname(__DIR__, 2) . '/core/Validator.php';
+require_once dirname(__DIR__, 2) . '/core/FileStorage.php';
+require_once dirname(__DIR__, 2) . '/engines/AuthEngine.php';
+require_once dirname(__DIR__, 2) . '/engines/CampaignEngine.php';
+require_once dirname(__DIR__, 2) . '/engines/FormEngine.php';
+require_once dirname(__DIR__, 2) . '/engines/QueueEngine.php';
+require_once dirname(__DIR__, 2) . '/engines/ProcessingEngine.php';
+require_once dirname(__DIR__, 2) . '/engines/WalletEngine.php';
+require_once dirname(__DIR__, 2) . '/engines/NotificationEngine.php';
+require_once dirname(__DIR__, 2) . '/engines/ReportEngine.php';
+
+function getRequestInput(): array
+{
+    $contentType = strtolower((string) ($_SERVER['CONTENT_TYPE'] ?? ''));
+    if (str_contains($contentType, 'application/json')) {
+        $raw = file_get_contents('php://input');
+        $decoded = is_string($raw) ? json_decode($raw, true) : null;
+        return is_array($decoded) ? $decoded : [];
+    }
+    return $_POST;
+}
+
+$method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
+$route = trim((string) ($_GET['route'] ?? ''), '/');
+$segments = $route === '' ? [] : explode('/', $route);
+$resource = $segments[0] ?? '';
+$idSeg = isset($segments[1]) && ctype_digit($segments[1]) ? (int) $segments[1] : null;
+$subAction = $segments[2] ?? ($segments[1] ?? '');
+
+try {
+    // ------------------------------------------------------------------
+    // Health
+    // ------------------------------------------------------------------
+    if ($resource === 'health' && $method === 'GET') {
+        Database::pdo()->query('SELECT 1');
+        Response::success(['status' => 'healthy', 'timestamp' => gmdate('c')]);
+    }
+
+    // ------------------------------------------------------------------
+    // Authentication
+    // ------------------------------------------------------------------
+    if ($resource === 'auth') {
+        $authAction = $segments[1] ?? '';
+
+        if ($authAction === 'login' && $method === 'POST') {
+            Security::requireCsrfForPublicPost();
+            $in = getRequestInput();
+            $res = AuthEngine::loginWithPassword(
+                (string) ($in['identifier'] ?? $in['email'] ?? $in['mobile'] ?? ''),
+                (string) ($in['password'] ?? ''),
+                ($in['device_type'] ?? 'web') === 'android' ? 'android' : 'web'
+            );
+            Response::success($res, 'Login successful.');
+        }
+
+        if ($authAction === 'otp' && ($segments[2] ?? '') === 'request' && $method === 'POST') {
+            $in = getRequestInput();
+            $res = AuthEngine::requestAgentOtp((string) ($in['mobile'] ?? ''));
+            Response::success($res, 'OTP sent successfully.');
+        }
+
+        if ($authAction === 'otp' && ($segments[2] ?? '') === 'verify' && $method === 'POST') {
+            $in = getRequestInput();
+            $res = AuthEngine::verifyAgentOtp(
+                (string) ($in['mobile'] ?? ''),
+                (string) ($in['otp'] ?? ''),
+                isset($in['fcm_token']) ? (string) $in['fcm_token'] : null
+            );
+            Response::success($res, 'OTP verified.');
+        }
+
+        if ($authAction === 'logout' && $method === 'POST') {
+            $user = Security::requireAuth();
+            AuthEngine::logout($user);
+            Response::success([], 'Logged out.');
+        }
+
+        if ($authAction === 'me' && $method === 'GET') {
+            $user = Security::requireAuth();
+            Response::success([
+                'user'       => AuthEngine::sanitizeUser($user),
+                'csrf_token' => Security::getCsrfToken(),
+            ]);
+        }
+
+        if ($authAction === 'profile' && $method === 'POST') {
+            $user = Security::requireAuth();
+            $in = getRequestInput();
+            $fullName = Validator::cleanString($in['full_name'] ?? $user['full_name'], 120);
+            $email = Validator::validateEmail($in['email'] ?? $user['email']);
+            $fcm = isset($in['fcm_token']) ? Validator::cleanString((string) $in['fcm_token'], 255) : null;
+
+            $pdo = Database::pdo();
+            if ($fcm !== null) {
+                $pdo->prepare('UPDATE users SET full_name = ?, email = ?, fcm_token = ? WHERE id = ?')
+                    ->execute([$fullName, $email, $fcm !== '' ? $fcm : null, (int) $user['id']]);
+            } else {
+                $pdo->prepare('UPDATE users SET full_name = ?, email = ? WHERE id = ?')
+                    ->execute([$fullName, $email, (int) $user['id']]);
+            }
+            $updated = Security::currentUser();
+            Response::success(['user' => AuthEngine::sanitizeUser($updated ?? $user)], 'Profile updated.');
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Dashboards & Reports
+    // ------------------------------------------------------------------
+    if ($resource === 'dashboard' && $method === 'GET') {
+        $user = Security::requireAuth();
+        if ($user['role_slug'] === 'super_admin') {
+            Response::success(ReportEngine::adminDashboard());
+        } elseif ($user['role_slug'] === 'backend_manager') {
+            Response::success(ReportEngine::managerDashboard((int) $user['id']));
+        } else {
+            Response::success(ReportEngine::agentDashboard((int) $user['id']));
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Campaigns & Dynamic Builder
+    // ------------------------------------------------------------------
+    if ($resource === 'campaigns') {
+        if ($method === 'GET' && $idSeg === null) {
+            $user = Security::requireAuth();
+            $onlyLive = !empty($_GET['live']);
+            Response::success(['campaigns' => CampaignEngine::listCampaigns($user, $onlyLive)]);
+        }
+
+        if ($method === 'GET' && $idSeg !== null) {
+            $user = Security::requireAuth();
+            $c = CampaignEngine::getCampaign($idSeg);
+            if (!$c) {
+                Response::error('Campaign not found.', 404);
+            }
+            if ($user['role_slug'] === 'field_agent' && $c['status'] !== 'published') {
+                Response::error('Campaign is not currently live.', 403);
+            }
+            Response::success(['campaign' => $c]);
+        }
+
+        if ($method === 'POST' && $idSeg === null) {
+            $admin = Security::requireAuth(['super_admin']);
+            $in = getRequestInput();
+            $campaign = CampaignEngine::saveCampaign($in, (int) $admin['id']);
+            Response::success(['campaign' => $campaign], 'Campaign saved.', !empty($in['id']) ? 200 : 201);
+        }
+
+        if ($method === 'POST' && $idSeg !== null && $subAction === 'status') {
+            $admin = Security::requireAuth(['super_admin']);
+            $in = getRequestInput();
+            $campaign = CampaignEngine::changeStatus($idSeg, (string) ($in['status'] ?? ''), (int) $admin['id']);
+            Response::success(['campaign' => $campaign], 'Campaign status updated.');
+        }
+
+        if ($method === 'POST' && $idSeg !== null && $subAction === 'duplicate') {
+            $admin = Security::requireAuth(['super_admin']);
+            $campaign = CampaignEngine::duplicateCampaign($idSeg, (int) $admin['id']);
+            Response::success(['campaign' => $campaign], 'Campaign duplicated.', 201);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Users & RBAC (Super Admin)
+    // ------------------------------------------------------------------
+    if ($resource === 'users') {
+        $admin = Security::requireAuth(['super_admin']);
+        if ($method === 'GET') {
+            $role = isset($_GET['role']) ? trim((string) $_GET['role']) : null;
+            Response::success(['users' => AuthEngine::listUsers($role)]);
+        }
+        if ($method === 'POST') {
+            $in = getRequestInput();
+            $res = AuthEngine::createOrUpdateUser($in, (int) $admin['id']);
+            Response::success($res, !empty($in['id']) ? 'User updated.' : 'User created.', !empty($in['id']) ? 200 : 201);
+        }
+    }
+
+    if ($resource === 'roles') {
+        $admin = Security::requireAuth(['super_admin']);
+        $pdo = Database::pdo();
+        if ($method === 'GET') {
+            $roles = $pdo->query('SELECT * FROM roles ORDER BY id ASC')->fetchAll();
+            foreach ($roles as &$r) {
+                $r['permissions'] = json_decode((string) $r['permissions_json'], true) ?: [];
+            }
+            Response::success(['roles' => $roles]);
+        }
+        if ($method === 'POST' && $idSeg !== null) {
+            $in = getRequestInput();
+            $perms = is_array($in['permissions'] ?? null) ? array_values($in['permissions']) : [];
+            $pdo->prepare('UPDATE roles SET permissions_json = ? WHERE id = ?')->execute([json_encode($perms), $idSeg]);
+            Security::auditLog((int) $admin['id'], 'role.permissions_updated', 'role', $idSeg);
+            Response::success([], 'Role permissions updated.');
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Live Queue
+    // ------------------------------------------------------------------
+    if ($resource === 'queue') {
+        if ($method === 'GET' && $subAction === '') {
+            $user = Security::requireAuth();
+            $campaignId = isset($_GET['campaign_id']) ? (int) $_GET['campaign_id'] : null;
+            Response::success([
+                'queue'         => QueueEngine::getLiveQueue($user, $campaignId),
+                'poll_interval' => (int) (env('POLL_INTERVAL_SECONDS', '3') ?: 3),
+            ]);
+        }
+        if ($method === 'POST' && ($segments[1] ?? '') === 'claim') {
+            $manager = Security::requireAuth(['backend_manager', 'super_admin']);
+            $in = getRequestInput();
+            $appId = !empty($in['application_id']) ? (int) $in['application_id'] : null;
+            $campaignId = !empty($in['campaign_id']) ? (int) $in['campaign_id'] : null;
+            $app = QueueEngine::claimApplication($manager, $appId, $campaignId);
+            Response::success(['application' => $app], 'Application claimed.');
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Applications & Processing
+    // ------------------------------------------------------------------
+    if ($resource === 'applications') {
+        if ($method === 'GET' && $idSeg === null) {
+            $user = Security::requireAuth();
+            $apps = ProcessingEngine::listApplications($user, [
+                'status'      => $_GET['status'] ?? null,
+                'campaign_id' => $_GET['campaign_id'] ?? null,
+                'mine'        => $_GET['mine'] ?? null,
+                'search'      => $_GET['search'] ?? null,
+            ]);
+            Response::success(['applications' => $apps]);
+        }
+
+        if ($method === 'POST' && $idSeg === null) {
+            $agent = Security::requireAuth(['field_agent', 'super_admin']);
+            $in = getRequestInput();
+            $campaignId = (int) ($in['campaign_id'] ?? 0);
+            if ($campaignId <= 0) {
+                Response::error('campaign_id is required.', 422);
+            }
+            $app = QueueEngine::submitApplication($agent, $campaignId, $in, $_FILES);
+            Response::success(['application' => $app], 'Application submitted to queue.', 201);
+        }
+
+        if ($method === 'GET' && $idSeg !== null) {
+            $user = Security::requireAuth();
+            Response::success(['application' => ProcessingEngine::getApplicationDetail($idSeg, $user)]);
+        }
+
+        if ($method === 'POST' && $idSeg !== null && $subAction === 'status') {
+            $manager = Security::requireAuth(['backend_manager', 'super_admin']);
+            $in = getRequestInput();
+            $app = ProcessingEngine::managerUpdateStatus(
+                $idSeg,
+                $manager,
+                (string) ($in['status'] ?? ''),
+                (string) ($in['note'] ?? '')
+            );
+            Response::success(['application' => $app], 'Status updated.');
+        }
+
+        if ($method === 'POST' && $idSeg !== null && $subAction === 'notes') {
+            $user = Security::requireAuth();
+            $in = getRequestInput();
+            $app = ProcessingEngine::addNote(
+                $idSeg,
+                $user,
+                (string) ($in['note'] ?? ''),
+                !isset($in['is_internal']) || !empty($in['is_internal'])
+            );
+            Response::success(['application' => $app], 'Note added.');
+        }
+
+        if ($method === 'POST' && $idSeg !== null && $subAction === 'decision') {
+            $admin = Security::requireAuth(['super_admin']);
+            $in = getRequestInput();
+            $app = ProcessingEngine::adminDecision(
+                $idSeg,
+                $admin,
+                (string) ($in['decision'] ?? ''),
+                (string) ($in['note'] ?? '')
+            );
+            Response::success(['application' => $app], 'Application decision recorded.');
+        }
+
+        if ($method === 'POST' && $idSeg !== null && ($segments[2] ?? '') === 'otp') {
+            $otpAction = $segments[3] ?? '';
+            if ($otpAction === 'initiate') {
+                $manager = Security::requireAuth(['backend_manager', 'super_admin']);
+                $app = ProcessingEngine::initiateProviderVerification($idSeg, $manager);
+                Response::success(['application' => $app], 'Official provider OTP initiated.');
+            }
+            if ($otpAction === 'confirm') {
+                $actor = Security::requireAuth(['field_agent', 'backend_manager', 'super_admin']);
+                $in = getRequestInput();
+                $app = ProcessingEngine::confirmProviderOtp($idSeg, $actor, (string) ($in['otp'] ?? ''));
+                Response::success(['application' => $app], 'Verification response recorded.');
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Secure Private Document Download
+    // ------------------------------------------------------------------
+    if ($resource === 'documents' && $method === 'GET' && $idSeg !== null) {
+        $user = Security::requireAuth();
+        $pdo = Database::pdo();
+        $stmt = $pdo->prepare(
+            'SELECT d.*, a.agent_id
+             FROM application_documents d
+             INNER JOIN applications a ON a.id = d.application_id
+             WHERE d.id = ? LIMIT 1'
+        );
+        $stmt->execute([$idSeg]);
+        $doc = $stmt->fetch();
+        if (!$doc) {
+            Response::error('Document not found.', 404);
+        }
+        if ($user['role_slug'] === 'field_agent' && (int) $doc['agent_id'] !== (int) $user['id']) {
+            Response::error('Access denied.', 403);
+        }
+        FileStorage::streamDocument($doc);
+    }
+
+    // ------------------------------------------------------------------
+    // Wallet & Withdrawals
+    // ------------------------------------------------------------------
+    if ($resource === 'wallet' && $method === 'GET') {
+        $user = Security::requireAuth();
+        if ($user['role_slug'] === 'super_admin') {
+            Response::success([
+                'wallets'      => WalletEngine::listWalletsWithBalances(),
+                'transactions' => WalletEngine::listTransactions(null),
+            ]);
+        }
+        Response::success([
+            'summary'      => WalletEngine::getWalletSummary((int) $user['id']),
+            'transactions' => WalletEngine::listTransactions((int) $user['id']),
+            'withdrawals'  => WalletEngine::listWithdrawals((int) $user['id']),
+        ]);
+    }
+
+    if ($resource === 'withdrawals') {
+        if ($method === 'GET') {
+            $user = Security::requireAuth();
+            $targetUid = $user['role_slug'] === 'super_admin' ? null : (int) $user['id'];
+            Response::success(['withdrawals' => WalletEngine::listWithdrawals($targetUid)]);
+        }
+        if ($method === 'POST' && $idSeg === null) {
+            $agent = Security::requireAuth(['field_agent']);
+            $in = getRequestInput();
+            $wr = WalletEngine::requestWithdrawal(
+                $agent,
+                (float) ($in['amount'] ?? 0),
+                (string) ($in['payout_method'] ?? 'bank_transfer'),
+                is_array($in['payout_details'] ?? null) ? $in['payout_details'] : ['account' => (string) ($in['payout_account'] ?? '')]
+            );
+            Response::success(['withdrawal' => $wr], 'Withdrawal request submitted.', 201);
+        }
+        if ($method === 'POST' && $idSeg !== null && $subAction === 'process') {
+            $admin = Security::requireAuth(['super_admin']);
+            $in = getRequestInput();
+            $res = WalletEngine::processWithdrawal(
+                $idSeg,
+                (int) $admin['id'],
+                (string) ($in['action'] ?? ''),
+                (string) ($in['payment_reference'] ?? ''),
+                (string) ($in['note'] ?? '')
+            );
+            Response::success(['withdrawal' => $res], 'Withdrawal updated.');
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Notifications
+    // ------------------------------------------------------------------
+    if ($resource === 'notifications') {
+        if ($method === 'GET') {
+            $user = Security::requireAuth();
+            Response::success(['notifications' => NotificationEngine::listForUser($user)]);
+        }
+        if ($method === 'POST' && ($segments[1] ?? '') === 'read-all') {
+            $user = Security::requireAuth();
+            NotificationEngine::markAllRead($user);
+            Response::success([], 'Notifications marked as read.');
+        }
+        if ($method === 'POST' && ($segments[1] ?? '') === 'broadcast') {
+            $admin = Security::requireAuth(['super_admin']);
+            $in = getRequestInput();
+            $targetRole = (string) ($in['role_target'] ?? 'field_agent');
+            $title = Validator::cleanString($in['title'] ?? '', 160);
+            $body = Validator::cleanString($in['body'] ?? '', 500);
+            if ($title === '' || $body === '') {
+                Response::error('Title and message are required.', 422);
+            }
+            NotificationEngine::notifyRole($targetRole, 'admin_broadcast', $title, $body);
+            Security::auditLog((int) $admin['id'], 'notification.broadcast', 'role', null, ['role' => $targetRole]);
+            Response::success([], 'Notification dispatched.');
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // System Settings
+    // ------------------------------------------------------------------
+    if ($resource === 'settings') {
+        $admin = Security::requireAuth(['super_admin']);
+        $pdo = Database::pdo();
+        if ($method === 'GET') {
+            $rows = $pdo->query('SELECT setting_key, setting_value FROM system_settings')->fetchAll();
+            $map = [];
+            foreach ($rows as $r) {
+                if (!str_starts_with((string) $r['setting_key'], 'sandbox_otp_')) {
+                    $map[$r['setting_key']] = $r['setting_value'];
+                }
+            }
+            Response::success(['settings' => $map]);
+        }
+        if ($method === 'POST') {
+            $in = getRequestInput();
+            $allowedKeys = ['platform_name', 'currency_symbol', 'default_lock_ttl_seconds', 'min_withdrawal_amount'];
+            $stmt = $pdo->prepare('REPLACE INTO system_settings (setting_key, setting_value) VALUES (?, ?)');
+            foreach ($allowedKeys as $k) {
+                if (array_key_exists($k, $in)) {
+                    $stmt->execute([$k, Validator::cleanString((string) $in[$k], 255)]);
+                }
+            }
+            Security::auditLog((int) $admin['id'], 'settings.updated');
+            Response::success([], 'System settings updated.');
+        }
+    }
+
+    Response::error('Endpoint not found.', 404);
+} catch (PDOException $e) {
+    error_log('[PulseFlow API DB Error] ' . $e->getMessage());
+    Response::error('Database operation failed.', 500);
+} catch (Throwable $e) {
+    error_log('[PulseFlow API Error] ' . $e->getMessage());
+    Response::error($e->getMessage() ?: 'Unexpected server error.', 500);
+}

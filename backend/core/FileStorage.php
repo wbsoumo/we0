@@ -1,0 +1,117 @@
+<?php
+declare(strict_types=1);
+
+class FileStorage
+{
+    private const ALLOWED_MIME = [
+        'image/jpeg'      => 'jpg',
+        'image/png'       => 'png',
+        'image/webp'      => 'webp',
+        'application/pdf' => 'pdf',
+    ];
+
+    public static function storeUploadedDocument(array $file): array
+    {
+        if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            throw new RuntimeException('File upload failed with code ' . (int) ($file['error'] ?? -1));
+        }
+
+        $maxMb = max(1, min(20, (int) (env('MAX_UPLOAD_MB', '5') ?: 5)));
+        $maxBytes = $maxMb * 1024 * 1024;
+        $size = (int) ($file['size'] ?? 0);
+        if ($size <= 0 || $size > $maxBytes) {
+            throw new RuntimeException("File size must be between 1 byte and {$maxMb} MB.");
+        }
+
+        $tmpPath = (string) ($file['tmp_name'] ?? '');
+        if ($tmpPath === '' || !is_uploaded_file($tmpPath)) {
+            // Allow programmatic/base64 staging via internal helper only if real file exists in test
+            if (!is_file($tmpPath)) {
+                throw new RuntimeException('Invalid uploaded file source.');
+            }
+        }
+
+        $finfo = new finfo(FILEINFO_MIME_TYPE);
+        $mime = (string) $finfo->file($tmpPath);
+        if (!isset(self::ALLOWED_MIME[$mime])) {
+            throw new RuntimeException('Unsupported file type. Allowed: JPG, PNG, WEBP, PDF.');
+        }
+
+        $ext = self::ALLOWED_MIME[$mime];
+        $subDir = date('Y/m');
+        $targetDir = STORAGE_DOCS_DIR . '/' . $subDir;
+        if (!is_dir($targetDir)) {
+            mkdir($targetDir, 0750, true);
+        }
+
+        $fileName = bin2hex(random_bytes(16)) . '.' . $ext;
+        $relPath = $subDir . '/' . $fileName;
+        $absPath = STORAGE_DOCS_DIR . '/' . $relPath;
+
+        if (is_uploaded_file($tmpPath)) {
+            if (!move_uploaded_file($tmpPath, $absPath)) {
+                throw new RuntimeException('Failed to store uploaded document.');
+            }
+        } elseif (!rename($tmpPath, $absPath)) {
+            throw new RuntimeException('Failed to move uploaded document.');
+        }
+
+        @chmod($absPath, 0640);
+
+        return [
+            'original_name' => Validator::cleanString((string) ($file['name'] ?? ('document.' . $ext)), 255),
+            'stored_path'   => $relPath,
+            'mime_type'     => $mime,
+            'file_size'     => $size,
+        ];
+    }
+
+    public static function storeBase64Document(string $base64Data, string $originalName = 'upload.jpg'): array
+    {
+        if (str_contains($base64Data, ',')) {
+            [, $base64Data] = explode(',', $base64Data, 2);
+        }
+        $raw = base64_decode($base64Data, true);
+        if ($raw === false || $raw === '') {
+            throw new RuntimeException('Invalid base64 document payload.');
+        }
+
+        $tmp = tempnam(sys_get_temp_dir(), 'pf_doc_');
+        if ($tmp === false) {
+            throw new RuntimeException('Unable to allocate temporary upload storage.');
+        }
+        file_put_contents($tmp, $raw);
+
+        try {
+            return self::storeUploadedDocument([
+                'name'     => $originalName,
+                'tmp_name' => $tmp,
+                'size'     => strlen($raw),
+                'error'    => UPLOAD_ERR_OK,
+            ]);
+        } catch (Throwable $e) {
+            @unlink($tmp);
+            throw $e;
+        }
+    }
+
+    public static function streamDocument(array $doc): never
+    {
+        $rel = ltrim((string) ($doc['stored_path'] ?? ''), '/');
+        if ($rel === '' || str_contains($rel, '..')) {
+            Response::error('Invalid document path.', 400);
+        }
+        $abs = STORAGE_DOCS_DIR . '/' . $rel;
+        if (!is_file($abs)) {
+            Response::error('Document file not found.', 404);
+        }
+
+        header('Content-Type: ' . (string) $doc['mime_type']);
+        header('Content-Length: ' . (string) filesize($abs));
+        header('Content-Disposition: inline; filename="' . str_replace('"', '', (string) $doc['original_name']) . '"');
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: private, max-age=300');
+        readfile($abs);
+        exit;
+    }
+}

@@ -1,0 +1,26 @@
+.env.*
+!.env
+!.env.example
+storage/documents/*
+!storage/documents/.htaccess
+!storage/documents/.gitkeep
+storage/logs/*
+!storage/logs/.htaccess
+!storage/logs/.gitkeep
+install/.installed
+vendor/
+node_modules/
+.DS_Store
+*.log
+
+# Build outputs & Flutter/Android artifacts
+build-output/
+flutter-app/.dart_tool/
+flutter-app/build/
+flutter-app/.flutter-plugins*
+flutter-app/android/.gradle/
+flutter-app/android/build/
+flutter-app/android/app/build/
+flutter-app/android/local.properties
+*.jks
+*.keystore

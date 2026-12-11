@@ -1,0 +1,340 @@
+-- Campaign Management & Agent Processing Platform
+-- MySQL 8.0+ / MariaDB 10.6+ Normalized Schema
+
+SET NAMES utf8mb4;
+SET FOREIGN_KEY_CHECKS = 0;
+
+CREATE TABLE IF NOT EXISTS `roles` (
+    `id` TINYINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `slug` VARCHAR(40) NOT NULL,
+    `name` VARCHAR(80) NOT NULL,
+    `permissions_json` JSON NOT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_roles_slug` (`slug`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `users` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `role_id` TINYINT UNSIGNED NOT NULL,
+    `full_name` VARCHAR(120) NOT NULL,
+    `email` VARCHAR(160) DEFAULT NULL,
+    `mobile` VARCHAR(24) NOT NULL,
+    `password_hash` VARCHAR(255) DEFAULT NULL,
+    `status` ENUM('active', 'inactive', 'suspended') NOT NULL DEFAULT 'active',
+    `fcm_token` VARCHAR(255) DEFAULT NULL,
+    `last_login_at` TIMESTAMP NULL DEFAULT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_users_mobile` (`mobile`),
+    UNIQUE KEY `uk_users_email` (`email`),
+    KEY `idx_users_role_status` (`role_id`, `status`),
+    CONSTRAINT `fk_users_role` FOREIGN KEY (`role_id`) REFERENCES `roles` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `user_sessions` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `user_id` BIGINT UNSIGNED NOT NULL,
+    `token_hash` CHAR(64) NOT NULL,
+    `device_type` ENUM('web', 'android') NOT NULL DEFAULT 'web',
+    `ip_address` VARCHAR(45) DEFAULT NULL,
+    `user_agent` VARCHAR(255) DEFAULT NULL,
+    `expires_at` TIMESTAMP NOT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_sessions_token` (`token_hash`),
+    KEY `idx_sessions_user` (`user_id`, `expires_at`),
+    CONSTRAINT `fk_sessions_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `otp_challenges` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `mobile` VARCHAR(24) NOT NULL,
+    `purpose` ENUM('agent_login') NOT NULL DEFAULT 'agent_login',
+    `otp_hash` CHAR(64) NOT NULL,
+    `attempts` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    `expires_at` TIMESTAMP NOT NULL,
+    `verified_at` TIMESTAMP NULL DEFAULT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_otp_mobile_created` (`mobile`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `campaigns` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `title` VARCHAR(160) NOT NULL,
+    `slug` VARCHAR(180) NOT NULL,
+    `category` VARCHAR(80) NOT NULL DEFAULT 'General',
+    `description` TEXT DEFAULT NULL,
+    `logo_url` VARCHAR(512) DEFAULT NULL,
+    `status` ENUM('draft', 'published', 'paused', 'closed') NOT NULL DEFAULT 'draft',
+    `commission_amount` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    `duplicate_mobile_scope` ENUM('none', 'campaign', 'global') NOT NULL DEFAULT 'campaign',
+    `requires_admin_approval` TINYINT(1) NOT NULL DEFAULT 1,
+    `provider_otp_enabled` TINYINT(1) NOT NULL DEFAULT 0,
+    `provider_code` VARCHAR(80) DEFAULT NULL,
+    `lock_ttl_seconds` INT UNSIGNED NOT NULL DEFAULT 300,
+    `starts_at` DATETIME DEFAULT NULL,
+    `ends_at` DATETIME DEFAULT NULL,
+    `stages_json` JSON NOT NULL,
+    `settings_json` JSON DEFAULT NULL,
+    `created_by` BIGINT UNSIGNED NOT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_campaigns_slug` (`slug`),
+    KEY `idx_campaigns_status_dates` (`status`, `starts_at`, `ends_at`),
+    CONSTRAINT `fk_campaigns_creator` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `campaign_fields` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `campaign_id` BIGINT UNSIGNED NOT NULL,
+    `field_key` VARCHAR(80) NOT NULL,
+    `label` VARCHAR(120) NOT NULL,
+    `field_type` ENUM('text', 'number', 'email', 'date', 'dropdown', 'file') NOT NULL,
+    `is_required` TINYINT(1) NOT NULL DEFAULT 1,
+    `options_json` JSON DEFAULT NULL,
+    `validation_rules_json` JSON DEFAULT NULL,
+    `sort_order` INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_campaign_field_key` (`campaign_id`, `field_key`),
+    KEY `idx_campaign_fields_order` (`campaign_id`, `sort_order`),
+    CONSTRAINT `fk_campaign_fields_campaign` FOREIGN KEY (`campaign_id`) REFERENCES `campaigns` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `campaign_managers` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `campaign_id` BIGINT UNSIGNED NOT NULL,
+    `manager_id` BIGINT UNSIGNED NOT NULL,
+    `can_process` TINYINT(1) NOT NULL DEFAULT 1,
+    `can_verify_otp` TINYINT(1) NOT NULL DEFAULT 1,
+    `assigned_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_campaign_manager` (`campaign_id`, `manager_id`),
+    CONSTRAINT `fk_cm_campaign` FOREIGN KEY (`campaign_id`) REFERENCES `campaigns` (`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_cm_manager` FOREIGN KEY (`manager_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `applications` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `app_uid` VARCHAR(32) NOT NULL,
+    `campaign_id` BIGINT UNSIGNED NOT NULL,
+    `agent_id` BIGINT UNSIGNED NOT NULL,
+    `assigned_manager_id` BIGINT UNSIGNED DEFAULT NULL,
+    `customer_name` VARCHAR(120) NOT NULL,
+    `customer_mobile` VARCHAR(24) NOT NULL,
+    `customer_email` VARCHAR(160) DEFAULT NULL,
+    `form_data_json` JSON NOT NULL,
+    `status` ENUM(
+        'Draft',
+        'Submitted',
+        'Queued',
+        'Assigned',
+        'Processing',
+        'Verification Pending',
+        'Verification Successful',
+        'Verification Failed',
+        'In Review',
+        'Approved',
+        'Rejected',
+        'Completed'
+    ) NOT NULL DEFAULT 'Submitted',
+    `queue_number` INT UNSIGNED DEFAULT NULL,
+    `lock_expires_at` DATETIME DEFAULT NULL,
+    `provider_ref` VARCHAR(120) DEFAULT NULL,
+    `verification_status` ENUM('none', 'pending', 'successful', 'failed', 'expired') NOT NULL DEFAULT 'none',
+    `commission_snapshot` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    `submitted_at` DATETIME DEFAULT NULL,
+    `completed_at` DATETIME DEFAULT NULL,
+    `approved_at` DATETIME DEFAULT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_app_uid` (`app_uid`),
+    KEY `idx_app_campaign_queue` (`campaign_id`, `status`, `queue_number`),
+    KEY `idx_app_manager_status` (`assigned_manager_id`, `status`, `lock_expires_at`),
+    KEY `idx_app_agent_status` (`agent_id`, `status`, `created_at`),
+    KEY `idx_app_mobile_campaign` (`customer_mobile`, `campaign_id`),
+    CONSTRAINT `fk_app_campaign` FOREIGN KEY (`campaign_id`) REFERENCES `campaigns` (`id`),
+    CONSTRAINT `fk_app_agent` FOREIGN KEY (`agent_id`) REFERENCES `users` (`id`),
+    CONSTRAINT `fk_app_manager` FOREIGN KEY (`assigned_manager_id`) REFERENCES `users` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `application_documents` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `application_id` BIGINT UNSIGNED NOT NULL,
+    `field_key` VARCHAR(80) NOT NULL,
+    `original_name` VARCHAR(255) NOT NULL,
+    `stored_path` VARCHAR(255) NOT NULL,
+    `mime_type` VARCHAR(100) NOT NULL,
+    `file_size` INT UNSIGNED NOT NULL,
+    `uploaded_by` BIGINT UNSIGNED NOT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_docs_app` (`application_id`),
+    CONSTRAINT `fk_docs_app` FOREIGN KEY (`application_id`) REFERENCES `applications` (`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_docs_user` FOREIGN KEY (`uploaded_by`) REFERENCES `users` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `application_status_history` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `application_id` BIGINT UNSIGNED NOT NULL,
+    `from_status` VARCHAR(40) DEFAULT NULL,
+    `to_status` VARCHAR(40) NOT NULL,
+    `changed_by` BIGINT UNSIGNED DEFAULT NULL,
+    `note` VARCHAR(500) DEFAULT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_history_app_time` (`application_id`, `created_at`),
+    CONSTRAINT `fk_history_app` FOREIGN KEY (`application_id`) REFERENCES `applications` (`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_history_user` FOREIGN KEY (`changed_by`) REFERENCES `users` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `application_notes` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `application_id` BIGINT UNSIGNED NOT NULL,
+    `user_id` BIGINT UNSIGNED NOT NULL,
+    `is_internal` TINYINT(1) NOT NULL DEFAULT 1,
+    `note` TEXT NOT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_notes_app` (`application_id`, `created_at`),
+    CONSTRAINT `fk_notes_app` FOREIGN KEY (`application_id`) REFERENCES `applications` (`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_notes_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `provider_verifications` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `application_id` BIGINT UNSIGNED NOT NULL,
+    `provider_code` VARCHAR(80) NOT NULL,
+    `provider_session_id` VARCHAR(120) NOT NULL,
+    `status` ENUM('pending', 'successful', 'failed', 'expired') NOT NULL DEFAULT 'pending',
+    `response_code` VARCHAR(60) DEFAULT NULL,
+    `response_message` VARCHAR(255) DEFAULT NULL,
+    `initiated_by` BIGINT UNSIGNED NOT NULL,
+    `verified_at` DATETIME DEFAULT NULL,
+    `expires_at` DATETIME DEFAULT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_pv_session` (`provider_session_id`),
+    KEY `idx_pv_app` (`application_id`, `created_at`),
+    CONSTRAINT `fk_pv_app` FOREIGN KEY (`application_id`) REFERENCES `applications` (`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_pv_user` FOREIGN KEY (`initiated_by`) REFERENCES `users` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `wallets` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `user_id` BIGINT UNSIGNED NOT NULL,
+    `currency` CHAR(3) NOT NULL DEFAULT 'INR',
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_wallets_user` (`user_id`),
+    CONSTRAINT `fk_wallets_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `withdrawal_requests` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `request_uid` VARCHAR(32) NOT NULL,
+    `user_id` BIGINT UNSIGNED NOT NULL,
+    `wallet_id` BIGINT UNSIGNED NOT NULL,
+    `amount` DECIMAL(12,2) NOT NULL,
+    `payout_method` VARCHAR(60) NOT NULL DEFAULT 'bank_transfer',
+    `payout_details_json` JSON NOT NULL,
+    `status` ENUM('pending', 'approved', 'rejected', 'paid') NOT NULL DEFAULT 'pending',
+    `payment_reference` VARCHAR(120) DEFAULT NULL,
+    `admin_note` VARCHAR(255) DEFAULT NULL,
+    `reviewed_by` BIGINT UNSIGNED DEFAULT NULL,
+    `reviewed_at` DATETIME DEFAULT NULL,
+    `paid_at` DATETIME DEFAULT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_wr_uid` (`request_uid`),
+    KEY `idx_wr_user_status` (`user_id`, `status`),
+    CONSTRAINT `fk_wr_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`),
+    CONSTRAINT `fk_wr_wallet` FOREIGN KEY (`wallet_id`) REFERENCES `wallets` (`id`),
+    CONSTRAINT `fk_wr_reviewer` FOREIGN KEY (`reviewed_by`) REFERENCES `users` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `wallet_transactions` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `wallet_id` BIGINT UNSIGNED NOT NULL,
+    `user_id` BIGINT UNSIGNED NOT NULL,
+    `application_id` BIGINT UNSIGNED DEFAULT NULL,
+    `withdrawal_id` BIGINT UNSIGNED DEFAULT NULL,
+    `tx_type` ENUM('credit', 'debit') NOT NULL,
+    `category` ENUM('commission', 'withdrawal', 'adjustment') NOT NULL,
+    `amount` DECIMAL(12,2) NOT NULL,
+    `reference_id` VARCHAR(64) NOT NULL,
+    `description` VARCHAR(255) NOT NULL,
+    `created_by` BIGINT UNSIGNED DEFAULT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_wt_reference` (`reference_id`),
+    UNIQUE KEY `uk_wt_app_commission` (`application_id`, `tx_type`, `category`),
+    KEY `idx_wt_wallet_time` (`wallet_id`, `created_at`),
+    KEY `idx_wt_user` (`user_id`, `created_at`),
+    CONSTRAINT `fk_wt_wallet` FOREIGN KEY (`wallet_id`) REFERENCES `wallets` (`id`),
+    CONSTRAINT `fk_wt_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`),
+    CONSTRAINT `fk_wt_app` FOREIGN KEY (`application_id`) REFERENCES `applications` (`id`) ON DELETE SET NULL,
+    CONSTRAINT `fk_wt_withdrawal` FOREIGN KEY (`withdrawal_id`) REFERENCES `withdrawal_requests` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `notifications` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `user_id` BIGINT UNSIGNED DEFAULT NULL,
+    `role_target` VARCHAR(40) DEFAULT NULL,
+    `event_type` VARCHAR(60) NOT NULL,
+    `title` VARCHAR(160) NOT NULL,
+    `body` VARCHAR(500) NOT NULL,
+    `entity_type` VARCHAR(40) DEFAULT NULL,
+    `entity_id` BIGINT UNSIGNED DEFAULT NULL,
+    `is_read` TINYINT(1) NOT NULL DEFAULT 0,
+    `push_sent` TINYINT(1) NOT NULL DEFAULT 0,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_notif_user_read` (`user_id`, `is_read`, `created_at`),
+    KEY `idx_notif_role_time` (`role_target`, `created_at`),
+    CONSTRAINT `fk_notif_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `audit_logs` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `user_id` BIGINT UNSIGNED DEFAULT NULL,
+    `action` VARCHAR(80) NOT NULL,
+    `entity_type` VARCHAR(50) DEFAULT NULL,
+    `entity_id` BIGINT UNSIGNED DEFAULT NULL,
+    `details_json` JSON DEFAULT NULL,
+    `ip_address` VARCHAR(45) DEFAULT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_audit_user_time` (`user_id`, `created_at`),
+    KEY `idx_audit_action` (`action`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `system_settings` (
+    `setting_key` VARCHAR(80) NOT NULL,
+    `setting_value` TEXT DEFAULT NULL,
+    `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`setting_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `schema_migrations` (
+    `version` VARCHAR(80) NOT NULL,
+    `applied_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`version`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO `roles` (`id`, `slug`, `name`, `permissions_json`) VALUES
+(1, 'super_admin', 'Super Admin', JSON_ARRAY('*')),
+(2, 'backend_manager', 'Backend Manager', JSON_ARRAY('campaigns.view', 'queue.claim', 'applications.process', 'otp.initiate', 'notes.create', 'reports.own')),
+(3, 'field_agent', 'Field Agent', JSON_ARRAY('campaigns.view_live', 'applications.submit', 'applications.view_own', 'wallet.view_own', 'withdrawals.request', 'notifications.view_own'));
+
+INSERT IGNORE INTO `system_settings` (`setting_key`, `setting_value`) VALUES
+('platform_name', 'PulseFlow Campaign Platform'),
+('currency_symbol', 'INR'),
+('default_lock_ttl_seconds', '300'),
+('min_withdrawal_amount', '100.00');
+
+SET FOREIGN_KEY_CHECKS = 1;

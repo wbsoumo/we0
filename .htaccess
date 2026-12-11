@@ -1,0 +1,21 @@
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Preserve Authorization Bearer header on cPanel Apache / PHP-FPM / FCGI
+    RewriteCond %{HTTP:Authorization} .
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+    # Protect internal directories & sensitive dotfiles
+    RewriteRule ^(\.env|backend|database|storage|cron)(/|$) - [F,L,NC]
+
+    # Route REST API v1 requests
+    RewriteRule ^api/v1/(.*)$ backend/api/v1/index.php?route=$1 [L,QSA]
+</IfModule>
+
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>

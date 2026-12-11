@@ -1,0 +1,134 @@
+<?php
+declare(strict_types=1);
+
+class FormEngine
+{
+    public static function getCampaignFields(int $campaignId): array
+    {
+        $pdo = Database::pdo();
+        $stmt = $pdo->prepare('SELECT * FROM campaign_fields WHERE campaign_id = ? ORDER BY sort_order ASC, id ASC');
+        $stmt->execute([$campaignId]);
+        $rows = $stmt->fetchAll();
+
+        return array_map(static function (array $r): array {
+            return [
+                'id'               => (int) $r['id'],
+                'field_key'        => (string) $r['field_key'],
+                'label'            => (string) $r['label'],
+                'field_type'       => (string) $r['field_type'],
+                'is_required'      => (bool) $r['is_required'],
+                'options'          => json_decode((string) ($r['options_json'] ?? '[]'), true) ?: [],
+                'validation_rules' => json_decode((string) ($r['validation_rules_json'] ?? '{}'), true) ?: [],
+                'sort_order'       => (int) $r['sort_order'],
+            ];
+        }, $rows);
+    }
+
+    public static function validateSubmission(array $campaign, array $formValues, array $uploadedFiles = [], array $base64Docs = []): array
+    {
+        $fields = $campaign['fields'] ?? self::getCampaignFields((int) $campaign['id']);
+        $cleanData = [];
+        $documentsToStore = [];
+
+        foreach ($fields as $field) {
+            $key = $field['field_key'];
+            $label = $field['label'];
+            $type = $field['field_type'];
+            $required = !empty($field['is_required']);
+            $rules = $field['validation_rules'] ?? [];
+
+            if (!Validator::isSafeFieldKey($key)) {
+                Response::error("Prohibited field key '{$key}'.", 422);
+            }
+
+            if ($type === 'file') {
+                $hasMultipart = isset($uploadedFiles[$key]) && ($uploadedFiles[$key]['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
+                $hasBase64 = !empty($base64Docs[$key]['data']);
+
+                if ($required && !$hasMultipart && !$hasBase64) {
+                    Response::error("Document '{$label}' is required.", 422);
+                }
+
+                if ($hasMultipart) {
+                    $stored = FileStorage::storeUploadedDocument($uploadedFiles[$key]);
+                    $stored['field_key'] = $key;
+                    $documentsToStore[] = $stored;
+                    $cleanData[$key] = $stored['original_name'];
+                } elseif ($hasBase64) {
+                    $stored = FileStorage::storeBase64Document(
+                        (string) $base64Docs[$key]['data'],
+                        (string) ($base64Docs[$key]['name'] ?? ($key . '.jpg'))
+                    );
+                    $stored['field_key'] = $key;
+                    $documentsToStore[] = $stored;
+                    $cleanData[$key] = $stored['original_name'];
+                }
+                continue;
+            }
+
+            $val = trim((string) ($formValues[$key] ?? ''));
+            if ($required && $val === '') {
+                Response::error("Field '{$label}' is required.", 422);
+            }
+            if ($val === '') {
+                $cleanData[$key] = '';
+                continue;
+            }
+
+            switch ($type) {
+                case 'number':
+                    if (!is_numeric($val)) {
+                        Response::error("'{$label}' must be a valid number.", 422);
+                    }
+                    if (isset($rules['min']) && (float) $val < (float) $rules['min']) {
+                        Response::error("'{$label}' must be at least {$rules['min']}.", 422);
+                    }
+                    if (isset($rules['max']) && (float) $val > (float) $rules['max']) {
+                        Response::error("'{$label}' must be at most {$rules['max']}.", 422);
+                    }
+                    break;
+
+                case 'email':
+                    if (filter_var($val, FILTER_VALIDATE_EMAIL) === false) {
+                        Response::error("'{$label}' must be a valid email address.", 422);
+                    }
+                    $val = strtolower($val);
+                    break;
+
+                case 'date':
+                    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $val)) {
+                        Response::error("'{$label}' must be in YYYY-MM-DD format.", 422);
+                    }
+                    break;
+
+                case 'dropdown':
+                    $opts = $field['options'] ?? [];
+                    if ($opts !== [] && !in_array($val, $opts, true)) {
+                        Response::error("Invalid selection for '{$label}'.", 422);
+                    }
+                    break;
+
+                case 'text':
+                default:
+                    $len = mb_strlen($val, 'UTF-8');
+                    if (isset($rules['min_length']) && $len < (int) $rules['min_length']) {
+                        Response::error("'{$label}' must be at least {$rules['min_length']} characters.", 422);
+                    }
+                    if (isset($rules['max_length']) && $len > (int) $rules['max_length']) {
+                        Response::error("'{$label}' must be at most {$rules['max_length']} characters.", 422);
+                    }
+                    if (!empty($rules['pattern']) && @preg_match('/' . $rules['pattern'] . '/u', $val) === 0) {
+                        Response::error("'{$label}' format is invalid.", 422);
+                    }
+                    break;
+            }
+
+            $cleanData[$key] = Validator::cleanString($val, 1000);
+        }
+
+        return [
+            'form_data' => $cleanData,
+            'documents' => $documentsToStore,
+        ];
+    }
+}

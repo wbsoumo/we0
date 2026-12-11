@@ -1,0 +1,630 @@
+$(function () {
+    'use strict';
+    const PF = window.PulseFlow;
+
+    let currentTab = 'overview';
+    let pollTimer = null;
+    let campaignChart = null;
+    let activeAppId = 0;
+    let cachedManagers = [];
+
+    const campaignModal = new bootstrap.Modal('#campaignModal');
+    const userModal = new bootstrap.Modal('#userModal');
+    const appModal = new bootstrap.Modal('#appDetailModal');
+
+    function checkAuth() {
+        PF.api('GET', 'auth/me').done(res => {
+            if (res.user.role !== 'super_admin') {
+                PF.toast('Super Admin role required.', 'error');
+                $('#authGate').removeClass('d-none');
+                return;
+            }
+            PF.setCsrf(res.csrf_token);
+            $('#adminUserName').text(res.user.full_name);
+            $('#authGate').addClass('d-none');
+            $('#portalShell').removeClass('d-none');
+            loadAll();
+            startQueuePolling();
+        }).fail(() => {
+            $('#portalShell').addClass('d-none');
+            $('#authGate').removeClass('d-none');
+        });
+    }
+
+    $('#adminLoginForm').on('submit', function (e) {
+        e.preventDefault();
+        PF.api('POST', 'auth/login', {
+            identifier: $('#loginIdentifier').val().trim(),
+            password: $('#loginPassword').val(),
+            device_type: 'web'
+        }).done(res => {
+            PF.setCsrf(res.csrf_token);
+            checkAuth();
+        }).fail(xhr => {
+            PF.toast(xhr.responseJSON?.message || 'Sign in failed.', 'error');
+        });
+    });
+
+    $('#adminLogoutBtn').on('click', function () {
+        PF.api('POST', 'auth/logout', {}).always(() => location.reload());
+    });
+
+    $('#mobileSidebarBtn').on('click', () => $('#adminSidebar').toggleClass('open'));
+
+    $('#adminNav a').on('click', function (e) {
+        e.preventDefault();
+        switchTab($(this).data('tab'));
+        $('#adminSidebar').removeClass('open');
+    });
+
+    $(document).on('click', '[data-jump]', function () {
+        switchTab($(this).data('jump'));
+    });
+
+    function switchTab(tab) {
+        currentTab = tab;
+        $('#adminNav a').removeClass('active');
+        $(`#adminNav a[data-tab="${tab}"]`).addClass('active');
+        $('.admin-tab').addClass('d-none');
+        $(`#tab-${tab}`).removeClass('d-none');
+        $('#pageHeading').text($(`#adminNav a[data-tab="${tab}"]`).text().trim());
+        loadTabData(tab);
+    }
+
+    function loadAll() {
+        loadManagersCache();
+        loadTabData(currentTab);
+    }
+
+    $('#refreshAllBtn').on('click', loadAll);
+
+    function loadManagersCache() {
+        PF.api('GET', 'users', { role: 'backend_manager' }).done(res => {
+            cachedManagers = res.users || [];
+        });
+    }
+
+    function loadTabData(tab) {
+        if (tab === 'overview' || tab === 'reports') loadDashboard();
+        if (tab === 'campaigns') loadCampaigns();
+        if (tab === 'applications' || tab === 'overview') loadApplications();
+        if (tab === 'queue') loadQueue();
+        if (tab === 'agents') loadUsers('field_agent', '#agentsTableBody');
+        if (tab === 'managers') loadUsers('backend_manager', '#managersTableBody');
+        if (tab === 'wallet') loadWalletAndWithdrawals();
+        if (tab === 'notifications') loadNotifications();
+        if (tab === 'settings') loadSettingsAndRbac();
+    }
+
+    function startQueuePolling() {
+        if (pollTimer) clearInterval(pollTimer);
+        pollTimer = setInterval(() => {
+            if (currentTab === 'queue') loadQueue();
+            if (currentTab === 'overview') loadDashboard();
+        }, 3000);
+    }
+
+    // ------------------------------------------------------------------
+    // Dashboard & Reports
+    // ------------------------------------------------------------------
+    function loadDashboard() {
+        PF.api('GET', 'dashboard').done(res => {
+            const k = res.kpis || {};
+            const cards = [
+                ['Total Campaigns', k.total_campaigns, 'bi-megaphone', 'kpi-blue'],
+                ['Active Agents', k.active_agents, 'bi-people', 'kpi-emerald'],
+                ['Managers', k.active_managers, 'bi-person-badge', 'kpi-violet'],
+                ['Applications', k.total_applications, 'bi-file-earmark-text', 'kpi-blue'],
+                ['Successful', k.successful_applications, 'bi-check2-circle', 'kpi-emerald'],
+                ['Pending Approval', k.pending_approvals, 'bi-hourglass-split', 'kpi-amber']
+            ];
+            $('#adminKpiRow').html(cards.map(([label, val, icon, cls]) => `
+                <div class="col-6 col-md-4 col-xl-2">
+                    <div class="glass-card p-3 h-100">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="small text-muted fw-semibold">${PF.esc(label)}</span>
+                            <span class="kpi-icon ${cls}"><i class="bi ${icon}"></i></span>
+                        </div>
+                        <div class="fs-4 fw-bold">${val ?? 0}</div>
+                    </div>
+                </div>`).join(''));
+
+            const campRep = res.campaign_report || [];
+            renderCampaignChart(campRep);
+            $('#reportCampaignsBody').html(campRep.map(c => `
+                <tr>
+                    <td class="fw-semibold">${PF.esc(c.title)}</td>
+                    <td>${PF.statusBadge(c.status)}</td>
+                    <td>${c.total_apps}</td>
+                    <td>${c.queued_apps || 0}</td>
+                    <td>${c.approved_apps || 0}</td>
+                    <td>${c.rejected_apps || 0}</td>
+                </tr>`).join('') || '<tr><td colspan="6" class="text-center text-muted py-3">No campaigns yet.</td></tr>');
+
+            $('#reportAgentsBody').html((res.agent_report || []).map(a => `
+                <tr>
+                    <td><div class="fw-semibold">${PF.esc(a.full_name)}</div><div class="text-muted">${PF.esc(a.mobile)}</div></td>
+                    <td>${a.total_submitted}</td>
+                    <td>${a.approved_count || 0}</td>
+                    <td class="fw-semibold">${PF.money(a.earned_total)}</td>
+                </tr>`).join('') || '<tr><td colspan="4" class="text-center text-muted py-3">No agents.</td></tr>');
+
+            $('#reportManagersBody').html((res.manager_report || []).map(m => `
+                <tr>
+                    <td><div class="fw-semibold">${PF.esc(m.full_name)}</div></td>
+                    <td>${m.total_handled}</td>
+                    <td>${m.active_assigned || 0}</td>
+                    <td class="fw-semibold">${m.completed_count || 0}</td>
+                </tr>`).join('') || '<tr><td colspan="4" class="text-center text-muted py-3">No managers.</td></tr>');
+        });
+    }
+
+    function renderCampaignChart(rows) {
+        const ctx = document.getElementById('campaignChart');
+        if (!ctx) return;
+        const labels = rows.slice(0, 8).map(r => r.title);
+        const total = rows.slice(0, 8).map(r => Number(r.total_apps || 0));
+        const approved = rows.slice(0, 8).map(r => Number(r.approved_apps || 0));
+        if (campaignChart) campaignChart.destroy();
+        campaignChart = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels,
+                datasets: [
+                    { label: 'Submitted', data: total, backgroundColor: 'rgba(37, 99, 235, 0.72)', borderRadius: 6 },
+                    { label: 'Approved', data: approved, backgroundColor: 'rgba(16, 185, 129, 0.80)', borderRadius: 6 }
+                ]
+            },
+            options: { responsive: true, plugins: { legend: { position: 'bottom' } }, scales: { y: { beginAtZero: true } } }
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Campaigns & Dynamic Builder
+    // ------------------------------------------------------------------
+    function loadCampaigns() {
+        PF.api('GET', 'campaigns').done(res => {
+            const list = res.campaigns || [];
+            $('#campaignsTableBody').html(list.map(c => `
+                <tr>
+                    <td><div class="fw-semibold">${PF.esc(c.title)}</div><div class="text-muted">${c.fields.length} fields</div></td>
+                    <td>${PF.esc(c.category)}</td>
+                    <td class="fw-semibold">${PF.money(c.commission_amount)}</td>
+                    <td><span class="badge text-bg-light border">${PF.esc(c.duplicate_mobile_scope)}</span></td>
+                    <td>${c.total_applications} (${c.queued_count} queued)</td>
+                    <td>${PF.statusBadge(c.status)}</td>
+                    <td class="text-end text-nowrap">
+                        <div class="btn-group btn-group-sm">
+                            <button class="btn btn-outline-primary btn-edit-camp" data-id="${c.id}">Edit</button>
+                            <button class="btn btn-outline-secondary btn-dup-camp" data-id="${c.id}">Duplicate</button>
+                            ${c.status !== 'published' ? `<button class="btn btn-outline-success btn-status-camp" data-id="${c.id}" data-status="published">Publish</button>` : ''}
+                            ${c.status === 'published' ? `<button class="btn btn-outline-warning btn-status-camp" data-id="${c.id}" data-status="paused">Pause</button>` : ''}
+                            ${c.status !== 'closed' ? `<button class="btn btn-outline-danger btn-status-camp" data-id="${c.id}" data-status="closed">Close</button>` : ''}
+                        </div>
+                    </td>
+                </tr>`).join('') || '<tr><td colspan="7" class="text-center text-muted py-4">No campaigns yet.</td></tr>');
+        });
+    }
+
+    function addFieldRow(f) {
+        const field = f || { field_key: '', label: '', field_type: 'text', is_required: true, options: [], validation_rules: {} };
+        const optsText = (field.options || []).join(', ');
+        const minLen = field.validation_rules?.min_length ?? '';
+        const maxLen = field.validation_rules?.max_length ?? '';
+        const html = `
+            <div class="p-2 rounded border bg-light dyn-field-row">
+                <div class="row g-2 align-items-center">
+                    <div class="col-md-3"><input class="form-control form-control-sm f-label" placeholder="Field Label" value="${PF.esc(field.label)}" required></div>
+                    <div class="col-md-2"><input class="form-control form-control-sm f-key mono" placeholder="field_key" value="${PF.esc(field.field_key)}"></div>
+                    <div class="col-md-2">
+                        <select class="form-select form-select-sm f-type">
+                            <option value="text" ${field.field_type === 'text' ? 'selected' : ''}>Text</option>
+                            <option value="number" ${field.field_type === 'number' ? 'selected' : ''}>Number</option>
+                            <option value="email" ${field.field_type === 'email' ? 'selected' : ''}>Email</option>
+                            <option value="date" ${field.field_type === 'date' ? 'selected' : ''}>Date</option>
+                            <option value="dropdown" ${field.field_type === 'dropdown' ? 'selected' : ''}>Dropdown</option>
+                            <option value="file" ${field.field_type === 'file' ? 'selected' : ''}>File Upload</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2"><input class="form-control form-control-sm f-opts" placeholder="Dropdown opts" value="${PF.esc(optsText)}"></div>
+                    <div class="col-md-1"><input type="number" class="form-control form-control-sm f-min" placeholder="Min" value="${PF.esc(minLen)}"></div>
+                    <div class="col-md-1"><input type="number" class="form-control form-control-sm f-max" placeholder="Max" value="${PF.esc(maxLen)}"></div>
+                    <div class="col-md-1 d-flex align-items-center justify-content-between">
+                        <input type="checkbox" class="form-check-input f-req" title="Required" ${field.is_required ? 'checked' : ''}>
+                        <button type="button" class="btn btn-sm btn-outline-danger btn-rem-field"><i class="bi bi-x"></i></button>
+                    </div>
+                </div>
+            </div>`;
+        $('#dynamicFieldsContainer').append(html);
+    }
+
+    function populateManagerSelect(selectedIds) {
+        const $sel = $('#campManagersSelect').empty();
+        cachedManagers.forEach(m => {
+            const sel = (selectedIds || []).includes(Number(m.id)) ? 'selected' : '';
+            $sel.append(`<option value="${m.id}" ${sel}>${PF.esc(m.full_name)} (${PF.esc(m.mobile)})</option>`);
+        });
+    }
+
+    $('#newCampaignBtn').on('click', function () {
+        $('#campaignModalTitle').text('Create Campaign');
+        $('#campaignForm')[0].reset();
+        $('#campId').val(0);
+        $('#campReqApproval').prop('checked', true);
+        $('#dynamicFieldsContainer').empty();
+        addFieldRow({ label: 'PAN / ID Number', field_key: 'id_number', field_type: 'text', is_required: true });
+        addFieldRow({ label: 'ID Document Photo', field_key: 'id_document', field_type: 'file', is_required: true });
+        populateManagerSelect([]);
+        campaignModal.show();
+    });
+
+    $('#addDynamicFieldBtn').on('click', () => addFieldRow(null));
+    $(document).on('click', '.btn-rem-field', function () { $(this).closest('.dyn-field-row').remove(); });
+
+    $(document).on('click', '.btn-edit-camp', function () {
+        const id = $(this).data('id');
+        PF.api('GET', 'campaigns/' + id).done(res => {
+            const c = res.campaign;
+            $('#campaignModalTitle').text('Edit Campaign');
+            $('#campId').val(c.id);
+            $('#campTitle').val(c.title);
+            $('#campCategory').val(c.category);
+            $('#campCommission').val(c.commission_amount);
+            $('#campStatus').val(c.status);
+            $('#campLogoUrl').val(c.logo_url || '');
+            $('#campDupScope').val(c.duplicate_mobile_scope);
+            $('#campLockTtl').val(c.lock_ttl_seconds);
+            $('#campDescription').val(c.description || '');
+            $('#campStartsAt').val(c.starts_at ? c.starts_at.replace(' ', 'T').slice(0, 16) : '');
+            $('#campEndsAt').val(c.ends_at ? c.ends_at.replace(' ', 'T').slice(0, 16) : '');
+            $('#campProviderCode').val(c.provider_code || '');
+            $('#campReqApproval').prop('checked', Boolean(c.requires_admin_approval));
+            $('#campProviderOtp').prop('checked', Boolean(c.provider_otp_enabled));
+            $('#dynamicFieldsContainer').empty();
+            (c.fields || []).forEach(f => addFieldRow(f));
+            populateManagerSelect((c.assigned_managers || []).map(m => Number(m.manager_id)));
+            campaignModal.show();
+        });
+    });
+
+    $('#campaignForm').on('submit', function (e) {
+        e.preventDefault();
+        const fields = [];
+        $('.dyn-field-row').each(function (idx) {
+            const $r = $(this);
+            const min = $r.find('.f-min').val();
+            const max = $r.find('.f-max').val();
+            const rules = {};
+            if (min !== '') rules.min_length = Number(min);
+            if (max !== '') rules.max_length = Number(max);
+            fields.push({
+                label: $r.find('.f-label').val().trim(),
+                field_key: $r.find('.f-key').val().trim(),
+                field_type: $r.find('.f-type').val(),
+                options: $r.find('.f-opts').val().split(',').map(s => s.trim()).filter(Boolean),
+                validation_rules: rules,
+                is_required: $r.find('.f-req').is(':checked'),
+                sort_order: idx
+            });
+        });
+
+        const payload = {
+            id: Number($('#campId').val()) || 0,
+            title: $('#campTitle').val().trim(),
+            category: $('#campCategory').val().trim(),
+            commission_amount: Number($('#campCommission').val() || 0),
+            status: $('#campStatus').val(),
+            logo_url: $('#campLogoUrl').val().trim(),
+            duplicate_mobile_scope: $('#campDupScope').val(),
+            lock_ttl_seconds: Number($('#campLockTtl').val() || 300),
+            description: $('#campDescription').val().trim(),
+            starts_at: $('#campStartsAt').val() || null,
+            ends_at: $('#campEndsAt').val() || null,
+            provider_code: $('#campProviderCode').val().trim(),
+            requires_admin_approval: $('#campReqApproval').is(':checked'),
+            provider_otp_enabled: $('#campProviderOtp').is(':checked'),
+            manager_ids: ($('#campManagersSelect').val() || []).map(Number),
+            fields
+        };
+
+        PF.api('POST', 'campaigns', payload).done(() => {
+            campaignModal.hide();
+            PF.toast('Campaign saved.');
+            loadCampaigns();
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to save campaign.', 'error'));
+    });
+
+    $(document).on('click', '.btn-status-camp', function () {
+        PF.api('POST', `campaigns/${$(this).data('id')}/status`, { status: $(this).data('status') })
+            .done(() => { PF.toast('Campaign status updated.'); loadCampaigns(); })
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Update failed.', 'error'));
+    });
+
+    $(document).on('click', '.btn-dup-camp', function () {
+        PF.api('POST', `campaigns/${$(this).data('id')}/duplicate`, {})
+            .done(() => { PF.toast('Campaign duplicated.'); loadCampaigns(); })
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Duplicate failed.', 'error'));
+    });
+
+    // ------------------------------------------------------------------
+    // Applications & Approvals
+    // ------------------------------------------------------------------
+    function loadApplications() {
+        PF.api('GET', 'applications', {
+            search: $('#appSearchInput').val().trim(),
+            status: $('#appStatusFilter').val()
+        }).done(res => {
+            const apps = res.applications || [];
+            $('#applicationsTableBody').html(apps.map(a => `
+                <tr>
+                    <td class="mono fw-semibold">${PF.esc(a.app_uid)}</td>
+                    <td>${PF.esc(a.campaign_title)}</td>
+                    <td><div>${PF.esc(a.customer_name)}</div><div class="text-muted">${PF.esc(a.customer_mobile)}</div></td>
+                    <td>${PF.esc(a.agent_name)}</td>
+                    <td>${PF.esc(a.manager_name || '-')}</td>
+                    <td class="fw-semibold">${PF.money(a.commission_snapshot)}</td>
+                    <td>${PF.statusBadge(a.status)}</td>
+                    <td class="text-end"><button class="btn btn-sm btn-outline-primary btn-view-app" data-id="${a.id}">Inspect</button></td>
+                </tr>`).join('') || '<tr><td colspan="8" class="text-center text-muted py-4">No applications found.</td></tr>');
+
+            const pending = apps.filter(a => ['Completed', 'In Review', 'Verification Successful'].includes(a.status)).slice(0, 6);
+            $('#overviewPendingBody').html(pending.map(a => `
+                <tr>
+                    <td class="mono">${PF.esc(a.app_uid)}</td>
+                    <td>${PF.esc(a.campaign_title)}</td>
+                    <td>${PF.statusBadge(a.status)}</td>
+                    <td class="text-end"><button class="btn btn-sm btn-outline-primary btn-view-app" data-id="${a.id}">Review</button></td>
+                </tr>`).join('') || '<tr><td colspan="4" class="text-center text-muted py-3">No approvals pending.</td></tr>');
+        });
+    }
+
+    $('#appSearchInput').on('input', loadApplications);
+    $('#appStatusFilter').on('change', loadApplications);
+
+    $(document).on('click', '.btn-view-app', function () {
+        activeAppId = Number($(this).data('id'));
+        PF.api('GET', 'applications/' + activeAppId).done(res => {
+            const a = res.application;
+            $('#appModalTitle').text(`${a.app_uid} • ${a.campaign_title}`);
+            $('#appModalSub').text(`Agent: ${a.agent_name} (${a.agent_mobile}) • Commission: ${PF.money(a.commission_snapshot)}`);
+            const fieldsHtml = PF.renderDynamicFormValues(a.fields, a.form_data, a.documents, PF.apiBase + '/documents');
+            const histHtml = (a.history || []).map(h => `
+                <li class="list-group-item d-flex justify-content-between small">
+                    <span><strong>${PF.esc(h.to_status)}</strong> — ${PF.esc(h.note || '')}</span>
+                    <span class="text-muted">${PF.esc(h.created_at)}</span>
+                </li>`).join('');
+            $('#appModalBody').html(`
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <div><strong>${PF.esc(a.customer_name)}</strong> • ${PF.esc(a.customer_mobile)}</div>
+                    <div>${PF.statusBadge(a.status)}</div>
+                </div>
+                <div class="row g-2 mb-3">${fieldsHtml}</div>
+                <h6 class="small fw-bold text-uppercase text-muted">Status Timeline</h6>
+                <ul class="list-group list-group-flush">${histHtml}</ul>
+            `);
+            $('#adminDecisionNote').val('');
+            appModal.show();
+        });
+    });
+
+    function submitDecision(decision) {
+        if (!activeAppId) return;
+        PF.api('POST', `applications/${activeAppId}/decision`, {
+            decision,
+            note: $('#adminDecisionNote').val().trim()
+        }).done(() => {
+            appModal.hide();
+            PF.toast(`Application marked ${decision}.`);
+            loadAll();
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
+    }
+
+    $('#btnAdminApprove').on('click', () => submitDecision('Approved'));
+    $('#btnAdminReject').on('click', () => submitDecision('Rejected'));
+    $('#btnAdminReview').on('click', () => submitDecision('In Review'));
+
+    // ------------------------------------------------------------------
+    // Queue
+    // ------------------------------------------------------------------
+    function loadQueue() {
+        PF.api('GET', 'queue').done(res => {
+            const q = res.queue || [];
+            $('#queueCountBadge').text(`${q.length} active`);
+            $('#queueTableBody').html(q.map(item => `
+                <tr>
+                    <td class="fw-bold">#${item.queue_position || '-'}</td>
+                    <td class="mono">${PF.esc(item.app_uid)}</td>
+                    <td>${PF.esc(item.campaign_title)}</td>
+                    <td>${PF.esc(item.customer_name)}</td>
+                    <td>${PF.esc(item.agent_name)}</td>
+                    <td>${PF.esc(item.manager_name || 'Unassigned')}</td>
+                    <td>${item.lock_remaining_sec > 0 ? item.lock_remaining_sec + 's' : '-'}</td>
+                    <td>${PF.statusBadge(item.status)}</td>
+                </tr>`).join('') || '<tr><td colspan="8" class="text-center text-muted py-4">Queue is empty.</td></tr>');
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Users (Agents & Managers)
+    // ------------------------------------------------------------------
+    function loadUsers(role, targetSelector) {
+        PF.api('GET', 'users', { role }).done(res => {
+            const list = res.users || [];
+            $(targetSelector).html(list.map(u => `
+                <tr>
+                    <td class="fw-semibold">${PF.esc(u.full_name)}</td>
+                    <td class="mono">${PF.esc(u.mobile)}</td>
+                    <td>${PF.esc(u.email || '-')}</td>
+                    <td>${role === 'field_agent' ? u.submitted_apps : u.processed_apps}</td>
+                    <td>${PF.statusBadge(u.status)}</td>
+                    <td class="text-end">
+                        <button class="btn btn-sm btn-outline-primary btn-edit-user" data-user='${PF.esc(JSON.stringify(u))}'>Edit</button>
+                    </td>
+                </tr>`).join('') || '<tr><td colspan="6" class="text-center text-muted py-4">No accounts found.</td></tr>');
+        });
+    }
+
+    $('.btn-new-user').on('click', function () {
+        $('#userForm')[0].reset();
+        $('#usrId').val(0);
+        $('#usrRole').val($(this).data('role'));
+        $('#userModalTitle').text('Create User');
+        userModal.show();
+    });
+
+    $(document).on('click', '.btn-edit-user', function () {
+        const u = JSON.parse($(this).attr('data-user'));
+        $('#usrId').val(u.id);
+        $('#usrRole').val(u.role_slug);
+        $('#usrName').val(u.full_name);
+        $('#usrMobile').val(u.mobile);
+        $('#usrEmail').val(u.email || '');
+        $('#usrPassword').val('');
+        $('#usrStatus').val(u.status);
+        $('#userModalTitle').text('Edit User');
+        userModal.show();
+    });
+
+    $('#userForm').on('submit', function (e) {
+        e.preventDefault();
+        PF.api('POST', 'users', {
+            id: Number($('#usrId').val()) || 0,
+            role: $('#usrRole').val(),
+            full_name: $('#usrName').val().trim(),
+            mobile: $('#usrMobile').val().trim(),
+            email: $('#usrEmail').val().trim(),
+            password: $('#usrPassword').val(),
+            status: $('#usrStatus').val()
+        }).done(() => {
+            userModal.hide();
+            PF.toast('User saved.');
+            loadManagersCache();
+            loadTabData(currentTab);
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to save user.', 'error'));
+    });
+
+    // ------------------------------------------------------------------
+    // Wallets & Withdrawals
+    // ------------------------------------------------------------------
+    function loadWalletAndWithdrawals() {
+        PF.api('GET', 'wallet').done(res => {
+            $('#walletsTableBody').html((res.wallets || []).map(w => `
+                <tr>
+                    <td class="fw-semibold">${PF.esc(w.full_name)}</td>
+                    <td>${PF.money(w.total_credits)}</td>
+                    <td>${PF.money(w.total_debits)}</td>
+                    <td>${PF.money(w.pending_withdrawals)}</td>
+                    <td class="fw-bold text-success">${PF.money(w.available_balance)}</td>
+                </tr>`).join('') || '<tr><td colspan="5" class="text-center text-muted py-3">No wallets.</td></tr>');
+
+            $('#transactionsTableBody').html((res.transactions || []).map(t => `
+                <tr>
+                    <td class="mono">${PF.esc(t.reference_id)}</td>
+                    <td>${PF.esc(t.user_name)}</td>
+                    <td><span class="badge ${t.tx_type === 'credit' ? 'text-bg-success' : 'text-bg-danger'}">${PF.esc(t.tx_type)}</span></td>
+                    <td class="fw-semibold">${PF.money(t.amount)}</td>
+                    <td>${PF.esc(t.created_at)}</td>
+                </tr>`).join('') || '<tr><td colspan="5" class="text-center text-muted py-3">No transactions.</td></tr>');
+        });
+
+        PF.api('GET', 'withdrawals').done(res => {
+            $('#withdrawalsTableBody').html((res.withdrawals || []).map(w => `
+                <tr>
+                    <td class="mono fw-semibold">${PF.esc(w.request_uid)}</td>
+                    <td>${PF.esc(w.agent_name)}</td>
+                    <td>${PF.esc(w.payout_method)}</td>
+                    <td class="fw-bold">${PF.money(w.amount)}</td>
+                    <td>${PF.statusBadge(w.status)}</td>
+                    <td class="mono">${PF.esc(w.payment_reference || '-')}</td>
+                    <td class="text-end text-nowrap">
+                        ${w.status === 'pending' ? `<button class="btn btn-sm btn-outline-primary btn-wdr-act" data-id="${w.id}" data-act="approve">Approve</button>` : ''}
+                        ${['pending', 'approved'].includes(w.status) ? `<button class="btn btn-sm btn-gradient-emerald btn-wdr-act" data-id="${w.id}" data-act="mark_paid">Mark Paid</button> <button class="btn btn-sm btn-outline-danger btn-wdr-act" data-id="${w.id}" data-act="reject">Reject</button>` : ''}
+                    </td>
+                </tr>`).join('') || '<tr><td colspan="7" class="text-center text-muted py-4">No withdrawal requests.</td></tr>');
+        });
+    }
+
+    $(document).on('click', '.btn-wdr-act', function () {
+        const id = $(this).data('id');
+        const action = $(this).data('act');
+        let paymentRef = '';
+        if (action === 'mark_paid') {
+            paymentRef = prompt('Enter payment reference ID (optional):') || '';
+        }
+        PF.api('POST', `withdrawals/${id}/process`, { action, payment_reference: paymentRef })
+            .done(() => { PF.toast('Withdrawal updated.'); loadWalletAndWithdrawals(); })
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
+    });
+
+    // ------------------------------------------------------------------
+    // Notifications & Settings / RBAC
+    // ------------------------------------------------------------------
+    function loadNotifications() {
+        PF.api('GET', 'notifications').done(res => {
+            $('#notificationsList').html((res.notifications || []).map(n => `
+                <li class="list-group-item d-flex justify-content-between align-items-start ${n.is_read ? '' : 'bg-light'}">
+                    <div><div class="fw-semibold">${PF.esc(n.title)}</div><div class="text-muted">${PF.esc(n.body)}</div></div>
+                    <small class="text-muted">${PF.esc(n.created_at)}</small>
+                </li>`).join('') || '<li class="list-group-item text-center text-muted py-3">No notifications.</li>');
+        });
+    }
+
+    $('#broadcastForm').on('submit', function (e) {
+        e.preventDefault();
+        PF.api('POST', 'notifications/broadcast', {
+            role_target: $('#broadcastRole').val(),
+            title: $('#broadcastTitle').val().trim(),
+            body: $('#broadcastBody').val().trim()
+        }).done(() => {
+            $('#broadcastForm')[0].reset();
+            PF.toast('Notification sent.');
+            loadNotifications();
+        });
+    });
+
+    $('#markNotifsReadBtn').on('click', () => {
+        PF.api('POST', 'notifications/read-all', {}).done(() => loadNotifications());
+    });
+
+    function loadSettingsAndRbac() {
+        PF.api('GET', 'settings').done(res => {
+            const s = res.settings || {};
+            $('#setPlatformName').val(s.platform_name || '');
+            $('#setCurrency').val(s.currency_symbol || 'INR');
+            $('#setLockTtl').val(s.default_lock_ttl_seconds || 300);
+            $('#setMinWithdrawal').val(s.min_withdrawal_amount || 100);
+        });
+
+        PF.api('GET', 'roles').done(res => {
+            $('#rbacRolesWrap').html((res.roles || []).map(r => `
+                <div class="p-3 rounded border bg-white bg-opacity-75">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <strong>${PF.esc(r.name)}</strong>
+                        <span class="badge text-bg-light border mono">${PF.esc(r.slug)}</span>
+                    </div>
+                    <div class="input-group input-group-sm">
+                        <input class="form-control mono role-perms-input" value="${PF.esc((r.permissions || []).join(', '))}">
+                        <button class="btn btn-outline-primary btn-save-role" data-id="${r.id}">Save</button>
+                    </div>
+                </div>`).join(''));
+        });
+    }
+
+    $('#settingsForm').on('submit', function (e) {
+        e.preventDefault();
+        PF.api('POST', 'settings', {
+            platform_name: $('#setPlatformName').val().trim(),
+            currency_symbol: $('#setCurrency').val().trim(),
+            default_lock_ttl_seconds: $('#setLockTtl').val(),
+            min_withdrawal_amount: $('#setMinWithdrawal').val()
+        }).done(() => PF.toast('Settings updated.'));
+    });
+
+    $(document).on('click', '.btn-save-role', function () {
+        const id = $(this).data('id');
+        const perms = $(this).closest('.input-group').find('.role-perms-input').val().split(',').map(s => s.trim()).filter(Boolean);
+        PF.api('POST', 'roles/' + id, { permissions: perms }).done(() => PF.toast('Role permissions updated.'));
+    });
+
+    checkAuth();
+});

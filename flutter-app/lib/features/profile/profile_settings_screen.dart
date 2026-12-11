@@ -1,0 +1,187 @@
+import 'package:flutter/material.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/widgets/glass_card.dart';
+import '../../state/agent_store.dart';
+import '../notifications/notifications_screen.dart';
+import '../queue/application_history_screen.dart';
+
+class ProfileSettingsScreen extends StatefulWidget {
+  final AgentStore store;
+  const ProfileSettingsScreen({super.key, required this.store});
+
+  @override
+  State<ProfileSettingsScreen> createState() => _ProfileSettingsScreenState();
+}
+
+class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _emailCtrl;
+  late final TextEditingController _urlCtrl;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.store.user?.fullName ?? '');
+    _emailCtrl = TextEditingController(text: widget.store.user?.email ?? '');
+    _urlCtrl = TextEditingController(text: widget.store.baseUrl);
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _emailCtrl.dispose();
+    _urlCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveProfile() async {
+    setState(() => _saving = true);
+    try {
+      await widget.store.updateProfile(
+        _nameCtrl.text.trim(),
+        _emailCtrl.text.trim().isEmpty ? null : _emailCtrl.text.trim(),
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Profile updated')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _saveBackend() async {
+    await widget.store.updateBackendConfig(
+      usePreview: widget.store.previewMode,
+      url: _urlCtrl.text,
+    );
+    if (!widget.store.previewMode) {
+      await widget.store.refreshAll();
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Backend settings saved')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = widget.store.user;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      children: [
+        const Text('Profile & Settings', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 12),
+        GlassCard(
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: 28,
+                backgroundColor: AppColors.blue.withValues(alpha: 0.14),
+                child: Text(
+                  (user?.fullName.isNotEmpty == true ? user!.fullName[0] : 'A').toUpperCase(),
+                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppColors.blue),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(user?.fullName ?? 'Agent', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+                    Text(user?.mobile ?? '', style: const TextStyle(color: AppColors.textMuted)),
+                  ],
+                ),
+              ),
+              const StatusBadge(status: 'active'),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        GlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Account Details', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+              const SizedBox(height: 12),
+              TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Full Name')),
+              const SizedBox(height: 10),
+              TextField(controller: _emailCtrl, decoration: const InputDecoration(labelText: 'Email')),
+              const SizedBox(height: 14),
+              GradientButton(label: 'Save Profile', loading: _saving, onPressed: _saveProfile),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        GlassCard(
+          child: Column(
+            children: [
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.history_rounded, color: AppColors.blue),
+                title: const Text('Application History', style: TextStyle(fontWeight: FontWeight.w600)),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => ApplicationHistoryScreen(store: widget.store)),
+                ),
+              ),
+              const Divider(height: 8),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.notifications_none_rounded, color: AppColors.violet),
+                title: const Text('Notifications', style: TextStyle(fontWeight: FontWeight.w600)),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => NotificationsScreen(store: widget.store)),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        GlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Backend Integration', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(widget.store.previewMode ? 'Preview Mode (Sample Data)' : 'Live Backend Mode'),
+                value: widget.store.previewMode,
+                onChanged: (v) async {
+                  await widget.store.updateBackendConfig(usePreview: v, url: _urlCtrl.text);
+                  await widget.store.refreshAll();
+                },
+              ),
+              TextField(
+                controller: _urlCtrl,
+                decoration: const InputDecoration(labelText: 'API Base URL'),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(onPressed: _saveBackend, child: const Text('Apply Endpoint')),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        OutlinedButton.icon(
+          onPressed: () => widget.store.logout(),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: AppColors.rose,
+            side: const BorderSide(color: AppColors.rose),
+            minimumSize: const Size.fromHeight(48),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+          icon: const Icon(Icons.logout_rounded),
+          label: const Text('Sign Out', style: TextStyle(fontWeight: FontWeight.w700)),
+        ),
+      ],
+    );
+  }
+}

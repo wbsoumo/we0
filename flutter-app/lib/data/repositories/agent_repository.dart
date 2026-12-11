@@ -1,0 +1,339 @@
+import '../../core/network/api_client.dart';
+import '../models/agent_user.dart';
+import '../models/app_notification.dart';
+import '../models/application_record.dart';
+import '../models/campaign.dart';
+import '../models/wallet_models.dart';
+import 'sample_data.dart';
+
+class AgentRepository {
+  final ApiClient apiClient;
+  bool previewMode;
+
+  // Ephemeral in-memory preview state (for dev/UI testing prior to backend connection)
+  AgentUser _previewUser = SamplePreviewData.agent;
+  final List<Campaign> _previewCampaigns = List.of(SamplePreviewData.campaigns);
+  final List<ApplicationRecord> _previewApps = List.of(SamplePreviewData.applications);
+  final List<WalletTransaction> _previewTxs = List.of(SamplePreviewData.transactions);
+  final List<WithdrawalRequest> _previewWithdrawals = List.of(SamplePreviewData.withdrawals);
+  final List<AppNotification> _previewNotifs = List.of(SamplePreviewData.notifications);
+  int _nextId = 600;
+
+  AgentRepository({
+    required this.apiClient,
+    this.previewMode = true,
+  });
+
+  Future<String?> requestOtp(String mobile) async {
+    if (previewMode) {
+      await Future.delayed(const Duration(milliseconds: 350));
+      return '123456'; // Development preview OTP
+    }
+    final res = await apiClient.post('auth/otp/request', {'mobile': mobile});
+    return res['sandbox_otp']?.toString();
+  }
+
+  Future<(String token, AgentUser user)> verifyOtp(String mobile, String otp) async {
+    if (previewMode) {
+      await Future.delayed(const Duration(milliseconds: 350));
+      if (otp.trim().length < 4) {
+        throw ApiException('Enter a valid OTP code.', 422);
+      }
+      _previewUser = AgentUser(
+        id: 101,
+        fullName: SamplePreviewData.agent.fullName,
+        mobile: mobile,
+        email: SamplePreviewData.agent.email,
+        role: 'field_agent',
+        status: 'active',
+      );
+      return ('preview_session_token', _previewUser);
+    }
+    final res = await apiClient.post('auth/otp/verify', {'mobile': mobile, 'otp': otp});
+    return (
+      (res['token'] ?? '').toString(),
+      AgentUser.fromJson((res['user'] as Map).cast<String, dynamic>()),
+    );
+  }
+
+  Future<void> logout() async {
+    if (!previewMode) {
+      try {
+        await apiClient.post('auth/logout');
+      } catch (_) {}
+    }
+    apiClient.bearerToken = null;
+  }
+
+  Future<AgentUser> updateProfile(String fullName, String? email) async {
+    if (previewMode) {
+      _previewUser = _previewUser.copyWith(fullName: fullName, email: email);
+      return _previewUser;
+    }
+    final res = await apiClient.post('auth/profile', {'full_name': fullName, 'email': email});
+    return AgentUser.fromJson((res['user'] as Map).cast<String, dynamic>());
+  }
+
+  Future<List<Campaign>> fetchLiveCampaigns() async {
+    if (previewMode) {
+      return List.unmodifiable(_previewCampaigns);
+    }
+    final res = await apiClient.get('campaigns', query: {'live': '1'});
+    return (res['campaigns'] as List? ?? const [])
+        .map((e) => Campaign.fromJson((e as Map).cast<String, dynamic>()))
+        .toList();
+  }
+
+  Future<List<ApplicationRecord>> fetchApplications() async {
+    if (previewMode) {
+      return List.unmodifiable(_previewApps);
+    }
+    final res = await apiClient.get('applications');
+    return (res['applications'] as List? ?? const [])
+        .map((e) => ApplicationRecord.fromJson((e as Map).cast<String, dynamic>()))
+        .toList();
+  }
+
+  Future<ApplicationRecord> fetchApplicationDetail(int appId) async {
+    if (previewMode) {
+      return _previewApps.firstWhere((a) => a.id == appId);
+    }
+    final res = await apiClient.get('applications/$appId');
+    return ApplicationRecord.fromJson((res['application'] as Map).cast<String, dynamic>());
+  }
+
+  Future<ApplicationRecord> submitApplication({
+    required Campaign campaign,
+    required String customerName,
+    required String customerMobile,
+    String? customerEmail,
+    required Map<String, String> formData,
+    required Map<String, Map<String, String>> documentsBase64,
+  }) async {
+    if (previewMode) {
+      await Future.delayed(const Duration(milliseconds: 450));
+      if (campaign.duplicateMobileScope != 'none') {
+        final dup = _previewApps.any((a) =>
+            a.customerMobile == customerMobile &&
+            a.status != 'Rejected' &&
+            (campaign.duplicateMobileScope == 'global' || a.campaignId == campaign.id));
+        if (dup) {
+          throw ApiException('Duplicate customer mobile number restricted by campaign rules.', 409);
+        }
+      }
+      _nextId++;
+      final pos = _previewApps.where((a) => a.status == 'Queued' && a.campaignId == campaign.id).length + 1;
+      final uid = 'APP${_nextId}P';
+      final docs = documentsBase64.entries
+          .map((e) => ApplicationDocument(
+                id: _nextId,
+                fieldKey: e.key,
+                originalName: e.value['name'] ?? '${e.key}.jpg',
+                mimeType: 'image/jpeg',
+              ))
+          .toList();
+      final rec = ApplicationRecord(
+        id: _nextId,
+        appUid: uid,
+        campaignId: campaign.id,
+        campaignTitle: campaign.title,
+        customerName: customerName,
+        customerMobile: customerMobile,
+        customerEmail: customerEmail,
+        status: 'Queued',
+        queuePosition: pos,
+        verificationStatus: 'none',
+        providerOtpEnabled: campaign.providerOtpEnabled,
+        commissionSnapshot: campaign.commissionAmount,
+        createdAt: 'Just now',
+        formData: formData,
+        documents: docs,
+        history: [
+          ApplicationHistoryItem(
+            fromStatus: 'Submitted',
+            toStatus: 'Queued',
+            actorName: _previewUser.fullName,
+            note: 'Queued at position #$pos',
+            createdAt: 'Just now',
+          ),
+        ],
+      );
+      _previewApps.insert(0, rec);
+      _previewNotifs.insert(
+        0,
+        AppNotification(
+          id: _nextId,
+          eventType: 'application_submitted',
+          title: 'Application Queued: $uid',
+          body: '${campaign.title} • $customerName (Queue #$pos)',
+          isRead: false,
+          createdAt: 'Just now',
+        ),
+      );
+      return rec;
+    }
+
+    final res = await apiClient.post('applications', {
+      'campaign_id': campaign.id,
+      'customer_name': customerName,
+      'customer_mobile': customerMobile,
+      'customer_email': customerEmail,
+      'form_data': formData,
+      'documents_base64': documentsBase64,
+    });
+    return ApplicationRecord.fromJson((res['application'] as Map).cast<String, dynamic>());
+  }
+
+  Future<ApplicationRecord> confirmProviderOtp(int appId, String otp) async {
+    if (previewMode) {
+      await Future.delayed(const Duration(milliseconds: 350));
+      final idx = _previewApps.indexWhere((a) => a.id == appId);
+      if (idx == -1) throw ApiException('Application not found.', 404);
+      final cur = _previewApps[idx];
+      final ok = otp.trim().length >= 4;
+      final nextStatus = ok ? 'Verification Successful' : 'Verification Failed';
+      final updated = ApplicationRecord(
+        id: cur.id,
+        appUid: cur.appUid,
+        campaignId: cur.campaignId,
+        campaignTitle: cur.campaignTitle,
+        customerName: cur.customerName,
+        customerMobile: cur.customerMobile,
+        customerEmail: cur.customerEmail,
+        status: nextStatus,
+        queuePosition: null,
+        verificationStatus: ok ? 'successful' : 'failed',
+        providerOtpEnabled: cur.providerOtpEnabled,
+        providerRef: cur.providerRef,
+        commissionSnapshot: cur.commissionSnapshot,
+        managerName: cur.managerName,
+        createdAt: cur.createdAt,
+        formData: cur.formData,
+        documents: cur.documents,
+        history: [
+          ApplicationHistoryItem(
+            fromStatus: cur.status,
+            toStatus: nextStatus,
+            actorName: 'Official Provider',
+            note: ok ? 'Provider API confirmed verification' : 'Provider rejected OTP',
+            createdAt: 'Just now',
+          ),
+          ...cur.history,
+        ],
+      );
+      _previewApps[idx] = updated;
+      return updated;
+    }
+
+    final res = await apiClient.post('applications/$appId/otp/confirm', {'otp': otp});
+    return ApplicationRecord.fromJson((res['application'] as Map).cast<String, dynamic>());
+  }
+
+  Future<(WalletSummary, List<WalletTransaction>, List<WithdrawalRequest>)> fetchWallet() async {
+    if (previewMode) {
+      double credits = 0;
+      double debits = 0;
+      for (final tx in _previewTxs) {
+        if (tx.txType == 'credit') credits += tx.amount;
+        if (tx.txType == 'debit') debits += tx.amount;
+      }
+      double pending = 0;
+      for (final w in _previewWithdrawals) {
+        if (w.status == 'pending' || w.status == 'approved') pending += w.amount;
+      }
+      // Keep baseline sample credits aligned with SamplePreviewData
+      if (_previewTxs.length == SamplePreviewData.transactions.length) {
+        credits = SamplePreviewData.walletSummary.totalCredits;
+      }
+      final summary = WalletSummary(
+        currency: 'INR',
+        totalCredits: credits,
+        totalDebits: debits,
+        pendingWithdrawals: pending,
+        availableBalance: (credits - debits - pending).clamp(0.0, double.infinity),
+      );
+      return (
+        summary,
+        List<WalletTransaction>.unmodifiable(_previewTxs),
+        List<WithdrawalRequest>.unmodifiable(_previewWithdrawals),
+      );
+    }
+
+    final res = await apiClient.get('wallet');
+    final txs = (res['transactions'] as List? ?? const [])
+        .map((e) => WalletTransaction.fromJson((e as Map).cast<String, dynamic>()))
+        .toList();
+    final wdrs = (res['withdrawals'] as List? ?? const [])
+        .map((e) => WithdrawalRequest.fromJson((e as Map).cast<String, dynamic>()))
+        .toList();
+    return (
+      WalletSummary.fromJson((res['summary'] as Map).cast<String, dynamic>()),
+      txs,
+      wdrs,
+    );
+  }
+
+  Future<void> requestWithdrawal(double amount, String method, String account) async {
+    if (previewMode) {
+      final (summary, _, _) = await fetchWallet();
+      if (amount < 100) throw ApiException('Minimum withdrawal is 100.00.', 422);
+      if (amount > summary.availableBalance) throw ApiException('Insufficient available balance.', 422);
+      _nextId++;
+      _previewWithdrawals.insert(
+        0,
+        WithdrawalRequest(
+          id: _nextId,
+          requestUid: 'WDR${_nextId}X',
+          amount: amount,
+          payoutMethod: method,
+          payoutAccount: account,
+          status: 'pending',
+          createdAt: 'Just now',
+        ),
+      );
+      _previewNotifs.insert(
+        0,
+        AppNotification(
+          id: _nextId,
+          eventType: 'withdrawal_requested',
+          title: 'Withdrawal Requested: WDR${_nextId}X',
+          body: 'Amount ${amount.toStringAsFixed(2)} queued for admin review.',
+          isRead: false,
+          createdAt: 'Just now',
+        ),
+      );
+      return;
+    }
+
+    await apiClient.post('withdrawals', {
+      'amount': amount,
+      'payout_method': method,
+      'payout_account': account,
+    });
+  }
+
+  Future<List<AppNotification>> fetchNotifications() async {
+    if (previewMode) {
+      return List.unmodifiable(_previewNotifs);
+    }
+    final res = await apiClient.get('notifications');
+    return (res['notifications'] as List? ?? const [])
+        .map((e) => AppNotification.fromJson((e as Map).cast<String, dynamic>()))
+        .toList();
+  }
+
+  Future<void> markAllNotificationsRead() async {
+    if (previewMode) {
+      for (var i = 0; i < _previewNotifs.length; i++) {
+        _previewNotifs[i] = _previewNotifs[i].copyWith(isRead: true);
+      }
+      return;
+    }
+    await apiClient.post('notifications/read-all');
+  }
+
+  Future<bool> testConnection() async {
+    final res = await apiClient.get('health');
+    return res['ok'] == true;
+  }
+}
