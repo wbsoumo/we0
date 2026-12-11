@@ -7,8 +7,12 @@ Options -Indexes
     RewriteCond %{HTTP:Authorization} .
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 
-    # Protect internal directories & sensitive dotfiles
-    RewriteRule ^(\.env|backend|database|storage|cron)(/|$) - [F,L,NC]
+    # Protect internal directories & sensitive dotfiles from direct HTTP requests
+    RewriteCond %{THE_REQUEST} ^[A-Z]{3,9}\s/+(\.env|backend|database|storage|cron)(/|\s|\?|$) [NC]
+    RewriteRule ^ - [F,L]
+
+    # Always block internal backend subdirectories
+    RewriteRule ^backend/(config|core|engines)(/|$) - [F,L,NC]
 
     # Route REST API v1 requests
     RewriteRule ^api/v1/(.*)$ backend/api/v1/index.php?route=$1 [L,QSA]
