@@ -56,6 +56,7 @@ void main() {
     await tester.enterText(textFields.at(0), 'Ananya Roy');
     await tester.enterText(textFields.at(1), '9830099887');
     await tester.enterText(textFields.at(3), 'Sector V Salt Lake');
+    await tester.ensureVisible(find.byType(DropdownButtonFormField<String>));
     await tester.tap(find.byType(DropdownButtonFormField<String>));
     await tester.pumpAndSettle();
     await tester.tap(find.text('200 Mbps Pro').last);
@@ -64,7 +65,7 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('Submit to Queue'),
       200,
-      scrollable: find.byType(Scrollable).last,
+      scrollable: find.descendant(of: find.byType(Form), matching: find.byType(Scrollable)).first,
     );
     await tester.tap(find.text('Submit to Queue'));
     await tester.pumpAndSettle();
@@ -112,7 +113,7 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('Save for Later (Draft)'),
       200,
-      scrollable: find.byType(Scrollable).last,
+      scrollable: find.descendant(of: find.byType(Form), matching: find.byType(Scrollable)).first,
     );
     await tester.tap(find.text('Save for Later (Draft)'));
     await tester.pumpAndSettle();

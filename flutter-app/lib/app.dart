@@ -221,11 +221,11 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
                 builder: (context, constraints) {
                   final wide = constraints.maxWidth >= 720;
                   final banner = _store.activeLiveBanner;
-                  return GlassScaffold(
-                    body: SafeArea(
-                      child: Stack(
-                        children: [
-                          wide
+                  return Stack(
+                    children: [
+                      GlassScaffold(
+                        body: SafeArea(
+                          child: wide
                               ? Row(
                                   children: [
                                     NavigationRail(
@@ -245,42 +245,45 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
                                   ],
                                 )
                               : IndexedStack(index: _tabIndex, children: screens),
-                          if (banner != null)
-                            Positioned(
-                              left: 12,
-                              right: 12,
-                              bottom: 10,
-                              child: _UberLiveBannerCard(
-                                title: (banner['title'] ?? 'Campaign Live Now').toString(),
-                                body: (banner['body'] ?? '').toString(),
-                                onAccept: () {
-                                  final link = (banner['deep_link'] ?? '').toString();
-                                  _store.dismissLiveBanner();
-                                  if (link.isNotEmpty) {
-                                    _handleDeepLink(link);
-                                  } else {
-                                    setState(() => _tabIndex = 1);
-                                  }
-                                },
-                                onSkip: () => _store.dismissLiveBanner(),
+                        ),
+                        bottomNavigationBar: wide
+                            ? null
+                            : NavigationBar(
+                                selectedIndex: _tabIndex,
+                                onDestinationSelected: (i) => setState(() => _tabIndex = i),
+                                destinations: const [
+                                  NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded), label: 'Home'),
+                                  NavigationDestination(icon: Icon(Icons.campaign_outlined), selectedIcon: Icon(Icons.campaign_rounded), label: 'Campaigns'),
+                                  NavigationDestination(icon: Icon(Icons.layers_outlined), selectedIcon: Icon(Icons.layers_rounded), label: 'Queue'),
+                                  NavigationDestination(icon: Icon(Icons.account_balance_wallet_outlined), selectedIcon: Icon(Icons.account_balance_wallet_rounded), label: 'Wallet'),
+                                  NavigationDestination(icon: Icon(Icons.person_outline_rounded), selectedIcon: Icon(Icons.person_rounded), label: 'Profile'),
+                                ],
                               ),
-                            ),
-                        ],
                       ),
-                    ),
-                    bottomNavigationBar: wide
-                        ? null
-                        : NavigationBar(
-                            selectedIndex: _tabIndex,
-                            onDestinationSelected: (i) => setState(() => _tabIndex = i),
-                            destinations: const [
-                              NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded), label: 'Home'),
-                              NavigationDestination(icon: Icon(Icons.campaign_outlined), selectedIcon: Icon(Icons.campaign_rounded), label: 'Campaigns'),
-                              NavigationDestination(icon: Icon(Icons.layers_outlined), selectedIcon: Icon(Icons.layers_rounded), label: 'Queue'),
-                              NavigationDestination(icon: Icon(Icons.account_balance_wallet_outlined), selectedIcon: Icon(Icons.account_balance_wallet_rounded), label: 'Wallet'),
-                              NavigationDestination(icon: Icon(Icons.person_outline_rounded), selectedIcon: Icon(Icons.person_rounded), label: 'Profile'),
-                            ],
+                      if (banner != null)
+                        Positioned(
+                          left: 12,
+                          right: 12,
+                          bottom: wide ? 16 : 92,
+                          child: SafeArea(
+                            top: false,
+                            child: _UberLiveBannerCard(
+                              title: (banner['title'] ?? 'Campaign Live Now').toString(),
+                              body: (banner['body'] ?? '').toString(),
+                              onAccept: () {
+                                final link = (banner['deep_link'] ?? '').toString();
+                                _store.dismissLiveBanner();
+                                if (link.isNotEmpty) {
+                                  _handleDeepLink(link);
+                                } else {
+                                  setState(() => _tabIndex = 1);
+                                }
+                              },
+                              onSkip: () => _store.dismissLiveBanner(),
+                            ),
                           ),
+                        ),
+                    ],
                   );
                 },
               );
