@@ -275,17 +275,22 @@ class NotificationEngine
         }
     }
 
-    private static function getFcmServiceAccount(): ?array
+    public static function getFcmServiceAccount(): ?array
     {
-        $jsonPath = trim((string) env('FCM_SERVICE_ACCOUNT_JSON', ''));
-        if ($jsonPath !== '' && is_file($jsonPath)) {
-            $decoded = json_decode((string) file_get_contents($jsonPath), true);
-            if (is_array($decoded) && !empty($decoded['project_id']) && !empty($decoded['client_email']) && !empty($decoded['private_key'])) {
-                return [
-                    'project_id'   => (string) $decoded['project_id'],
-                    'client_email' => (string) $decoded['client_email'],
-                    'private_key'  => (string) $decoded['private_key'],
-                ];
+        $candidates = [
+            STORAGE_LOGS_DIR . '/.fcm_service_account.json',
+            trim((string) env('FCM_SERVICE_ACCOUNT_JSON', '')),
+        ];
+        foreach ($candidates as $jsonPath) {
+            if ($jsonPath !== '' && is_file($jsonPath)) {
+                $decoded = json_decode((string) file_get_contents($jsonPath), true);
+                if (is_array($decoded) && !empty($decoded['project_id']) && !empty($decoded['client_email']) && !empty($decoded['private_key'])) {
+                    return [
+                        'project_id'   => (string) $decoded['project_id'],
+                        'client_email' => (string) $decoded['client_email'],
+                        'private_key'  => (string) $decoded['private_key'],
+                    ];
+                }
             }
         }
 
@@ -302,6 +307,48 @@ class NotificationEngine
         }
 
         return null;
+    }
+
+    public static function saveFcmServiceAccountJson(string $rawJson): array
+    {
+        $decoded = json_decode(trim($rawJson), true);
+        if (
+            !is_array($decoded)
+            || ($decoded['type'] ?? '') !== 'service_account'
+            || empty($decoded['project_id'])
+            || empty($decoded['client_email'])
+            || empty($decoded['private_key'])
+        ) {
+            Response::error('Invalid Firebase service_account JSON. Must include project_id, client_email, and private_key.', 422);
+        }
+
+        $privKey = str_replace('\n', "\n", (string) $decoded['private_key']);
+        if (!function_exists('openssl_pkey_get_private') || @openssl_pkey_get_private($privKey) === false) {
+            Response::error('Service account private_key could not be parsed by OpenSSL.', 422);
+        }
+
+        if (!is_dir(STORAGE_LOGS_DIR)) {
+            @mkdir(STORAGE_LOGS_DIR, 0750, true);
+        }
+        $target = STORAGE_LOGS_DIR . '/.fcm_service_account.json';
+        $payload = json_encode([
+            'type'         => 'service_account',
+            'project_id'   => (string) $decoded['project_id'],
+            'private_key'  => $privKey,
+            'client_email' => (string) $decoded['client_email'],
+            'token_uri'    => (string) ($decoded['token_uri'] ?? 'https://oauth2.googleapis.com/token'),
+        ], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+
+        if (@file_put_contents($target, $payload, LOCK_EX) === false) {
+            Response::error('Failed to store service account file on server.', 500);
+        }
+        @chmod($target, 0600);
+        @unlink(STORAGE_LOGS_DIR . '/.fcm_oauth_cache.json');
+
+        return [
+            'project_id'   => (string) $decoded['project_id'],
+            'client_email' => (string) $decoded['client_email'],
+        ];
     }
 
     private static function base64UrlEncode(string $data): string

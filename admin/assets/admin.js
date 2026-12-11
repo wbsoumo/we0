@@ -666,6 +666,16 @@ $(function () {
         PF.api('POST', 'notifications/read-all', {}).done(() => loadNotifications());
     });
 
+    function renderFcmStatus(fcm) {
+        if (fcm && fcm.configured) {
+            $('#fcmStatusBadge').attr('class', 'badge text-bg-success').text('Configured');
+            $('#fcmMetaLine').text(`${fcm.project_id || ''} • ${fcm.client_email || ''}`);
+        } else {
+            $('#fcmStatusBadge').attr('class', 'badge text-bg-secondary').text('Not Configured');
+            $('#fcmMetaLine').text('Paste Firebase Admin SDK service-account JSON below.');
+        }
+    }
+
     function loadSettingsAndRbac() {
         PF.api('GET', 'settings').done(res => {
             const s = res.settings || {};
@@ -673,6 +683,7 @@ $(function () {
             $('#setCurrency').val(s.currency_symbol || 'INR');
             $('#setLockTtl').val(s.default_lock_ttl_seconds || 300);
             $('#setMinWithdrawal').val(s.min_withdrawal_amount || 100);
+            renderFcmStatus(res.fcm);
         });
 
         PF.api('GET', 'roles').done(res => {
@@ -698,6 +709,30 @@ $(function () {
             default_lock_ttl_seconds: $('#setLockTtl').val(),
             min_withdrawal_amount: $('#setMinWithdrawal').val()
         }).done(() => PF.toast('Settings updated.'));
+    });
+
+    $('#fcmForm').on('submit', function (e) {
+        e.preventDefault();
+        const jsonVal = $('#fcmJsonInput').val().trim();
+        if (!jsonVal) {
+            PF.toast('Paste valid service account JSON.', 'warning');
+            return;
+        }
+        PF.api('POST', 'settings', { fcm_service_account_json: jsonVal })
+            .done(res => {
+                $('#fcmJsonInput').val('');
+                renderFcmStatus(res.fcm);
+                PF.toast('Firebase FCM HTTP v1 credentials saved securely.');
+            })
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Invalid Firebase JSON.', 'error'));
+    });
+
+    $('#clearFcmBtn').on('click', function () {
+        PF.api('POST', 'settings', { clear_fcm_service_account: true })
+            .done(res => {
+                renderFcmStatus(res.fcm);
+                PF.toast('Firebase credentials removed from server.');
+            });
     });
 
     $(document).on('click', '.btn-save-role', function () {

@@ -483,7 +483,15 @@ try {
                     $map[$r['setting_key']] = $r['setting_value'];
                 }
             }
-            Response::success(['settings' => $map]);
+            $fcmSa = NotificationEngine::getFcmServiceAccount();
+            Response::success([
+                'settings' => $map,
+                'fcm'      => [
+                    'configured'   => $fcmSa !== null,
+                    'project_id'   => $fcmSa['project_id'] ?? null,
+                    'client_email' => $fcmSa['client_email'] ?? null,
+                ],
+            ]);
         }
         if ($method === 'POST') {
             $in = getRequestInput();
@@ -494,8 +502,23 @@ try {
                     $stmt->execute([$k, Validator::cleanString((string) $in[$k], 255)]);
                 }
             }
+            if (!empty($in['clear_fcm_service_account'])) {
+                @unlink(STORAGE_LOGS_DIR . '/.fcm_service_account.json');
+                @unlink(STORAGE_LOGS_DIR . '/.fcm_oauth_cache.json');
+                Security::auditLog((int) $admin['id'], 'settings.fcm_cleared');
+            } elseif (!empty($in['fcm_service_account_json'])) {
+                $saMeta = NotificationEngine::saveFcmServiceAccountJson((string) $in['fcm_service_account_json']);
+                Security::auditLog((int) $admin['id'], 'settings.fcm_updated', 'fcm', null, $saMeta);
+            }
             Security::auditLog((int) $admin['id'], 'settings.updated');
-            Response::success([], 'System settings updated.');
+            $fcmSa = NotificationEngine::getFcmServiceAccount();
+            Response::success([
+                'fcm' => [
+                    'configured'   => $fcmSa !== null,
+                    'project_id'   => $fcmSa['project_id'] ?? null,
+                    'client_email' => $fcmSa['client_email'] ?? null,
+                ],
+            ], 'System settings updated.');
         }
     }
 

@@ -335,7 +335,7 @@ if ($basePath === '.' || $basePath === '/') {
         <section class="admin-tab d-none" id="tab-settings">
             <div class="row g-4">
                 <div class="col-lg-5">
-                    <div class="glass-card p-3 p-md-4">
+                    <div class="glass-card p-3 p-md-4 mb-4">
                         <h2 class="h6 fw-semibold mb-3">System Settings</h2>
                         <form id="settingsForm">
                             <div class="mb-2"><label class="form-label small fw-semibold">Platform Name</label><input class="form-control form-control-sm" id="setPlatformName"></div>
@@ -343,6 +343,23 @@ if ($basePath === '.' || $basePath === '/') {
                             <div class="mb-2"><label class="form-label small fw-semibold">Default Lock TTL (sec)</label><input class="form-control form-control-sm" type="number" id="setLockTtl"></div>
                             <div class="mb-3"><label class="form-label small fw-semibold">Min Withdrawal Amount</label><input class="form-control form-control-sm" type="number" step="0.01" id="setMinWithdrawal"></div>
                             <button class="btn btn-gradient-primary btn-sm w-100" type="submit">Save Settings</button>
+                        </form>
+                    </div>
+                    <div class="glass-card p-3 p-md-4">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <h2 class="h6 fw-semibold mb-0">Firebase FCM HTTP v1</h2>
+                            <span id="fcmStatusBadge" class="badge text-bg-secondary">Not Configured</span>
+                        </div>
+                        <div class="small text-muted mb-2 mono text-truncate" id="fcmMetaLine">-</div>
+                        <form id="fcmForm">
+                            <div class="mb-2">
+                                <label class="form-label small fw-semibold">Service Account JSON (stored privately outside webroot)</label>
+                                <textarea class="form-control form-control-sm mono" id="fcmJsonInput" rows="4" placeholder='Paste full Firebase service-account JSON ({ "type": "service_account", ... })'></textarea>
+                            </div>
+                            <div class="d-flex gap-2">
+                                <button class="btn btn-gradient-primary btn-sm flex-grow-1" type="submit">Save Firebase Key</button>
+                                <button class="btn btn-outline-danger btn-sm" type="button" id="clearFcmBtn">Clear</button>
+                            </div>
                         </form>
                     </div>
                 </div>
