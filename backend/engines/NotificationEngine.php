@@ -471,28 +471,41 @@ class NotificationEngine
         foreach ($data as $k => $v) {
             $strData[(string) $k] = (string) $v;
         }
+        $strData['title'] = $title;
+        $strData['body'] = $body;
 
         $eventType = (string) ($strData['event_type'] ?? '');
         $isHighBell = in_array($eventType, ['campaign_published', 'campaign_access_approved'], true);
-        $channelId = $isHighBell ? 'pulseflow_uber_live_v1' : 'pulseflow_high_priority';
 
-        $androidNotif = [
-            'channel_id'            => $channelId,
-            'sound'                 => $isHighBell ? 'pulse_bell' : 'default',
-            'notification_priority' => $isHighBell ? 'PRIORITY_MAX' : 'PRIORITY_HIGH',
-        ];
-
-        $payload = [
-            'message' => [
-                'token'        => $deviceToken,
-                'notification' => ['title' => $title, 'body' => $body],
-                'data'         => $strData,
-                'android'      => [
-                    'priority'     => 'HIGH',
-                    'notification' => $androidNotif,
+        if ($isHighBell) {
+            // Data-only high-priority payload guarantees background/killed BroadcastReceiver wakeup for Uber-style overlay
+            $payload = [
+                'message' => [
+                    'token'   => $deviceToken,
+                    'data'    => $strData,
+                    'android' => [
+                        'priority' => 'HIGH',
+                        'ttl'      => '120s',
+                    ],
                 ],
-            ],
-        ];
+            ];
+        } else {
+            $payload = [
+                'message' => [
+                    'token'        => $deviceToken,
+                    'notification' => ['title' => $title, 'body' => $body],
+                    'data'         => $strData,
+                    'android'      => [
+                        'priority'     => 'HIGH',
+                        'notification' => [
+                            'channel_id'            => 'pulseflow_high_priority',
+                            'sound'                 => 'default',
+                            'notification_priority' => 'PRIORITY_HIGH',
+                        ],
+                    ],
+                ],
+            ];
+        }
 
         $ch = curl_init($url);
         if ($ch === false) {

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/notifications/fcm_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/glass_card.dart';
 import '../../data/models/campaign.dart';
@@ -61,6 +62,7 @@ class HomeDashboardScreen extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
+          const _OverlayPermissionBanner(),
 
           // Fintech Wallet Highlight Card
           GlassCard(
@@ -232,6 +234,91 @@ class _KpiTile extends StatelessWidget {
           ),
           Text(value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
         ],
+      ),
+    );
+  }
+}
+
+class _OverlayPermissionBanner extends StatefulWidget {
+  const _OverlayPermissionBanner();
+
+  @override
+  State<_OverlayPermissionBanner> createState() => _OverlayPermissionBannerState();
+}
+
+class _OverlayPermissionBannerState extends State<_OverlayPermissionBanner> with WidgetsBindingObserver {
+  bool _granted = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _check();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _check();
+    }
+  }
+
+  Future<void> _check() async {
+    final ok = await FcmService.instance.canDrawOverlays();
+    if (mounted && ok != _granted) {
+      setState(() => _granted = ok);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_granted) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: GlassCard(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: AppColors.amber.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: const Icon(Icons.layers_rounded, color: AppColors.amber, size: 20),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Enable Appear on Top', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                  Text(
+                    'Show live campaign pop-up above navbar even when closed',
+                    style: TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: () async {
+                await FcmService.instance.requestOverlayPermission();
+                await Future.delayed(const Duration(seconds: 1));
+                await _check();
+              },
+              style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12)),
+              child: const Text('Enable'),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/notifications/fcm_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/glass_card.dart';
 import '../../state/agent_store.dart';
@@ -18,6 +19,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   late final TextEditingController _emailCtrl;
   late final TextEditingController _urlCtrl;
   bool _saving = false;
+  bool _overlayGranted = true;
 
   @override
   void initState() {
@@ -25,6 +27,12 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     _nameCtrl = TextEditingController(text: widget.store.user?.fullName ?? '');
     _emailCtrl = TextEditingController(text: widget.store.user?.email ?? '');
     _urlCtrl = TextEditingController(text: widget.store.baseUrl);
+    _checkOverlay();
+  }
+
+  Future<void> _checkOverlay() async {
+    final ok = await FcmService.instance.canDrawOverlays();
+    if (mounted) setState(() => _overlayGranted = ok);
   }
 
   @override
@@ -137,6 +145,58 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => NotificationsScreen(store: widget.store)),
                 ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        GlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Live Pop-Up Alerts (Over Apps)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                  StatusBadge(status: _overlayGranted ? 'approved' : 'paused'),
+                ],
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Allows Uber-style bottom campaign pop-ups above the navbar even when app is closed.',
+                style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  if (!_overlayGranted) ...[
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () async {
+                          await FcmService.instance.requestOverlayPermission();
+                          await Future.delayed(const Duration(seconds: 1));
+                          await _checkOverlay();
+                        },
+                        icon: const Icon(Icons.layers_rounded, size: 17),
+                        label: const Text('Enable Appear on Top'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        await FcmService.instance.testBackgroundOverlay(
+                          deepLink: widget.store.campaigns.isNotEmpty
+                              ? 'pulseflow://campaign/${widget.store.campaigns.first.id}/form'
+                              : 'pulseflow://campaign/1/form',
+                        );
+                      },
+                      icon: const Icon(Icons.notifications_active_rounded, size: 17),
+                      label: const Text('Test Pop-Up & Bell'),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

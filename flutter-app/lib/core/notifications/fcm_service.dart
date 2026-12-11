@@ -56,9 +56,53 @@ class FcmService {
     } catch (_) {}
   }
 
+  Future<bool> canDrawOverlays() async {
+    try {
+      return await _soundChannel.invokeMethod<bool>('canDrawOverlays') ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<void> requestOverlayPermission() async {
+    try {
+      await _soundChannel.invokeMethod('requestOverlayPermission');
+    } catch (_) {}
+  }
+
+  Future<void> testBackgroundOverlay({
+    String title = 'Campaign LIVE Now: Instant KYC',
+    String body = 'Tap Accept & Start to open customer registration form.',
+    String deepLink = 'pulseflow://campaign/1/form',
+  }) async {
+    try {
+      await _soundChannel.invokeMethod('testOverlay', {
+        'title': title,
+        'body': body,
+        'deep_link': deepLink,
+      });
+    } catch (_) {}
+  }
+
   Future<void> init({bool enableNetwork = true}) async {
     if (_initialized || !enableNetwork) return;
     _initialized = true;
+
+    _soundChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onNativeDeepLink') {
+        final dl = call.arguments?.toString();
+        if (dl != null && dl.isNotEmpty) {
+          onDeepLink?.call(dl);
+        }
+      }
+    });
+
+    try {
+      final initialOverlayLink = await _soundChannel.invokeMethod<String>('consumeInitialDeepLink');
+      if (initialOverlayLink != null && initialOverlayLink.isNotEmpty) {
+        onDeepLink?.call(initialOverlayLink);
+      }
+    } catch (_) {}
 
     try {
       const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
