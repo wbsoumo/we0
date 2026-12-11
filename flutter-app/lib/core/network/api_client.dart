@@ -50,6 +50,24 @@ class ApiClient {
     return _parse(resp);
   }
 
+  Future<Map<String, dynamic>> postMultipart(
+    String path,
+    Map<String, String> fields,
+    List<http.MultipartFile> files,
+  ) async {
+    final req = http.MultipartRequest('POST', _uri(path));
+    req.headers['Accept'] = 'application/json';
+    if (bearerToken != null && bearerToken!.isNotEmpty) {
+      req.headers['Authorization'] = 'Bearer $bearerToken';
+    }
+    req.fields.addAll(fields);
+    req.files.addAll(files);
+
+    final streamed = await req.send().timeout(const Duration(seconds: 45));
+    final resp = await http.Response.fromStream(streamed);
+    return _parse(resp);
+  }
+
   Map<String, dynamic> _parse(http.Response resp) {
     final dynamic decoded = resp.body.isNotEmpty ? jsonDecode(resp.body) : <String, dynamic>{};
     final map = decoded is Map ? decoded.cast<String, dynamic>() : <String, dynamic>{};

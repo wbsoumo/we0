@@ -5,7 +5,11 @@ $(function () {
     let currentTab = 'queue';
     let currentUser = null;
     let pollTimer = null;
+    let heartbeatTimer = null;
+    let pollMs = 3000;
+    let lastSyncToken = '';
     let activeAppId = 0;
+    let activeLockVersion = 0;
 
     const processModal = new bootstrap.Modal('#processModal');
 
@@ -19,8 +23,11 @@ $(function () {
             currentUser = res.user;
             PF.setCsrf(res.csrf_token);
             $('#managerUserName').text(res.user.full_name);
+            $('#managerAvailabilitySelect').val(res.user.availability_status || 'online');
             $('#authGate').addClass('d-none');
             $('#portalShell').removeClass('d-none');
+            sendHeartbeat('online');
+            startHeartbeatTimer();
             loadCampaigns();
             loadAll();
             startPolling();
@@ -67,13 +74,40 @@ $(function () {
 
     $('#refreshBtn').on('click', loadAll);
 
-    function startPolling() {
-        if (pollTimer) clearInterval(pollTimer);
-        pollTimer = setInterval(() => {
+    function sendHeartbeat(explicitAvailability) {
+        const status = explicitAvailability || $('#managerAvailabilitySelect').val() || 'online';
+        PF.api('POST', 'manager/heartbeat', { availability_status: status }).done(res => {
+            if (res.availability_status) {
+                $('#managerAvailabilitySelect').val(res.availability_status);
+            }
+        });
+    }
+
+    function startHeartbeatTimer() {
+        if (heartbeatTimer) clearInterval(heartbeatTimer);
+        heartbeatTimer = setInterval(() => sendHeartbeat(), 30000);
+    }
+
+    $('#managerAvailabilitySelect').on('change', function () {
+        const val = $(this).val();
+        sendHeartbeat(val);
+        PF.toast('Availability set to ' + val + (val === 'offline' ? ' (pending Assigned locks released)' : ''));
+        setTimeout(() => { lastSyncToken = ''; loadAll(); }, 300);
+    });
+
+    function scheduleNextPoll() {
+        if (pollTimer) clearTimeout(pollTimer);
+        pollTimer = setTimeout(() => {
             loadDashboard();
-            if (currentTab === 'queue') loadQueue();
+            if (currentTab === 'queue') loadQueue(true);
             if (currentTab === 'mine') loadMyApplications();
-        }, 3000);
+            scheduleNextPoll();
+        }, pollMs);
+    }
+
+    function startPolling() {
+        pollMs = 3000;
+        scheduleNextPoll();
     }
 
     function loadDashboard() {
@@ -122,16 +156,24 @@ $(function () {
         });
     }
 
-    function loadQueue() {
+    function loadQueue(fromPoll = false) {
         const campaignId = $('#queueCampaignFilter').val();
         PF.api('GET', 'queue', campaignId ? { campaign_id: campaignId } : {}).done(res => {
+            const nextSec = Number(res.poll_interval || 3);
+            pollMs = Math.max(3000, nextSec * 1000);
+            $('#mgrPollBadge').html(`<i class="bi bi-broadcast text-success me-1"></i>${nextSec}s Poll`);
+            if (fromPoll && res.sync_token && res.sync_token === lastSyncToken) {
+                return;
+            }
+            if (res.sync_token) lastSyncToken = res.sync_token;
+
             const list = res.queue || [];
             $('#mgrQueueBody').html(list.map(q => {
                 const isMine = currentUser && Number(q.assigned_manager_id) === Number(currentUser.id);
                 const canClaim = q.status === 'Queued';
                 let btn = '';
                 if (canClaim) {
-                    btn = `<button class="btn btn-sm btn-gradient-primary btn-claim-row" data-id="${q.id}">Claim</button>`;
+                    btn = `<button class="btn btn-sm btn-gradient-primary btn-claim-row" data-id="${q.id}" data-ver="${q.lock_version || 1}">Claim</button>`;
                 } else if (isMine || (currentUser && currentUser.role === 'super_admin')) {
                     btn = `<button class="btn btn-sm btn-outline-primary btn-open-proc" data-id="${q.id}">Process</button>`;
                 } else {
@@ -140,6 +182,7 @@ $(function () {
                 return `
                     <tr>
                         <td class="fw-bold">#${q.queue_position || '-'}</td>
+                        <td><span class="badge text-bg-light border">P${q.priority || 1}</span></td>
                         <td class="mono fw-semibold">${PF.esc(q.app_uid)}</td>
                         <td>${PF.esc(q.campaign_title)}</td>
                         <td><div>${PF.esc(q.customer_name)}</div><div class="text-muted">${PF.esc(q.customer_mobile)}</div></td>
@@ -149,11 +192,11 @@ $(function () {
                         <td>${PF.statusBadge(q.status)}</td>
                         <td class="text-end">${btn}</td>
                     </tr>`;
-            }).join('') || '<tr><td colspan="9" class="text-center text-muted py-4">Queue is empty.</td></tr>');
+            }).join('') || '<tr><td colspan="10" class="text-center text-muted py-4">Queue is empty.</td></tr>');
         });
     }
 
-    $('#queueCampaignFilter').on('change', loadQueue);
+    $('#queueCampaignFilter').on('change', () => { lastSyncToken = ''; loadQueue(false); });
 
     function loadMyApplications() {
         PF.api('GET', 'applications', {
@@ -191,7 +234,8 @@ $(function () {
 
     $(document).on('click', '.btn-claim-row', function () {
         const id = Number($(this).data('id'));
-        PF.api('POST', 'queue/claim', { application_id: id })
+        const ver = Number($(this).data('ver') || 1);
+        PF.api('POST', 'queue/claim', { application_id: id, lock_version: ver })
             .done(res => {
                 PF.toast('Application locked and assigned to you.');
                 loadAll();
@@ -206,6 +250,7 @@ $(function () {
 
     function renderWorkspace(a) {
         activeAppId = a.id;
+        activeLockVersion = Number(a.lock_version || 1);
         $('#procTitle').text(`${a.app_uid} • ${a.campaign_title}`);
         $('#procSub').text(`Agent: ${a.agent_name} (${a.agent_mobile})`);
         $('#procCustomerName').text(a.customer_name);
@@ -255,7 +300,8 @@ $(function () {
         const status = $(this).data('status');
         PF.api('POST', `applications/${activeAppId}/status`, {
             status,
-            note: $('#procNoteInput').val().trim()
+            note: $('#procNoteInput').val().trim(),
+            lock_version: activeLockVersion
         }).done(res => {
             $('#procNoteInput').val('');
             PF.toast(`Status updated to ${status}.`);

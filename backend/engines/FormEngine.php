@@ -42,7 +42,13 @@ class FormEngine
             }
 
             if ($type === 'file') {
-                $hasMultipart = isset($uploadedFiles[$key]) && ($uploadedFiles[$key]['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
+                $multipartFile = null;
+                if (isset($uploadedFiles[$key]) && ($uploadedFiles[$key]['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+                    $multipartFile = $uploadedFiles[$key];
+                } elseif (isset($uploadedFiles['doc_' . $key]) && ($uploadedFiles['doc_' . $key]['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+                    $multipartFile = $uploadedFiles['doc_' . $key];
+                }
+                $hasMultipart = $multipartFile !== null;
                 $hasBase64 = !empty($base64Docs[$key]['data']);
 
                 if ($required && !$hasMultipart && !$hasBase64) {
@@ -50,7 +56,7 @@ class FormEngine
                 }
 
                 if ($hasMultipart) {
-                    $stored = FileStorage::storeUploadedDocument($uploadedFiles[$key]);
+                    $stored = FileStorage::storeUploadedDocument($multipartFile);
                     $stored['field_key'] = $key;
                     $documentsToStore[] = $stored;
                     $cleanData[$key] = $stored['original_name'];

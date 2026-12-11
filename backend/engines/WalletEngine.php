@@ -85,7 +85,8 @@ class WalletEngine
             'Commission Credited: ' . number_format($amount, 2),
             'Credited to your wallet for ' . $app['app_uid'],
             'wallet',
-            $walletId
+            $walletId,
+            'pulseflow://wallet'
         );
     }
 
@@ -153,6 +154,18 @@ class WalletEngine
 
             $walletId = AuthEngine::ensureWallet($pdo, (int) $agent['id']);
             $pdo->prepare('SELECT id FROM wallets WHERE id = ? FOR UPDATE')->execute([$walletId]);
+
+            $dupWr = $pdo->prepare(
+                'SELECT id FROM withdrawal_requests
+                 WHERE user_id = ? AND amount = ? AND payout_method = ?
+                   AND status IN ("pending", "approved")
+                   AND created_at >= DATE_SUB(NOW(), INTERVAL 60 SECOND)
+                 LIMIT 1'
+            );
+            $dupWr->execute([(int) $agent['id'], $amount, $method]);
+            if ($dupWr->fetchColumn() !== false) {
+                Response::error('Duplicate withdrawal request submitted too quickly. Please wait 60 seconds.', 409);
+            }
 
             $summary = self::getWalletSummary((int) $agent['id'], $pdo);
             if ($amount > $summary['available_balance']) {
@@ -276,7 +289,8 @@ class WalletEngine
                 'Withdrawal ' . ucfirst($newStatus) . ': ' . $wr['request_uid'],
                 'Amount: ' . number_format((float) $wr['amount'], 2) . ($paymentRef !== '' ? (' • Ref: ' . $paymentRef) : ''),
                 'withdrawal',
-                $withdrawalId
+                $withdrawalId,
+                'pulseflow://wallet'
             );
 
             Security::auditLog($adminId, 'withdrawal.' . $action, 'withdrawal', $withdrawalId);

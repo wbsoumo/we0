@@ -138,6 +138,20 @@ class _QueueCard extends StatelessWidget {
                       child: Text('#${app.queuePosition}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12)),
                     ),
                   Text(app.appUid, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                  if (app.priority > 1) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: AppColors.violet.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'P${app.priority}',
+                        style: const TextStyle(color: AppColors.violet, fontSize: 11, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
                 ],
               ),
               StatusBadge(status: app.status),

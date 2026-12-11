@@ -4,18 +4,8 @@ declare(strict_types=1);
 require_once dirname(__DIR__) . '/backend/config/env.php';
 require_once dirname(__DIR__) . '/backend/core/Database.php';
 
-function runDatabaseMigrations(PDO $pdo): array
+function executeSqlStatements(PDO $pdo, string $sql): int
 {
-    $schemaFile = __DIR__ . '/schema.sql';
-    if (!is_file($schemaFile)) {
-        throw new RuntimeException('Missing database/schema.sql');
-    }
-
-    $sql = file_get_contents($schemaFile);
-    if ($sql === false) {
-        throw new RuntimeException('Unable to read database/schema.sql');
-    }
-
     $lines = preg_split('/\R/', $sql) ?: [];
     $clean = [];
     foreach ($lines as $line) {
@@ -34,9 +24,82 @@ function runDatabaseMigrations(PDO $pdo): array
             $executed++;
         }
     }
+    return $executed;
+}
 
+function ensureColumnExists(PDO $pdo, string $table, string $column, string $definition): void
+{
+    $stmt = $pdo->prepare(
+        'SELECT 1 FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ? LIMIT 1'
+    );
+    $stmt->execute([$table, $column]);
+    if ($stmt->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE `{$table}` ADD COLUMN `{$column}` {$definition}");
+    }
+}
+
+function ensureIndexExists(PDO $pdo, string $table, string $indexName, string $definition): void
+{
+    $stmt = $pdo->prepare(
+        'SELECT 1 FROM information_schema.STATISTICS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ? LIMIT 1'
+    );
+    $stmt->execute([$table, $indexName]);
+    if ($stmt->fetchColumn() === false) {
+        $pdo->exec("ALTER TABLE `{$table}` ADD {$definition}");
+    }
+}
+
+function runDatabaseMigrations(PDO $pdo): array
+{
+    $totalExecuted = 0;
+
+    // Migration 001: Base Schema
+    $schemaFile = __DIR__ . '/schema.sql';
+    if (!is_file($schemaFile)) {
+        throw new RuntimeException('Missing database/schema.sql');
+    }
+    $hasUsers = $pdo->query("SHOW TABLES LIKE 'users'")->fetchColumn();
+    if ($hasUsers === false) {
+        $sql = file_get_contents($schemaFile);
+        if ($sql === false) {
+            throw new RuntimeException('Unable to read database/schema.sql');
+        }
+        $totalExecuted += executeSqlStatements($pdo, $sql);
+    }
     $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['001_initial_schema']);
-    return ['executed_statements' => $executed, 'version' => '001_initial_schema'];
+
+    // Migration 002: Queue Priority, Manager Presence/Heartbeat, Lock Versioning, FCM v1 Outbox & Rate Limits
+    $check002 = $pdo->prepare('SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1');
+    $check002->execute(['002_queue_fcm_security']);
+    if ($check002->fetchColumn() === false) {
+        $m2File = __DIR__ . '/migrations/002_queue_fcm_security.sql';
+        if (is_file($m2File)) {
+            $m2Sql = file_get_contents($m2File);
+            if ($m2Sql !== false) {
+                $totalExecuted += executeSqlStatements($pdo, $m2Sql);
+            }
+        }
+
+        ensureColumnExists($pdo, 'users', 'availability_status', "ENUM('online','busy','offline') NOT NULL DEFAULT 'offline' AFTER `status`");
+        ensureColumnExists($pdo, 'users', 'last_heartbeat_at', "DATETIME NULL DEFAULT NULL AFTER `availability_status`");
+
+        ensureColumnExists($pdo, 'campaigns', 'priority_weight', "TINYINT UNSIGNED NOT NULL DEFAULT 1 AFTER `lock_ttl_seconds`");
+
+        ensureColumnExists($pdo, 'applications', 'priority', "TINYINT UNSIGNED NOT NULL DEFAULT 1 AFTER `queue_number`");
+        ensureColumnExists($pdo, 'applications', 'lock_version', "INT UNSIGNED NOT NULL DEFAULT 0 AFTER `lock_expires_at`");
+        ensureColumnExists($pdo, 'applications', 'assigned_at', "DATETIME NULL DEFAULT NULL AFTER `lock_version`");
+
+        ensureColumnExists($pdo, 'notifications', 'deep_link', "VARCHAR(160) NULL DEFAULT NULL AFTER `entity_id`");
+
+        ensureIndexExists($pdo, 'applications', 'idx_app_priority_fifo', 'KEY `idx_app_priority_fifo` (`status`, `priority`, `queue_number`, `id`)');
+        ensureIndexExists($pdo, 'users', 'idx_users_availability', 'KEY `idx_users_availability` (`role_id`, `availability_status`, `last_heartbeat_at`)');
+
+        $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['002_queue_fcm_security']);
+    }
+
+    return ['executed_statements' => $totalExecuted, 'version' => '002_queue_fcm_security'];
 }
 
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {

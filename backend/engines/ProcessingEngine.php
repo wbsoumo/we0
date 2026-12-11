@@ -59,7 +59,8 @@ class ProcessingEngine
 
         $sql = 'SELECT a.id, a.app_uid, a.campaign_id, a.agent_id, a.assigned_manager_id,
                        a.customer_name, a.customer_mobile, a.customer_email, a.status,
-                       a.queue_number, a.lock_expires_at, a.provider_ref, a.verification_status,
+                       a.queue_number, a.priority, a.lock_version, a.assigned_at,
+                       a.lock_expires_at, a.provider_ref, a.verification_status,
                        a.commission_snapshot, a.submitted_at, a.completed_at, a.approved_at, a.created_at,
                        c.title AS campaign_title, c.provider_otp_enabled, c.requires_admin_approval,
                        ag.full_name AS agent_name, ag.mobile AS agent_mobile,
@@ -105,6 +106,8 @@ class ProcessingEngine
         $app['campaign_id'] = (int) $app['campaign_id'];
         $app['agent_id'] = (int) $app['agent_id'];
         $app['assigned_manager_id'] = $app['assigned_manager_id'] !== null ? (int) $app['assigned_manager_id'] : null;
+        $app['priority'] = (int) ($app['priority'] ?? 1);
+        $app['lock_version'] = (int) ($app['lock_version'] ?? 1);
         $app['commission_snapshot'] = (float) $app['commission_snapshot'];
         $app['provider_otp_enabled'] = (bool) $app['provider_otp_enabled'];
         $app['requires_admin_approval'] = (bool) $app['requires_admin_approval'];
@@ -117,9 +120,16 @@ class ProcessingEngine
             $qPos = $pdo->prepare(
                 'SELECT COUNT(*) FROM applications
                  WHERE campaign_id = ? AND status = "Queued"
-                   AND (queue_number < ? OR (queue_number = ? AND id <= ?))'
+                   AND (priority > ? OR (priority = ? AND (queue_number < ? OR (queue_number = ? AND id <= ?))))'
             );
-            $qPos->execute([(int) $app['campaign_id'], (int) $app['queue_number'], (int) $app['queue_number'], $appId]);
+            $qPos->execute([
+                (int) $app['campaign_id'],
+                $app['priority'],
+                $app['priority'],
+                (int) $app['queue_number'],
+                (int) $app['queue_number'],
+                $appId,
+            ]);
             $app['queue_position'] = (int) $qPos->fetchColumn();
         } else {
             $app['queue_position'] = null;
@@ -159,15 +169,20 @@ class ProcessingEngine
         return $app;
     }
 
-    public static function managerUpdateStatus(int $appId, array $manager, string $toStatus, string $note = ''): array
+    public static function managerUpdateStatus(int $appId, array $manager, string $toStatus, string $note = '', ?int $expectedLockVersion = null): array
     {
         $allowedManagerTargets = ['Processing', 'Verification Pending', 'In Review', 'Completed', 'Rejected', 'Queued'];
         if (!in_array($toStatus, $allowedManagerTargets, true)) {
             Response::error('Invalid manager status transition.', 422);
         }
 
-        return Database::transaction(function (PDO $pdo) use ($appId, $manager, $toStatus, $note): array {
-            $stmt = $pdo->prepare('SELECT * FROM applications WHERE id = ? LIMIT 1 FOR UPDATE');
+        return Database::transaction(function (PDO $pdo) use ($appId, $manager, $toStatus, $note, $expectedLockVersion): array {
+            $stmt = $pdo->prepare(
+                'SELECT a.*, c.lock_ttl_seconds
+                 FROM applications a
+                 INNER JOIN campaigns c ON c.id = a.campaign_id
+                 WHERE a.id = ? LIMIT 1 FOR UPDATE'
+            );
             $stmt->execute([$appId]);
             $app = $stmt->fetch();
             if (!$app) {
@@ -177,20 +192,33 @@ class ProcessingEngine
             if ((int) $app['assigned_manager_id'] !== (int) $manager['id'] && $manager['role_slug'] !== 'super_admin') {
                 Response::error('Application is not currently assigned to you.', 403);
             }
+            if ($expectedLockVersion !== null && $expectedLockVersion > 0 && (int) ($app['lock_version'] ?? 1) !== $expectedLockVersion) {
+                Response::error('Application was modified concurrently (lock version mismatch).', 409);
+            }
 
             $fromStatus = (string) $app['status'];
+            $ttl = max(60, (int) ($app['lock_ttl_seconds'] ?? 300));
 
             if ($toStatus === 'Queued') {
                 // Release back to queue
-                $pdo->prepare('UPDATE applications SET status = "Queued", assigned_manager_id = NULL, lock_expires_at = NULL WHERE id = ?')
-                    ->execute([$appId]);
+                $pdo->prepare(
+                    'UPDATE applications
+                     SET status = "Queued", assigned_manager_id = NULL, assigned_at = NULL,
+                         lock_expires_at = NULL, lock_version = lock_version + 1
+                     WHERE id = ?'
+                )->execute([$appId]);
             } else {
                 $completedExpr = $toStatus === 'Completed' ? ', completed_at = NOW()' : '';
                 $lockExpr = in_array($toStatus, ['Processing', 'Verification Pending'], true)
-                    ? ', lock_expires_at = DATE_ADD(NOW(), INTERVAL 300 SECOND)'
+                    ? ", lock_expires_at = DATE_ADD(NOW(), INTERVAL {$ttl} SECOND)"
                     : ', lock_expires_at = NULL';
-                $pdo->prepare("UPDATE applications SET status = ?{$completedExpr}{$lockExpr} WHERE id = ?")
+                $pdo->prepare("UPDATE applications SET status = ?, lock_version = lock_version + 1{$completedExpr}{$lockExpr} WHERE id = ?")
                     ->execute([$toStatus, $appId]);
+            }
+
+            // Refresh manager heartbeat on processing action
+            if ($manager['role_slug'] === 'backend_manager') {
+                $pdo->prepare('UPDATE users SET last_heartbeat_at = NOW() WHERE id = ?')->execute([(int) $manager['id']]);
             }
 
             $pdo->prepare(
@@ -203,12 +231,13 @@ class ProcessingEngine
                     ->execute([$appId, (int) $manager['id'], $note]);
             }
 
+            $deepLink = 'pulseflow://application/' . $appId;
             if ($toStatus === 'Processing') {
-                NotificationEngine::notifyUser((int) $app['agent_id'], 'processing_started', 'Processing Started: ' . $app['app_uid'], 'Your application is now being processed.', 'application', $appId);
+                NotificationEngine::notifyUser((int) $app['agent_id'], 'processing_started', 'Processing Started: ' . $app['app_uid'], 'Your application is now being processed.', 'application', $appId, $deepLink);
             } elseif ($toStatus === 'Rejected') {
-                NotificationEngine::notifyUser((int) $app['agent_id'], 'application_rejected', 'Application Rejected: ' . $app['app_uid'], $note !== '' ? $note : 'Application was rejected during processing.', 'application', $appId);
+                NotificationEngine::notifyUser((int) $app['agent_id'], 'application_rejected', 'Application Rejected: ' . $app['app_uid'], $note !== '' ? $note : 'Application was rejected during processing.', 'application', $appId, $deepLink);
             } elseif (in_array($toStatus, ['In Review', 'Completed'], true)) {
-                NotificationEngine::notifyRole('super_admin', 'application_review', 'Ready for Approval: ' . $app['app_uid'], 'Marked ' . $toStatus . ' by ' . $manager['full_name'], 'application', $appId);
+                NotificationEngine::notifyRole('super_admin', 'application_review', 'Ready for Approval: ' . $app['app_uid'], 'Marked ' . $toStatus . ' by ' . $manager['full_name'], 'application', $appId, $deepLink);
             }
 
             Security::auditLog((int) $manager['id'], 'application.status_' . strtolower(str_replace(' ', '_', $toStatus)), 'application', $appId);
@@ -258,8 +287,9 @@ class ProcessingEngine
             }
 
             $fromStatus = (string) $app['status'];
+            $deepLink = 'pulseflow://application/' . $appId;
             if ($decision === 'Approved') {
-                $pdo->prepare('UPDATE applications SET status = "Approved", approved_at = NOW(), lock_expires_at = NULL WHERE id = ?')
+                $pdo->prepare('UPDATE applications SET status = "Approved", approved_at = NOW(), lock_expires_at = NULL, lock_version = lock_version + 1 WHERE id = ?')
                     ->execute([$appId]);
                 WalletEngine::creditCommissionForApplication($pdo, $app, (int) $admin['id']);
                 NotificationEngine::notifyUser(
@@ -268,10 +298,11 @@ class ProcessingEngine
                     'Application Approved: ' . $app['app_uid'],
                     'Commission credited: ' . number_format((float) $app['commission_snapshot'], 2),
                     'application',
-                    $appId
+                    $appId,
+                    $deepLink
                 );
             } else {
-                $pdo->prepare('UPDATE applications SET status = ?, lock_expires_at = NULL WHERE id = ?')
+                $pdo->prepare('UPDATE applications SET status = ?, lock_expires_at = NULL, lock_version = lock_version + 1 WHERE id = ?')
                     ->execute([$decision, $appId]);
                 NotificationEngine::notifyUser(
                     (int) $app['agent_id'],
@@ -279,7 +310,8 @@ class ProcessingEngine
                     'Application ' . $decision . ': ' . $app['app_uid'],
                     $note !== '' ? $note : ('Status updated to ' . $decision . ' by Admin.'),
                     'application',
-                    $appId
+                    $appId,
+                    $deepLink
                 );
             }
 
@@ -349,7 +381,8 @@ class ProcessingEngine
             $fromStatus = (string) $app['status'];
             $pdo->prepare(
                 'UPDATE applications
-                 SET status = "Verification Pending", verification_status = "pending", provider_ref = ?, lock_expires_at = DATE_ADD(NOW(), INTERVAL 300 SECOND)
+                 SET status = "Verification Pending", verification_status = "pending", provider_ref = ?,
+                     lock_expires_at = DATE_ADD(NOW(), INTERVAL 300 SECOND), lock_version = lock_version + 1
                  WHERE id = ?'
             )->execute([$sessionId, $appId]);
 
@@ -364,11 +397,12 @@ class ProcessingEngine
                 'Customer Verification Required: ' . $app['app_uid'],
                 'Official provider verification OTP sent to customer.',
                 'application',
-                $appId
+                $appId,
+                'pulseflow://application/' . $appId
             );
 
             $detail = self::getApplicationDetail($appId, $manager);
-            if (!empty($resp['sandbox_otp'])) {
+            if (!empty($resp['sandbox_otp']) && env('APP_ENV', 'production') === 'local' && envBool('PROVIDER_SANDBOX_MODE', false)) {
                 $detail['sandbox_provider_otp'] = $resp['sandbox_otp'];
             }
             return $detail;
@@ -446,7 +480,7 @@ class ProcessingEngine
             $fromStatus = (string) $app['status'];
             $toStatus = $providerStatus === 'successful' ? 'Verification Successful' : 'Verification Failed';
 
-            $pdo->prepare('UPDATE applications SET status = ?, verification_status = ? WHERE id = ?')
+            $pdo->prepare('UPDATE applications SET status = ?, verification_status = ?, lock_version = lock_version + 1 WHERE id = ?')
                 ->execute([$toStatus, $providerStatus, $appId]);
 
             $pdo->prepare(
@@ -459,6 +493,16 @@ class ProcessingEngine
                 (int) $actor['id'],
                 'Provider response [' . ($resp['code'] ?? $providerStatus) . ']: ' . ($resp['message'] ?? ''),
             ]);
+
+            NotificationEngine::notifyUser(
+                (int) $app['agent_id'],
+                'verification_' . $providerStatus,
+                'Verification ' . ucfirst($providerStatus) . ': ' . $app['app_uid'],
+                (string) ($resp['message'] ?? ('Verification status: ' . $toStatus)),
+                'application',
+                $appId,
+                'pulseflow://application/' . $appId
+            );
 
             Security::auditLog((int) $actor['id'], 'provider.otp_' . $providerStatus, 'application', $appId);
 

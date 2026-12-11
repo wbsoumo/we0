@@ -9,13 +9,16 @@ class NotificationEngine
         string $title,
         string $body,
         ?string $entityType = null,
-        ?int $entityId = null
+        ?int $entityId = null,
+        ?string $deepLink = null
     ): void {
         try {
             $pdo = Database::pdo();
+            $link = $deepLink ?? self::deriveDeepLink($entityType, $entityId);
+
             $ins = $pdo->prepare(
-                'INSERT INTO notifications (user_id, role_target, event_type, title, body, entity_type, entity_id)
-                 VALUES (?, NULL, ?, ?, ?, ?, ?)'
+                'INSERT INTO notifications (user_id, role_target, event_type, title, body, entity_type, entity_id, deep_link)
+                 VALUES (?, NULL, ?, ?, ?, ?, ?, ?)'
             );
             $ins->execute([
                 $userId,
@@ -24,17 +27,13 @@ class NotificationEngine
                 mb_substr($body, 0, 500, 'UTF-8'),
                 $entityType,
                 $entityId,
+                $link,
             ]);
             $notifId = (int) $pdo->lastInsertId();
 
-            $uStmt = $pdo->prepare('SELECT fcm_token FROM users WHERE id = ? AND fcm_token IS NOT NULL LIMIT 1');
-            $uStmt->execute([$userId]);
-            $fcmToken = $uStmt->fetchColumn();
-            if (is_string($fcmToken) && $fcmToken !== '') {
-                if (self::sendFcmPush([$fcmToken], $title, $body, ['event_type' => $eventType, 'entity_id' => (string) ($entityId ?? '')])) {
-                    $pdo->prepare('UPDATE notifications SET push_sent = 1 WHERE id = ?')->execute([$notifId]);
-                }
-            }
+            $tokens = self::getActiveTokensForUsers($pdo, [$userId]);
+            self::enqueueOutbox($pdo, $notifId, $tokens, $eventType, $title, $body, $link, $entityType, $entityId);
+            self::processOutbox(10);
         } catch (Throwable $e) {
             error_log('[PulseFlow] Notification error: ' . $e->getMessage());
         }
@@ -46,13 +45,16 @@ class NotificationEngine
         string $title,
         string $body,
         ?string $entityType = null,
-        ?int $entityId = null
+        ?int $entityId = null,
+        ?string $deepLink = null
     ): void {
         try {
             $pdo = Database::pdo();
+            $link = $deepLink ?? self::deriveDeepLink($entityType, $entityId);
+
             $ins = $pdo->prepare(
-                'INSERT INTO notifications (user_id, role_target, event_type, title, body, entity_type, entity_id)
-                 VALUES (NULL, ?, ?, ?, ?, ?, ?)'
+                'INSERT INTO notifications (user_id, role_target, event_type, title, body, entity_type, entity_id, deep_link)
+                 VALUES (NULL, ?, ?, ?, ?, ?, ?, ?)'
             );
             $ins->execute([
                 $roleSlug,
@@ -61,18 +63,21 @@ class NotificationEngine
                 mb_substr($body, 0, 500, 'UTF-8'),
                 $entityType,
                 $entityId,
+                $link,
             ]);
             $notifId = (int) $pdo->lastInsertId();
 
-            $tStmt = $pdo->prepare(
-                'SELECT u.fcm_token FROM users u
+            $uStmt = $pdo->prepare(
+                'SELECT u.id FROM users u
                  INNER JOIN roles r ON r.id = u.role_id
-                 WHERE r.slug = ? AND u.status = "active" AND u.fcm_token IS NOT NULL AND u.fcm_token != ""'
+                 WHERE r.slug = ? AND u.status = "active"'
             );
-            $tStmt->execute([$roleSlug]);
-            $tokens = $tStmt->fetchAll(PDO::FETCH_COLUMN);
-            if ($tokens !== [] && self::sendFcmPush($tokens, $title, $body, ['event_type' => $eventType, 'entity_id' => (string) ($entityId ?? '')])) {
-                $pdo->prepare('UPDATE notifications SET push_sent = 1 WHERE id = ?')->execute([$notifId]);
+            $uStmt->execute([$roleSlug]);
+            $userIds = array_map('intval', $uStmt->fetchAll(PDO::FETCH_COLUMN));
+            if ($userIds !== []) {
+                $tokens = self::getActiveTokensForUsers($pdo, $userIds);
+                self::enqueueOutbox($pdo, $notifId, $tokens, $eventType, $title, $body, $link, $entityType, $entityId);
+                self::processOutbox(15);
             }
         } catch (Throwable $e) {
             error_log('[PulseFlow] Role notification error: ' . $e->getMessage());
@@ -99,32 +104,331 @@ class NotificationEngine
             ->execute([(int) $user['id'], (string) $user['role_slug']]);
     }
 
-    private static function sendFcmPush(array $tokens, string $title, string $body, array $data = []): bool
+    public static function processOutbox(int $batchLimit = 50): array
     {
-        $serverKey = trim((string) env('FCM_SERVER_KEY', ''));
-        if ($serverKey === '' || !function_exists('curl_init')) {
-            return false;
+        $pdo = Database::pdo();
+        $stats = ['processed' => 0, 'sent' => 0, 'retried' => 0, 'failed' => 0, 'skipped' => false];
+
+        $cfg = self::getFcmServiceAccount();
+        if ($cfg === null) {
+            $stats['skipped'] = true;
+            return $stats;
         }
-        $ch = curl_init('https://fcm.googleapis.com/fcm/send');
+
+        $accessToken = self::getGoogleAccessToken($cfg);
+        if ($accessToken === null) {
+            $stats['skipped'] = true;
+            return $stats;
+        }
+
+        $stmt = $pdo->prepare(
+            'SELECT * FROM notification_outbox
+             WHERE status = "pending" AND next_retry_at <= NOW() AND attempts < max_attempts
+             ORDER BY id ASC
+             LIMIT ?'
+        );
+        $stmt->execute([$batchLimit]);
+        $jobs = $stmt->fetchAll();
+
+        foreach ($jobs as $job) {
+            $stats['processed']++;
+            $jobId = (int) $job['id'];
+            $attempts = (int) $job['attempts'] + 1;
+            $data = json_decode((string) ($job['data_json'] ?? '{}'), true) ?: [];
+
+            $result = self::sendFcmV1(
+                $cfg['project_id'],
+                $accessToken,
+                (string) $job['fcm_token'],
+                (string) $job['title'],
+                (string) $job['body'],
+                $data
+            );
+
+            if ($result['ok']) {
+                $pdo->prepare('UPDATE notification_outbox SET status = "sent", attempts = ?, sent_at = NOW(), last_error = NULL WHERE id = ?')
+                    ->execute([$attempts, $jobId]);
+                if (!empty($job['notification_id'])) {
+                    $pdo->prepare('UPDATE notifications SET push_sent = 1 WHERE id = ?')
+                        ->execute([(int) $job['notification_id']]);
+                }
+                $stats['sent']++;
+            } else {
+                $err = mb_substr((string) ($result['error'] ?? 'FCM error'), 0, 490, 'UTF-8');
+                $isPermanent = !empty($result['unregistered']) || $attempts >= (int) $job['max_attempts'];
+                if (!empty($result['unregistered']) && !empty($job['device_id'])) {
+                    $pdo->prepare('UPDATE user_devices SET is_active = 0 WHERE id = ?')->execute([(int) $job['device_id']]);
+                }
+                $backoffSec = min(3600, (int) (pow(2, $attempts) * 30));
+                $pdo->prepare(
+                    'UPDATE notification_outbox
+                     SET status = ?, attempts = ?, next_retry_at = DATE_ADD(NOW(), INTERVAL ? SECOND), last_error = ?
+                     WHERE id = ?'
+                )->execute([$isPermanent ? 'failed' : 'pending', $attempts, $backoffSec, $err, $jobId]);
+                if ($isPermanent) {
+                    $stats['failed']++;
+                } else {
+                    $stats['retried']++;
+                }
+            }
+        }
+
+        return $stats;
+    }
+
+    private static function deriveDeepLink(?string $entityType, ?int $entityId): ?string
+    {
+        if ($entityType === 'campaign' && $entityId) {
+            return 'pulseflow://campaign/' . $entityId;
+        }
+        if ($entityType === 'application' && $entityId) {
+            return 'pulseflow://application/' . $entityId;
+        }
+        if ($entityType === 'wallet' || $entityType === 'withdrawal') {
+            return 'pulseflow://wallet';
+        }
+        return null;
+    }
+
+    private static function getActiveTokensForUsers(PDO $pdo, array $userIds): array
+    {
+        $placeholders = implode(',', array_fill(0, count($userIds), '?'));
+        $stmt = $pdo->prepare(
+            "SELECT id AS device_id, user_id, fcm_token
+             FROM user_devices
+             WHERE user_id IN ({$placeholders}) AND is_active = 1 AND fcm_token != ''"
+        );
+        $stmt->execute(array_values($userIds));
+        $devices = $stmt->fetchAll();
+
+        $seenTokens = [];
+        $out = [];
+        foreach ($devices as $d) {
+            $tok = (string) $d['fcm_token'];
+            if (!isset($seenTokens[$tok])) {
+                $seenTokens[$tok] = true;
+                $out[] = [
+                    'device_id' => (int) $d['device_id'],
+                    'user_id'   => (int) $d['user_id'],
+                    'fcm_token' => $tok,
+                ];
+            }
+        }
+
+        // Fallback to legacy users.fcm_token column if not already in user_devices
+        $uStmt = $pdo->prepare(
+            "SELECT id AS user_id, fcm_token FROM users WHERE id IN ({$placeholders}) AND fcm_token IS NOT NULL AND fcm_token != ''"
+        );
+        $uStmt->execute(array_values($userIds));
+        foreach ($uStmt->fetchAll() as $u) {
+            $tok = (string) $u['fcm_token'];
+            if (!isset($seenTokens[$tok])) {
+                $seenTokens[$tok] = true;
+                $out[] = [
+                    'device_id' => null,
+                    'user_id'   => (int) $u['user_id'],
+                    'fcm_token' => $tok,
+                ];
+            }
+        }
+
+        return $out;
+    }
+
+    private static function enqueueOutbox(
+        PDO $pdo,
+        int $notifId,
+        array $tokens,
+        string $eventType,
+        string $title,
+        string $body,
+        ?string $deepLink,
+        ?string $entityType,
+        ?int $entityId
+    ): void {
+        if ($tokens === []) {
+            return;
+        }
+        $dataJson = json_encode(array_filter([
+            'event_type'  => $eventType,
+            'entity_type' => $entityType,
+            'entity_id'   => $entityId !== null ? (string) $entityId : null,
+            'deep_link'   => $deepLink,
+        ], static fn($v): bool => $v !== null), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+        $ins = $pdo->prepare(
+            'INSERT INTO notification_outbox
+             (notification_id, user_id, device_id, fcm_token, title, body, deep_link, data_json, status, next_retry_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, "pending", NOW())'
+        );
+        foreach ($tokens as $t) {
+            $ins->execute([
+                $notifId,
+                $t['user_id'],
+                $t['device_id'],
+                $t['fcm_token'],
+                mb_substr($title, 0, 160, 'UTF-8'),
+                mb_substr($body, 0, 500, 'UTF-8'),
+                $deepLink,
+                $dataJson,
+            ]);
+        }
+    }
+
+    private static function getFcmServiceAccount(): ?array
+    {
+        $jsonPath = trim((string) env('FCM_SERVICE_ACCOUNT_JSON', ''));
+        if ($jsonPath !== '' && is_file($jsonPath)) {
+            $decoded = json_decode((string) file_get_contents($jsonPath), true);
+            if (is_array($decoded) && !empty($decoded['project_id']) && !empty($decoded['client_email']) && !empty($decoded['private_key'])) {
+                return [
+                    'project_id'   => (string) $decoded['project_id'],
+                    'client_email' => (string) $decoded['client_email'],
+                    'private_key'  => (string) $decoded['private_key'],
+                ];
+            }
+        }
+
+        $projectId = trim((string) env('FCM_PROJECT_ID', ''));
+        $clientEmail = trim((string) env('FCM_CLIENT_EMAIL', ''));
+        $privateKey = str_replace('\n', "\n", trim((string) env('FCM_PRIVATE_KEY', '')));
+
+        if ($projectId !== '' && $clientEmail !== '' && $privateKey !== '') {
+            return [
+                'project_id'   => $projectId,
+                'client_email' => $clientEmail,
+                'private_key'  => $privateKey,
+            ];
+        }
+
+        return null;
+    }
+
+    private static function base64UrlEncode(string $data): string
+    {
+        return rtrim(strtr(base64_encode($data), '+/', '-_'), '=');
+    }
+
+    private static function getGoogleAccessToken(array $sa): ?string
+    {
+        $cacheFile = STORAGE_LOGS_DIR . '/.fcm_oauth_cache.json';
+        if (is_file($cacheFile)) {
+            $cached = json_decode((string) file_get_contents($cacheFile), true);
+            if (is_array($cached) && !empty($cached['access_token']) && (int) ($cached['expires_at'] ?? 0) > (time() + 60)) {
+                return (string) $cached['access_token'];
+            }
+        }
+
+        if (!function_exists('openssl_sign') || !function_exists('curl_init')) {
+            return null;
+        }
+
+        $now = time();
+        $header = self::base64UrlEncode(json_encode(['alg' => 'RS256', 'typ' => 'JWT']));
+        $claims = self::base64UrlEncode(json_encode([
+            'iss'   => $sa['client_email'],
+            'scope' => 'https://www.googleapis.com/auth/firebase.messaging',
+            'aud'   => 'https://oauth2.googleapis.com/token',
+            'iat'   => $now,
+            'exp'   => $now + 3600,
+        ]));
+
+        $unsigned = $header . '.' . $claims;
+        $signature = '';
+        if (!@openssl_sign($unsigned, $signature, $sa['private_key'], OPENSSL_ALGO_SHA256)) {
+            return null;
+        }
+        $jwt = $unsigned . '.' . self::base64UrlEncode($signature);
+
+        $ch = curl_init('https://oauth2.googleapis.com/token');
         if ($ch === false) {
-            return false;
+            return null;
+        }
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST           => true,
+            CURLOPT_TIMEOUT        => 6,
+            CURLOPT_HTTPHEADER     => ['Content-Type: application/x-www-form-urlencoded'],
+            CURLOPT_POSTFIELDS     => http_build_query([
+                'grant_type' => 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+                'assertion'  => $jwt,
+            ]),
+        ]);
+        $resp = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        if ($code !== 200 || !is_string($resp)) {
+            return null;
+        }
+        $tokData = json_decode($resp, true);
+        if (!is_array($tokData) || empty($tokData['access_token'])) {
+            return null;
+        }
+
+        $token = (string) $tokData['access_token'];
+        $expiresIn = (int) ($tokData['expires_in'] ?? 3500);
+        if (!is_dir(STORAGE_LOGS_DIR)) {
+            @mkdir(STORAGE_LOGS_DIR, 0750, true);
+        }
+        @file_put_contents($cacheFile, json_encode([
+            'access_token' => $token,
+            'expires_at'   => time() + $expiresIn,
+        ]), LOCK_EX);
+
+        return $token;
+    }
+
+    private static function sendFcmV1(
+        string $projectId,
+        string $accessToken,
+        string $deviceToken,
+        string $title,
+        string $body,
+        array $data = []
+    ): array {
+        if (!function_exists('curl_init')) {
+            return ['ok' => false, 'error' => 'cURL extension unavailable'];
+        }
+
+        $url = 'https://fcm.googleapis.com/v1/projects/' . rawurlencode($projectId) . '/messages:send';
+        $strData = [];
+        foreach ($data as $k => $v) {
+            $strData[(string) $k] = (string) $v;
+        }
+
+        $payload = [
+            'message' => [
+                'token'        => $deviceToken,
+                'notification' => ['title' => $title, 'body' => $body],
+                'data'         => $strData,
+                'android'      => [
+                    'priority'     => 'HIGH',
+                    'notification' => ['channel_id' => 'pulseflow_alerts'],
+                ],
+            ],
+        ];
+
+        $ch = curl_init($url);
+        if ($ch === false) {
+            return ['ok' => false, 'error' => 'cURL init failed'];
         }
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_POST           => true,
             CURLOPT_TIMEOUT        => 5,
             CURLOPT_HTTPHEADER     => [
-                'Authorization: key=' . $serverKey,
+                'Authorization: Bearer ' . $accessToken,
                 'Content-Type: application/json',
             ],
-            CURLOPT_POSTFIELDS => json_encode([
-                'registration_ids' => array_values($tokens),
-                'notification'     => ['title' => $title, 'body' => $body],
-                'data'             => $data,
-            ]),
+            CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE),
         ]);
-        curl_exec($ch);
+        $resp = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        return $code >= 200 && $code < 300;
+        if ($code >= 200 && $code < 300) {
+            return ['ok' => true];
+        }
+
+        $bodyStr = is_string($resp) ? $resp : 'HTTP ' . $code;
+        $unregistered = str_contains($bodyStr, 'UNREGISTERED') || str_contains($bodyStr, 'NOT_FOUND');
+        return ['ok' => false, 'error' => "HTTP {$code}: {$bodyStr}", 'unregistered' => $unregistered];
     }
 }

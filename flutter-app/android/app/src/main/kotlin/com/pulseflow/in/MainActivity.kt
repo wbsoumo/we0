@@ -1,4 +1,4 @@
-package com.pulseflow.pulseflow_agent
+package com.pulseflow.`in`
 
 import io.flutter.embedding.android.FlutterActivity
 

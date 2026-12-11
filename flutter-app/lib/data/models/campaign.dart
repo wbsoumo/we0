@@ -48,6 +48,7 @@ class Campaign {
   final String duplicateMobileScope;
   final bool providerOtpEnabled;
   final String? providerCode;
+  final int priorityWeight;
   final List<String> stages;
   final List<CampaignField> fields;
 
@@ -62,6 +63,7 @@ class Campaign {
     required this.duplicateMobileScope,
     required this.providerOtpEnabled,
     this.providerCode,
+    this.priorityWeight = 1,
     this.stages = const [],
     this.fields = const [],
   });
@@ -78,6 +80,7 @@ class Campaign {
       duplicateMobileScope: (json['duplicate_mobile_scope'] ?? 'campaign').toString(),
       providerOtpEnabled: json['provider_otp_enabled'] == true || json['provider_otp_enabled'] == 1,
       providerCode: json['provider_code']?.toString(),
+      priorityWeight: (json['priority_weight'] as num?)?.toInt() ?? 1,
       stages: (json['stages'] as List?)?.map((e) => e.toString()).toList() ??
           const ['Submitted', 'Queued', 'Assigned', 'Processing', 'In Review', 'Approved'],
       fields: (json['fields'] as List?)

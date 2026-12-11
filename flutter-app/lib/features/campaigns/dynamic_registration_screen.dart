@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -111,14 +110,9 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
         }
       }
 
-      final docsBase64 = <String, Map<String, String>>{};
-      for (final entry in _pickedFiles.entries) {
-        final bytes = await entry.value.readAsBytes();
-        docsBase64[entry.key] = {
-          'name': entry.value.name,
-          'data': base64Encode(bytes),
-        };
-      }
+      final filePaths = <String, String>{
+        for (final entry in _pickedFiles.entries) entry.key: entry.value.path,
+      };
 
       final record = await widget.store.submitApplication(
         campaign: widget.campaign,
@@ -126,7 +120,7 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
         customerMobile: _mobileCtrl.text.trim(),
         customerEmail: _emailCtrl.text.trim().isEmpty ? null : _emailCtrl.text.trim(),
         formData: formData,
-        documentsBase64: docsBase64,
+        filePaths: filePaths,
       );
 
       if (mounted) setState(() => _submitted = record);

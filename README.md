@@ -71,23 +71,32 @@ A production-ready Campaign Management & Agent Processing Platform with three in
    - Visit `https://your-domain.com/install/` to configure `.env`, apply `database/schema.sql`, and create your initial Super Admin user. Once completed, `install/.installed` automatically locks the installer.
 4. **Permissions**:
    - Ensure `storage/documents` and `storage/logs` are writable (`0750`). Direct HTTP access to `storage/`, `backend/`, `database/`, `cron/`, and `.env` is blocked by `.htaccess`.
-5. **Optional Cron Job**:
-   - Add a 1-minute cPanel cron job (expired locks are also auto-released on queue reads):
+5. **Cron Jobs (cPanel Shared Hosting)**:
+   - Add two 1-minute cPanel cron jobs (expired/disconnected locks are also auto-released on queue reads):
      ```bash
      * * * * * /usr/local/bin/php /home/YOUR_CPANEL_USER/public_html/cron/release_expired_locks.php >/dev/null 2>&1
+     * * * * * /usr/local/bin/php /home/YOUR_CPANEL_USER/public_html/cron/process_notification_outbox.php >/dev/null 2>&1
      ```
-6. **Official Provider Verification & Push**:
-   - Set `PROVIDER_API_BASE_URL`, `PROVIDER_API_KEY`, and optionally `FCM_SERVER_KEY` in `.env`. Keep `PROVIDER_SANDBOX_MODE=false` in production.
+6. **Official Provider Verification & FCM HTTP v1**:
+   - Set `PROVIDER_API_BASE_URL` and `PROVIDER_API_KEY` in `.env`, with `APP_ENV=production` and `PROVIDER_SANDBOX_MODE=false`.
+   - For Firebase Cloud Messaging (HTTP v1), configure `FCM_SERVICE_ACCOUNT_JSON` (path to Firebase service account JSON outside webroot) or `FCM_PROJECT_ID`, `FCM_CLIENT_EMAIL`, and `FCM_PRIVATE_KEY` in `.env`.
+   - Set `MANAGER_HEARTBEAT_TTL_SECONDS=90` to automatically release queue locks if a manager goes offline.
 
 ---
 
-## Android App Build & Deployment (`/android-app`)
+## Flutter Field Agent App (`/flutter-app`, Package ID: `com.pulseflow.in`)
 
-1. Open `/android-app` in **Android Studio** (JDK 17, Android SDK 35).
-2. In `android-app/app/build.gradle.kts`, update `API_BASE_URL` for production:
-   ```kotlin
-   buildConfigField("String", "API_BASE_URL", "\"https://your-domain.com/api/v1/\"")
+1. **Dependencies & Security**:
+   - Uses `flutter_secure_storage` for hardware-backed bearer token persistence, `http.MultipartRequest` for document uploads, adaptive live queue polling (`3s` active / `10s` idle with `sync_token` diffing), and `firebase_messaging` + `flutter_local_notifications` with deep-linking (`pulseflow://...`).
+2. **Firebase Native Setup**:
+   - Download `google-services.json` from Firebase Console for Android package `com.pulseflow.in` and place it at `flutter-app/android/app/google-services.json` (the Gradle build automatically applies `com.google.gms.google-services` when present).
+3. **Build & Export Release APK**:
+   ```bash
+   cd flutter-app
+   flutter pub get
+   flutter analyze
+   flutter test
+   flutter build apk --release
+   mkdir -p ../build-output
+   cp build/app/outputs/flutter-apk/app-release.apk ../build-output/pulseflow-agent-release.apk
    ```
-   *(For Android Emulator testing against local `php -S 127.0.0.1:8080 router.php`, `http://10.0.2.2:8080/api/v1/` is pre-configured.)*
-3. Sync Gradle and run on an emulator/device, or build a signed release APK/AAB via **Build → Generate Signed Bundle / APK**.
-4. *(Optional FCM)*: To enable background Firebase push notifications even when the app is closed, add `google-services.json` under `android-app/app/` and configure `FCM_SERVER_KEY` in `.env`.

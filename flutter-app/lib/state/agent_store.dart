@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/network/api_client.dart';
+import '../core/notifications/fcm_service.dart';
+import '../core/storage/secure_token_store.dart';
 import '../data/models/agent_user.dart';
 import '../data/models/app_notification.dart';
 import '../data/models/application_record.dart';
@@ -11,6 +13,7 @@ import '../data/repositories/agent_repository.dart';
 
 class AgentStore extends ChangeNotifier {
   final ApiClient apiClient;
+  final SecureTokenStore tokenStore;
   late final AgentRepository repository;
 
   bool initialized = false;
@@ -28,10 +31,27 @@ class AgentStore extends ChangeNotifier {
   List<AppNotification> notifications = [];
 
   Timer? _pollTimer;
+  int pollIntervalSeconds = 4;
+  String _lastSyncToken = '';
+  String? pendingDeepLink;
+  void Function(String deepLink)? onDeepLinkRequested;
 
-  AgentStore({bool previewMode = false})
-      : apiClient = ApiClient() {
+  AgentStore({bool previewMode = false, SecureTokenStore? tokenStoreOverride})
+      : apiClient = ApiClient(),
+        tokenStore = tokenStoreOverride ?? SecureTokenStore(usePlatformStorage: !previewMode) {
     repository = AgentRepository(apiClient: apiClient, previewMode: previewMode);
+    FcmService.instance.onTokenRegistered = (token) => syncDeviceToken(token);
+    FcmService.instance.onForegroundMessage = () => refreshAll(silent: true);
+    FcmService.instance.onDeepLink = (dl) => dispatchDeepLink(dl);
+  }
+
+  void dispatchDeepLink(String deepLink) {
+    if (deepLink.isEmpty) return;
+    if (onDeepLinkRequested != null && authenticated) {
+      onDeepLinkRequested!(deepLink);
+    } else {
+      pendingDeepLink = deepLink;
+    }
   }
 
   bool get previewMode => repository.previewMode;
@@ -60,7 +80,7 @@ class AgentStore extends ChangeNotifier {
     }
     repository.previewMode = prefs.getBool('preview_mode') ?? false;
 
-    final savedToken = prefs.getString('bearer_token');
+    final savedToken = await tokenStore.readToken();
     if (savedToken != null && savedToken.isNotEmpty) {
       apiClient.bearerToken = savedToken;
       authenticated = true;
@@ -73,10 +93,21 @@ class AgentStore extends ChangeNotifier {
         status: 'active',
       );
       await refreshAll();
+      await syncDeviceToken();
       startPolling();
     }
     initialized = true;
     notifyListeners();
+  }
+
+  Future<void> syncDeviceToken([String? explicitToken]) async {
+    if (!authenticated || repository.previewMode) return;
+    final token = explicitToken ?? await FcmService.instance.fetchToken();
+    if (token == null || token.isEmpty) return;
+    try {
+      final uuid = await tokenStore.getOrCreateDeviceUuid();
+      await repository.registerDeviceToken(deviceUuid: uuid, fcmToken: token);
+    } catch (_) {}
   }
 
   Future<void> completeOnboarding() async {
@@ -100,13 +131,14 @@ class AgentStore extends ChangeNotifier {
   }
 
   Future<void> verifyOtp(String mobile, String otp) async {
-    final (token, loggedUser) = await repository.verifyOtp(mobile, otp);
+    final fcm = await FcmService.instance.fetchToken();
+    final (token, loggedUser) = await repository.verifyOtp(mobile, otp, fcmToken: fcm);
     apiClient.bearerToken = token;
     user = loggedUser;
     authenticated = true;
 
+    await tokenStore.writeToken(token);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('bearer_token', token);
     await prefs.setInt('user_id', loggedUser.id);
     await prefs.setString('user_name', loggedUser.fullName);
     await prefs.setString('user_mobile', loggedUser.mobile);
@@ -115,6 +147,7 @@ class AgentStore extends ChangeNotifier {
     }
 
     await refreshAll();
+    await syncDeviceToken(fcm);
     startPolling();
     notifyListeners();
   }
@@ -124,8 +157,7 @@ class AgentStore extends ChangeNotifier {
     await repository.logout();
     authenticated = false;
     user = null;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('bearer_token');
+    await tokenStore.clearToken();
     notifyListeners();
   }
 
@@ -151,6 +183,7 @@ class AgentStore extends ChangeNotifier {
       withdrawals = walletTuple.$3;
       notifications = results[3] as List<AppNotification>;
       errorMessage = null;
+      _updateAdaptiveInterval();
     } catch (e) {
       errorMessage = e.toString();
     } finally {
@@ -159,13 +192,35 @@ class AgentStore extends ChangeNotifier {
     }
   }
 
+  Future<void> _adaptiveQueueTick() async {
+    if (!authenticated || repository.previewMode) return;
+    try {
+      final res = await repository.fetchLiveQueue();
+      final nextSec = (res['poll_interval'] as num?)?.toInt() ?? 4;
+      final token = (res['sync_token'] ?? '').toString();
+      if (nextSec != pollIntervalSeconds) {
+        pollIntervalSeconds = nextSec.clamp(3, 15);
+      }
+      if (token.isEmpty || token != _lastSyncToken) {
+        _lastSyncToken = token;
+        await refreshAll(silent: true);
+      }
+    } catch (_) {}
+  }
+
+  void _updateAdaptiveInterval() {
+    final hasActive = queuedAndActiveApplications.isNotEmpty;
+    pollIntervalSeconds = hasActive ? 3 : 10;
+  }
+
   Future<ApplicationRecord> submitApplication({
     required Campaign campaign,
     required String customerName,
     required String customerMobile,
     String? customerEmail,
     required Map<String, String> formData,
-    required Map<String, Map<String, String>> documentsBase64,
+    Map<String, String> filePaths = const {},
+    Map<String, Map<String, String>> documentsBase64 = const {},
   }) async {
     final rec = await repository.submitApplication(
       campaign: campaign,
@@ -173,14 +228,17 @@ class AgentStore extends ChangeNotifier {
       customerMobile: customerMobile,
       customerEmail: customerEmail,
       formData: formData,
+      filePaths: filePaths,
       documentsBase64: documentsBase64,
     );
+    _lastSyncToken = '';
     await refreshAll(silent: true);
     return rec;
   }
 
   Future<ApplicationRecord> confirmProviderOtp(int appId, String otp) async {
     final updated = await repository.confirmProviderOtp(appId, otp);
+    _lastSyncToken = '';
     await refreshAll(silent: true);
     return updated;
   }
@@ -205,13 +263,20 @@ class AgentStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  void startPolling() {
+  void _schedulePoll() {
     stopPolling();
-    _pollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+    _pollTimer = Timer(Duration(seconds: pollIntervalSeconds), () async {
+      await _adaptiveQueueTick();
       if (authenticated && !repository.previewMode) {
-        refreshAll(silent: true);
+        _schedulePoll();
       }
     });
+  }
+
+  void startPolling() {
+    if (!authenticated || repository.previewMode) return;
+    _updateAdaptiveInterval();
+    _schedulePoll();
   }
 
   void stopPolling() {

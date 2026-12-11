@@ -203,24 +203,78 @@ try {
     }
 
     // ------------------------------------------------------------------
+    // Device Tokens (FCM HTTP v1) & Manager Heartbeat
+    // ------------------------------------------------------------------
+    if ($resource === 'devices' && ($segments[1] ?? '') === 'register' && $method === 'POST') {
+        $user = Security::requireAuth();
+        $in = getRequestInput();
+        $deviceUuid = Validator::cleanString((string) ($in['device_uuid'] ?? ''), 128);
+        $fcmToken = Validator::cleanString((string) ($in['fcm_token'] ?? ''), 512);
+        $platform = in_array(($in['platform'] ?? 'android'), ['android', 'ios', 'web'], true) ? (string) $in['platform'] : 'android';
+        $appVersion = isset($in['app_version']) ? Validator::cleanString((string) $in['app_version'], 32) : null;
+        if ($deviceUuid === '' || $fcmToken === '') {
+            Response::error('device_uuid and fcm_token are required.', 422);
+        }
+        AuthEngine::registerDeviceToken((int) $user['id'], $deviceUuid, $platform, $fcmToken, $appVersion);
+        Response::success(['registered' => true], 'Device token registered.');
+    }
+
+    if ($resource === 'manager' && ($segments[1] ?? '') === 'heartbeat' && $method === 'POST') {
+        $manager = Security::requireAuth(['backend_manager', 'super_admin']);
+        $in = getRequestInput();
+        $availability = isset($in['availability_status']) ? (string) $in['availability_status'] : null;
+        $res = AuthEngine::heartbeat($manager, $availability);
+        Response::success($res, 'Heartbeat recorded.');
+    }
+
+    // ------------------------------------------------------------------
     // Live Queue
     // ------------------------------------------------------------------
     if ($resource === 'queue') {
-        if ($method === 'GET' && $subAction === '') {
+        if ($method === 'GET' && ($segments[1] ?? '') === '') {
             $user = Security::requireAuth();
             $campaignId = isset($_GET['campaign_id']) ? (int) $_GET['campaign_id'] : null;
+            $queue = QueueEngine::getLiveQueue($user, $campaignId);
+            $analytics = in_array($user['role_slug'], ['super_admin', 'backend_manager'], true)
+                ? QueueEngine::getQueueAnalytics($campaignId)
+                : null;
+            $basePoll = (int) (env('POLL_INTERVAL_SECONDS', '3') ?: 3);
+            $adaptivePoll = $queue === [] ? max($basePoll, 10) : $basePoll;
+            $syncToken = $analytics['sync_token'] ?? hash('sha256', json_encode(array_map(
+                static fn($r) => [$r['id'], $r['status'], $r['lock_version'] ?? 1, $r['queue_position'] ?? 0],
+                $queue
+            )));
             Response::success([
-                'queue'         => QueueEngine::getLiveQueue($user, $campaignId),
-                'poll_interval' => (int) (env('POLL_INTERVAL_SECONDS', '3') ?: 3),
+                'queue'         => $queue,
+                'analytics'     => $analytics,
+                'sync_token'    => $syncToken,
+                'poll_interval' => $adaptivePoll,
             ]);
+        }
+        if ($method === 'GET' && ($segments[1] ?? '') === 'analytics') {
+            Security::requireAuth(['backend_manager', 'super_admin']);
+            $campaignId = isset($_GET['campaign_id']) ? (int) $_GET['campaign_id'] : null;
+            Response::success(['analytics' => QueueEngine::getQueueAnalytics($campaignId)]);
         }
         if ($method === 'POST' && ($segments[1] ?? '') === 'claim') {
             $manager = Security::requireAuth(['backend_manager', 'super_admin']);
             $in = getRequestInput();
             $appId = !empty($in['application_id']) ? (int) $in['application_id'] : null;
             $campaignId = !empty($in['campaign_id']) ? (int) $in['campaign_id'] : null;
-            $app = QueueEngine::claimApplication($manager, $appId, $campaignId);
+            $expectedVer = !empty($in['lock_version']) ? (int) $in['lock_version'] : null;
+            $app = QueueEngine::claimApplication($manager, $appId, $campaignId, $expectedVer);
             Response::success(['application' => $app], 'Application claimed.');
+        }
+        if ($method === 'POST' && ($segments[1] ?? '') === 'assign') {
+            $admin = Security::requireAuth(['super_admin']);
+            $in = getRequestInput();
+            $appId = (int) ($in['application_id'] ?? 0);
+            $managerId = (int) ($in['manager_id'] ?? 0);
+            if ($appId <= 0 || $managerId <= 0) {
+                Response::error('application_id and manager_id are required.', 422);
+            }
+            $app = QueueEngine::assignApplication($appId, $managerId, $admin);
+            Response::success(['application' => $app], 'Application assigned to manager.');
         }
     }
 
@@ -258,11 +312,13 @@ try {
         if ($method === 'POST' && $idSeg !== null && $subAction === 'status') {
             $manager = Security::requireAuth(['backend_manager', 'super_admin']);
             $in = getRequestInput();
+            $expectedVer = !empty($in['lock_version']) ? (int) $in['lock_version'] : null;
             $app = ProcessingEngine::managerUpdateStatus(
                 $idSeg,
                 $manager,
                 (string) ($in['status'] ?? ''),
-                (string) ($in['note'] ?? '')
+                (string) ($in['note'] ?? ''),
+                $expectedVer
             );
             Response::success(['application' => $app], 'Status updated.');
         }
@@ -401,9 +457,15 @@ try {
             if ($title === '' || $body === '') {
                 Response::error('Title and message are required.', 422);
             }
-            NotificationEngine::notifyRole($targetRole, 'admin_broadcast', $title, $body);
+            NotificationEngine::notifyRole($targetRole, 'admin_broadcast', $title, $body, null, null, 'pulseflow://notifications');
             Security::auditLog((int) $admin['id'], 'notification.broadcast', 'role', null, ['role' => $targetRole]);
             Response::success([], 'Notification dispatched.');
+        }
+        if ($method === 'POST' && ($segments[1] ?? '') === 'process-outbox') {
+            Security::requireAuth(['super_admin']);
+            $in = getRequestInput();
+            $limit = max(1, min(200, (int) ($in['limit'] ?? 50)));
+            Response::success(['outbox' => NotificationEngine::processOutbox($limit)], 'Outbox processed.');
         }
     }
 

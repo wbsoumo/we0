@@ -30,6 +30,9 @@ class NotificationsScreen extends StatelessWidget {
               itemBuilder: (_, i) {
                 final n = notifs[i];
                 return GlassCard(
+                  onTap: (n.deepLink != null && n.deepLink!.isNotEmpty)
+                      ? () => store.dispatchDeepLink(n.deepLink!)
+                      : null,
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [

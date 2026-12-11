@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
 import '../../core/network/api_client.dart';
 import '../models/agent_user.dart';
 import '../models/app_notification.dart';
@@ -33,7 +35,11 @@ class AgentRepository {
     return res['sandbox_otp']?.toString();
   }
 
-  Future<(String token, AgentUser user)> verifyOtp(String mobile, String otp) async {
+  Future<(String token, AgentUser user)> verifyOtp(
+    String mobile,
+    String otp, {
+    String? fcmToken,
+  }) async {
     if (previewMode) {
       await Future.delayed(const Duration(milliseconds: 350));
       if (otp.trim().length < 4) {
@@ -49,11 +55,41 @@ class AgentRepository {
       );
       return ('preview_session_token', _previewUser);
     }
-    final res = await apiClient.post('auth/otp/verify', {'mobile': mobile, 'otp': otp});
+    final res = await apiClient.post('auth/otp/verify', {
+      'mobile': mobile,
+      'otp': otp,
+      if (fcmToken != null && fcmToken.isNotEmpty) 'fcm_token': fcmToken,
+    });
     return (
       (res['token'] ?? '').toString(),
       AgentUser.fromJson((res['user'] as Map).cast<String, dynamic>()),
     );
+  }
+
+  Future<void> registerDeviceToken({
+    required String deviceUuid,
+    required String fcmToken,
+    String platform = 'android',
+    String appVersion = '1.0.0',
+  }) async {
+    if (previewMode || fcmToken.isEmpty) return;
+    await apiClient.post('devices/register', {
+      'device_uuid': deviceUuid,
+      'fcm_token': fcmToken,
+      'platform': platform,
+      'app_version': appVersion,
+    });
+  }
+
+  Future<Map<String, dynamic>> fetchLiveQueue() async {
+    if (previewMode) {
+      return {
+        'queue': _previewApps.where((a) => const ['Submitted', 'Queued', 'Assigned', 'Processing', 'Verification Pending'].contains(a.status)).toList(),
+        'sync_token': 'preview_${_previewApps.length}',
+        'poll_interval': 10,
+      };
+    }
+    return apiClient.get('queue');
   }
 
   Future<void> logout() async {
@@ -108,7 +144,8 @@ class AgentRepository {
     required String customerMobile,
     String? customerEmail,
     required Map<String, String> formData,
-    required Map<String, Map<String, String>> documentsBase64,
+    Map<String, String> filePaths = const {},
+    Map<String, Map<String, String>> documentsBase64 = const {},
   }) async {
     if (previewMode) {
       await Future.delayed(const Duration(milliseconds: 450));
@@ -124,14 +161,20 @@ class AgentRepository {
       _nextId++;
       final pos = _previewApps.where((a) => a.status == 'Queued' && a.campaignId == campaign.id).length + 1;
       final uid = 'APP${_nextId}P';
-      final docs = documentsBase64.entries
-          .map((e) => ApplicationDocument(
-                id: _nextId,
-                fieldKey: e.key,
-                originalName: e.value['name'] ?? '${e.key}.jpg',
-                mimeType: 'image/jpeg',
-              ))
-          .toList();
+      final docs = <ApplicationDocument>[
+        ...filePaths.entries.map((e) => ApplicationDocument(
+              id: _nextId,
+              fieldKey: e.key,
+              originalName: e.value.split('/').last,
+              mimeType: 'image/jpeg',
+            )),
+        ...documentsBase64.entries.map((e) => ApplicationDocument(
+              id: _nextId,
+              fieldKey: e.key,
+              originalName: e.value['name'] ?? '${e.key}.jpg',
+              mimeType: 'image/jpeg',
+            )),
+      ];
       final rec = ApplicationRecord(
         id: _nextId,
         appUid: uid,
@@ -142,6 +185,7 @@ class AgentRepository {
         customerEmail: customerEmail,
         status: 'Queued',
         queuePosition: pos,
+        priority: campaign.priorityWeight,
         verificationStatus: 'none',
         providerOtpEnabled: campaign.providerOtpEnabled,
         commissionSnapshot: campaign.commissionAmount,
@@ -166,11 +210,30 @@ class AgentRepository {
           eventType: 'application_submitted',
           title: 'Application Queued: $uid',
           body: '${campaign.title} • $customerName (Queue #$pos)',
+          deepLink: 'pulseflow://queue/$_nextId',
           isRead: false,
           createdAt: 'Just now',
         ),
       );
       return rec;
+    }
+
+    if (filePaths.isNotEmpty) {
+      final fields = <String, String>{
+        'campaign_id': campaign.id.toString(),
+        'customer_name': customerName,
+        'customer_mobile': customerMobile,
+        if (customerEmail != null && customerEmail.isNotEmpty) 'customer_email': customerEmail,
+        'form_data': jsonEncode(formData),
+      };
+      final multipartFiles = <http.MultipartFile>[];
+      for (final entry in filePaths.entries) {
+        multipartFiles.add(
+          await http.MultipartFile.fromPath('doc_${entry.key}', entry.value),
+        );
+      }
+      final res = await apiClient.postMultipart('applications', fields, multipartFiles);
+      return ApplicationRecord.fromJson((res['application'] as Map).cast<String, dynamic>());
     }
 
     final res = await apiClient.post('applications', {
@@ -179,7 +242,7 @@ class AgentRepository {
       'customer_mobile': customerMobile,
       'customer_email': customerEmail,
       'form_data': formData,
-      'documents_base64': documentsBase64,
+      if (documentsBase64.isNotEmpty) 'documents_base64': documentsBase64,
     });
     return ApplicationRecord.fromJson((res['application'] as Map).cast<String, dynamic>());
   }

@@ -185,16 +185,25 @@ class Security
     public static function checkRateLimit(string $bucket, string $key, int $maxHits, int $windowSec): void
     {
         $pdo = Database::pdo();
-        $action = 'ratelimit:' . $bucket . ':' . hash('sha256', $key);
-        $stmt = $pdo->prepare(
-            'SELECT COUNT(*) FROM audit_logs
-             WHERE action = ? AND created_at >= DATE_SUB(NOW(), INTERVAL ? SECOND)'
-        );
-        $stmt->execute([$action, $windowSec]);
-        if ((int) $stmt->fetchColumn() >= $maxHits) {
+        $bucketKey = hash('sha256', $bucket . ':' . $key);
+
+        $stmt = $pdo->prepare('SELECT hits, window_expires_at FROM rate_limits WHERE bucket_key = ? LIMIT 1');
+        $stmt->execute([$bucketKey]);
+        $row = $stmt->fetch();
+
+        if ($row && strtotime((string) $row['window_expires_at']) > time() && (int) $row['hits'] >= $maxHits) {
+            self::auditLog(null, 'security.rate_limited', 'rate_limit', null, ['bucket' => $bucket]);
             Response::error('Too many requests. Please wait and try again.', 429);
         }
-        self::auditLog(null, $action, 'rate_limit', null, ['ip' => self::getClientIp()]);
+
+        $upsert = $pdo->prepare(
+            'INSERT INTO rate_limits (bucket_key, hits, window_expires_at)
+             VALUES (?, 1, DATE_ADD(NOW(), INTERVAL ? SECOND))
+             ON DUPLICATE KEY UPDATE
+               hits = IF(window_expires_at <= NOW(), 1, hits + 1),
+               window_expires_at = IF(window_expires_at <= NOW(), DATE_ADD(NOW(), INTERVAL ? SECOND), window_expires_at)'
+        );
+        $upsert->execute([$bucketKey, $windowSec, $windowSec]);
     }
 
     public static function auditLog(?int $userId, string $action, ?string $entityType = null, ?int $entityId = null, array $details = []): void

@@ -34,6 +34,7 @@ class CampaignEngine
         foreach ($rows as &$row) {
             $row['id'] = (int) $row['id'];
             $row['commission_amount'] = (float) $row['commission_amount'];
+            $row['priority_weight'] = (int) ($row['priority_weight'] ?? 1);
             $row['requires_admin_approval'] = (bool) $row['requires_admin_approval'];
             $row['provider_otp_enabled'] = (bool) $row['provider_otp_enabled'];
             $row['lock_ttl_seconds'] = (int) $row['lock_ttl_seconds'];
@@ -56,6 +57,7 @@ class CampaignEngine
         }
         $row['id'] = (int) $row['id'];
         $row['commission_amount'] = (float) $row['commission_amount'];
+        $row['priority_weight'] = (int) ($row['priority_weight'] ?? 1);
         $row['requires_admin_approval'] = (bool) $row['requires_admin_approval'];
         $row['provider_otp_enabled'] = (bool) $row['provider_otp_enabled'];
         $row['lock_ttl_seconds'] = (int) $row['lock_ttl_seconds'];
@@ -102,6 +104,7 @@ class CampaignEngine
         $requiresApproval = !isset($input['requires_admin_approval']) || !empty($input['requires_admin_approval']);
         $providerOtp = !empty($input['provider_otp_enabled']);
         $providerCode = Validator::cleanString($input['provider_code'] ?? '', 80);
+        $priorityWeight = max(1, min(10, (int) ($input['priority_weight'] ?? 1)));
         $lockTtl = max(60, min(3600, (int) ($input['lock_ttl_seconds'] ?? (env('DEFAULT_LOCK_TTL_SECONDS', '300') ?: 300))));
 
         $startsAt = !empty($input['starts_at']) ? date('Y-m-d H:i:s', strtotime((string) $input['starts_at'])) : null;
@@ -157,7 +160,7 @@ class CampaignEngine
 
         return Database::transaction(function (PDO $pdo) use (
             $id, $title, $category, $description, $logoUrl, $status, $commission, $dupScope,
-            $requiresApproval, $providerOtp, $providerCode, $lockTtl, $startsAt, $endsAt,
+            $requiresApproval, $providerOtp, $providerCode, $priorityWeight, $lockTtl, $startsAt, $endsAt,
             $stages, $settings, $cleanFields, $managerIds, $actorId
         ): array {
             $oldStatus = null;
@@ -173,14 +176,14 @@ class CampaignEngine
                     'UPDATE campaigns
                      SET title = ?, category = ?, description = ?, logo_url = ?, status = ?,
                          commission_amount = ?, duplicate_mobile_scope = ?, requires_admin_approval = ?,
-                         provider_otp_enabled = ?, provider_code = ?, lock_ttl_seconds = ?,
+                         provider_otp_enabled = ?, provider_code = ?, priority_weight = ?, lock_ttl_seconds = ?,
                          starts_at = ?, ends_at = ?, stages_json = ?, settings_json = ?
                      WHERE id = ?'
                 );
                 $upd->execute([
                     $title, $category, $description, $logoUrl !== '' ? $logoUrl : null, $status,
                     $commission, $dupScope, $requiresApproval ? 1 : 0, $providerOtp ? 1 : 0,
-                    $providerCode !== '' ? $providerCode : null, $lockTtl, $startsAt, $endsAt,
+                    $providerCode !== '' ? $providerCode : null, $priorityWeight, $lockTtl, $startsAt, $endsAt,
                     json_encode(array_values($stages)), json_encode($settings), $id,
                 ]);
                 $campaignId = $id;
@@ -190,13 +193,13 @@ class CampaignEngine
                     'INSERT INTO campaigns
                      (title, slug, category, description, logo_url, status, commission_amount,
                       duplicate_mobile_scope, requires_admin_approval, provider_otp_enabled, provider_code,
-                      lock_ttl_seconds, starts_at, ends_at, stages_json, settings_json, created_by)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                      priority_weight, lock_ttl_seconds, starts_at, ends_at, stages_json, settings_json, created_by)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
                 );
                 $ins->execute([
                     $title, $slug, $category, $description, $logoUrl !== '' ? $logoUrl : null, $status,
                     $commission, $dupScope, $requiresApproval ? 1 : 0, $providerOtp ? 1 : 0,
-                    $providerCode !== '' ? $providerCode : null, $lockTtl, $startsAt, $endsAt,
+                    $providerCode !== '' ? $providerCode : null, $priorityWeight, $lockTtl, $startsAt, $endsAt,
                     json_encode(array_values($stages)), json_encode($settings), $actorId,
                 ]);
                 $campaignId = (int) $pdo->lastInsertId();
@@ -242,7 +245,8 @@ class CampaignEngine
                     'New Campaign Live: ' . $title,
                     'Commission: ' . number_format($commission, 2),
                     'campaign',
-                    $campaignId
+                    $campaignId,
+                    'pulseflow://campaign/' . $campaignId
                 );
             }
 
@@ -319,6 +323,7 @@ class CampaignEngine
             'requires_admin_approval' => $src['requires_admin_approval'],
             'provider_otp_enabled'    => $src['provider_otp_enabled'],
             'provider_code'           => $src['provider_code'],
+            'priority_weight'         => $src['priority_weight'] ?? 1,
             'lock_ttl_seconds'        => $src['lock_ttl_seconds'],
             'stages'                  => $src['stages'],
             'settings'                => $src['settings'],

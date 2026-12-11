@@ -68,6 +68,11 @@ if ($basePath === '.' || $basePath === '/') {
                 <h1 class="h4 fw-bold mb-0" id="pageHeading">Live Queue</h1>
             </div>
             <div class="d-flex align-items-center gap-2">
+                <select class="form-select form-select-sm" id="managerAvailabilitySelect" style="width:auto;">
+                    <option value="online">Online</option>
+                    <option value="busy">Busy</option>
+                    <option value="offline">Offline</option>
+                </select>
                 <button class="btn btn-sm btn-gradient-primary" id="claimNextBtn"><i class="bi bi-lightning-charge me-1"></i>Claim Next</button>
                 <button class="btn btn-sm btn-outline-primary" id="refreshBtn"><i class="bi bi-arrow-clockwise"></i></button>
             </div>
@@ -85,12 +90,12 @@ if ($basePath === '.' || $basePath === '/') {
                         <select class="form-select form-select-sm" id="queueCampaignFilter" style="min-width:190px;">
                             <option value="">All Campaigns</option>
                         </select>
-                        <span class="badge text-bg-light border align-self-center"><i class="bi bi-broadcast text-success me-1"></i>3s Poll</span>
+                        <span class="badge text-bg-light border align-self-center" id="mgrPollBadge"><i class="bi bi-broadcast text-success me-1"></i>Live Sync</span>
                     </div>
                 </div>
                 <div class="table-responsive">
                     <table class="table table-hover align-middle small mb-0">
-                        <thead><tr><th>Pos</th><th>App ID</th><th>Campaign</th><th>Customer</th><th>Agent</th><th>Assigned</th><th>Lock</th><th>Status</th><th class="text-end">Action</th></tr></thead>
+                        <thead><tr><th>Pos</th><th>Priority</th><th>App ID</th><th>Campaign</th><th>Customer</th><th>Agent</th><th>Assigned</th><th>Lock</th><th>Status</th><th class="text-end">Action</th></tr></thead>
                         <tbody id="mgrQueueBody"></tbody>
                     </table>
                 </div>

@@ -160,14 +160,20 @@ if ($basePath === '.' || $basePath === '/') {
 
         <!-- TAB: QUEUE -->
         <section class="admin-tab d-none" id="tab-queue">
+            <div class="row g-2 mb-3" id="adminQueueAnalyticsRow"></div>
             <div class="glass-card p-3 p-md-4">
-                <div class="d-flex justify-content-between align-items-center mb-3">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                     <h2 class="h6 fw-semibold mb-0">Real-Time Processing Queue</h2>
-                    <span class="badge text-bg-info" id="queueCountBadge">0 active</span>
+                    <div class="d-flex align-items-center gap-2">
+                        <select class="form-select form-select-sm" id="adminQueueCampaignFilter" style="min-width:170px;">
+                            <option value="">All Campaigns</option>
+                        </select>
+                        <span class="badge text-bg-info" id="queueCountBadge">0 active</span>
+                    </div>
                 </div>
                 <div class="table-responsive">
                     <table class="table table-hover align-middle small mb-0">
-                        <thead><tr><th>Pos</th><th>App ID</th><th>Campaign</th><th>Customer</th><th>Agent</th><th>Assigned Manager</th><th>Lock TTL</th><th>Status</th></tr></thead>
+                        <thead><tr><th>Pos</th><th>Priority</th><th>App ID</th><th>Campaign</th><th>Customer</th><th>Agent</th><th>Assigned Manager</th><th>Lock TTL</th><th>Status</th><th class="text-end">Assign</th></tr></thead>
                         <tbody id="queueTableBody"></tbody>
                     </table>
                 </div>
@@ -314,7 +320,10 @@ if ($basePath === '.' || $basePath === '/') {
                     <div class="glass-card p-3 p-md-4">
                         <div class="d-flex justify-content-between align-items-center mb-3">
                             <h2 class="h6 fw-semibold mb-0">Recent Notifications</h2>
-                            <button class="btn btn-sm btn-outline-secondary" id="markNotifsReadBtn">Mark All Read</button>
+                            <div class="d-flex gap-2">
+                                <button class="btn btn-sm btn-outline-primary" id="processOutboxBtn"><i class="bi bi-send me-1"></i>Process FCM Outbox</button>
+                                <button class="btn btn-sm btn-outline-secondary" id="markNotifsReadBtn">Mark All Read</button>
+                            </div>
                         </div>
                         <ul class="list-group list-group-flush small" id="notificationsList"></ul>
                     </div>
@@ -380,7 +389,8 @@ if ($basePath === '.' || $basePath === '/') {
                                 <option value="none">Allow Duplicates</option>
                             </select>
                         </div>
-                        <div class="col-md-3"><label class="form-label small fw-semibold">Lock TTL (sec)</label><input type="number" class="form-control form-control-sm" id="campLockTtl" value="300"></div>
+                        <div class="col-md-1"><label class="form-label small fw-semibold">Priority</label><input type="number" min="1" max="10" class="form-control form-control-sm" id="campPriorityWeight" value="1"></div>
+                        <div class="col-md-2"><label class="form-label small fw-semibold">Lock TTL (sec)</label><input type="number" class="form-control form-control-sm" id="campLockTtl" value="300"></div>
                         <div class="col-12"><label class="form-label small fw-semibold">Description</label><textarea class="form-control form-control-sm" id="campDescription" rows="2"></textarea></div>
                         <div class="col-md-3"><label class="form-label small fw-semibold">Start Date</label><input type="datetime-local" class="form-control form-control-sm" id="campStartsAt"></div>
                         <div class="col-md-3"><label class="form-label small fw-semibold">End Date</label><input type="datetime-local" class="form-control form-control-sm" id="campEndsAt"></div>
@@ -452,6 +462,28 @@ if ($basePath === '.' || $basePath === '/') {
                 </div>
             </div>
         </div>
+    </div>
+</div>
+
+<!-- Manual Queue Assign Modal -->
+<div class="modal fade" id="assignModal" tabindex="-1">
+    <div class="modal-dialog modal-sm modal-dialog-centered">
+        <form id="assignForm" class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold">Assign Application</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="assignAppId">
+                <div class="small text-muted mb-2" id="assignAppLabel">-</div>
+                <label class="form-label small fw-semibold">Backend Manager</label>
+                <select class="form-select form-select-sm" id="assignManagerId" required></select>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-sm btn-gradient-primary">Assign</button>
+            </div>
+        </form>
     </div>
 </div>
 

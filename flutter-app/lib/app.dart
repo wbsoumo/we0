@@ -30,6 +30,7 @@ class PulseFlowAgentApp extends StatefulWidget {
 }
 
 class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
+  final _navigatorKey = GlobalKey<NavigatorState>();
   late final AgentStore _store;
   late bool _splashDone;
   int _tabIndex = 0;
@@ -38,14 +39,73 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
   void initState() {
     super.initState();
     _store = widget.storeOverride ?? AgentStore();
+    _store.onDeepLinkRequested = _handleDeepLink;
+    _store.addListener(_onStoreChanged);
     _splashDone = widget.skipSplash;
     if (!_store.initialized) {
       _store.bootstrap();
     }
   }
 
+  void _onStoreChanged() {
+    if (_store.authenticated && _store.pendingDeepLink != null) {
+      final link = _store.pendingDeepLink!;
+      _store.pendingDeepLink = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _handleDeepLink(link));
+    }
+  }
+
+  void _handleDeepLink(String rawLink) {
+    final uri = Uri.tryParse(rawLink);
+    if (uri == null || uri.scheme != 'pulseflow') return;
+    final host = uri.host;
+    final seg = uri.pathSegments.isNotEmpty ? int.tryParse(uri.pathSegments.first) : null;
+    final nav = _navigatorKey.currentState;
+    if (nav == null) return;
+
+    if (host == 'wallet') {
+      setState(() => _tabIndex = 3);
+      nav.popUntil((r) => r.isFirst);
+      return;
+    }
+    if (host == 'queue') {
+      setState(() => _tabIndex = 2);
+      nav.popUntil((r) => r.isFirst);
+      return;
+    }
+    if (host == 'notifications') {
+      nav.push(MaterialPageRoute(builder: (_) => NotificationsScreen(store: _store)));
+      return;
+    }
+    if (host == 'campaign' && seg != null) {
+      final match = _store.campaigns.where((c) => c.id == seg).toList();
+      if (match.isNotEmpty) {
+        _openCampaignFlow(nav.context, match.first);
+      } else {
+        setState(() => _tabIndex = 1);
+      }
+      return;
+    }
+    if (host == 'application' && seg != null) {
+      final match = _store.applications.where((a) => a.id == seg).toList();
+      if (match.isNotEmpty) {
+        nav.push(
+          MaterialPageRoute(
+            builder: (_) => ApplicationDetailScreen(store: _store, application: match.first),
+          ),
+        );
+      } else {
+        setState(() => _tabIndex = 2);
+      }
+    }
+  }
+
   @override
   void dispose() {
+    _store.removeListener(_onStoreChanged);
+    if (_store.onDeepLinkRequested == _handleDeepLink) {
+      _store.onDeepLinkRequested = null;
+    }
     if (widget.storeOverride == null) {
       _store.dispose();
     }
@@ -79,6 +139,7 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
       animation: _store,
       builder: (context, _) {
         return MaterialApp(
+          navigatorKey: _navigatorKey,
           title: 'PulseFlow Agent',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light(),

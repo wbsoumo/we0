@@ -37,8 +37,14 @@ class Database
 
         if (!self::$schemaChecked) {
             self::$schemaChecked = true;
-            $hasUsers = self::$pdo->query("SHOW TABLES LIKE 'users'")->fetchColumn();
-            if ($hasUsers === false) {
+            $hasMigTable = self::$pdo->query("SHOW TABLES LIKE 'schema_migrations'")->fetchColumn();
+            $needsMigration = $hasMigTable === false;
+            if (!$needsMigration) {
+                $chk = self::$pdo->prepare('SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1');
+                $chk->execute(['002_queue_fcm_security']);
+                $needsMigration = $chk->fetchColumn() === false;
+            }
+            if ($needsMigration) {
                 require_once PLATFORM_ROOT . '/database/migrate.php';
                 runDatabaseMigrations(self::$pdo);
             }

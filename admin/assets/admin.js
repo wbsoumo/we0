@@ -4,6 +4,8 @@ $(function () {
 
     let currentTab = 'overview';
     let pollTimer = null;
+    let pollMs = 3000;
+    let lastQueueSyncToken = '';
     let campaignChart = null;
     let activeAppId = 0;
     let cachedManagers = [];
@@ -11,6 +13,7 @@ $(function () {
     const campaignModal = new bootstrap.Modal('#campaignModal');
     const userModal = new bootstrap.Modal('#userModal');
     const appModal = new bootstrap.Modal('#appDetailModal');
+    const assignModal = new bootstrap.Modal('#assignModal');
 
     function checkAuth() {
         PF.api('GET', 'auth/me').done(res => {
@@ -96,12 +99,18 @@ $(function () {
         if (tab === 'settings') loadSettingsAndRbac();
     }
 
+    function scheduleNextPoll() {
+        if (pollTimer) clearTimeout(pollTimer);
+        pollTimer = setTimeout(() => {
+            if (currentTab === 'queue') loadQueue(true);
+            else if (currentTab === 'overview') loadDashboard();
+            scheduleNextPoll();
+        }, pollMs);
+    }
+
     function startQueuePolling() {
-        if (pollTimer) clearInterval(pollTimer);
-        pollTimer = setInterval(() => {
-            if (currentTab === 'queue') loadQueue();
-            if (currentTab === 'overview') loadDashboard();
-        }, 3000);
+        pollMs = 3000;
+        scheduleNextPoll();
     }
 
     // ------------------------------------------------------------------
@@ -185,9 +194,14 @@ $(function () {
     function loadCampaigns() {
         PF.api('GET', 'campaigns').done(res => {
             const list = res.campaigns || [];
+            const prevF = $('#adminQueueCampaignFilter').val();
+            const qOpts = ['<option value="">All Campaigns</option>'];
+            list.forEach(c => qOpts.push(`<option value="${c.id}">${PF.esc(c.title)}</option>`));
+            $('#adminQueueCampaignFilter').html(qOpts.join('')).val(prevF);
+
             $('#campaignsTableBody').html(list.map(c => `
                 <tr>
-                    <td><div class="fw-semibold">${PF.esc(c.title)}</div><div class="text-muted">${c.fields.length} fields</div></td>
+                    <td><div class="fw-semibold">${PF.esc(c.title)} <span class="badge text-bg-light border">P${c.priority_weight || 1}</span></div><div class="text-muted">${c.fields.length} fields</div></td>
                     <td>${PF.esc(c.category)}</td>
                     <td class="fw-semibold">${PF.money(c.commission_amount)}</td>
                     <td><span class="badge text-bg-light border">${PF.esc(c.duplicate_mobile_scope)}</span></td>
@@ -273,6 +287,7 @@ $(function () {
             $('#campStatus').val(c.status);
             $('#campLogoUrl').val(c.logo_url || '');
             $('#campDupScope').val(c.duplicate_mobile_scope);
+            $('#campPriorityWeight').val(c.priority_weight || 1);
             $('#campLockTtl').val(c.lock_ttl_seconds);
             $('#campDescription').val(c.description || '');
             $('#campStartsAt').val(c.starts_at ? c.starts_at.replace(' ', 'T').slice(0, 16) : '');
@@ -316,6 +331,7 @@ $(function () {
             status: $('#campStatus').val(),
             logo_url: $('#campLogoUrl').val().trim(),
             duplicate_mobile_scope: $('#campDupScope').val(),
+            priority_weight: Number($('#campPriorityWeight').val() || 1),
             lock_ttl_seconds: Number($('#campLockTtl').val() || 300),
             description: $('#campDescription').val().trim(),
             starts_at: $('#campStartsAt').val() || null,
@@ -424,25 +440,89 @@ $(function () {
     $('#btnAdminReview').on('click', () => submitDecision('In Review'));
 
     // ------------------------------------------------------------------
-    // Queue
+    // Queue & Manual Assignment
     // ------------------------------------------------------------------
-    function loadQueue() {
-        PF.api('GET', 'queue').done(res => {
+    function loadQueue(fromPoll = false) {
+        const campaignId = $('#adminQueueCampaignFilter').val();
+        PF.api('GET', 'queue', campaignId ? { campaign_id: campaignId } : {}).done(res => {
+            pollMs = Math.max(3000, Number(res.poll_interval || 3) * 1000);
+            if (fromPoll && res.sync_token && res.sync_token === lastQueueSyncToken) {
+                return;
+            }
+            if (res.sync_token) lastQueueSyncToken = res.sync_token;
+
+            const a = res.analytics;
+            if (a && a.counts) {
+                const liveMgrs = (a.managers || []).filter(m => Number(m.is_live) === 1).length;
+                const qCards = [
+                    ['Queued', a.counts.queued, 'text-info'],
+                    ['Assigned', a.counts.assigned, 'text-primary'],
+                    ['Processing', a.counts.processing, 'text-primary'],
+                    ['OTP Pending', a.counts.verification_pending, 'text-warning'],
+                    ['Avg Wait', (a.counts.avg_wait_seconds || 0) + 's', 'text-secondary'],
+                    ['Online Managers', liveMgrs, 'text-success']
+                ];
+                $('#adminQueueAnalyticsRow').html(qCards.map(([lbl, val, cls]) => `
+                    <div class="col-6 col-md-4 col-xl-2">
+                        <div class="glass-card p-2 text-center">
+                            <div class="small text-muted">${PF.esc(lbl)}</div>
+                            <div class="h6 fw-bold mb-0 ${cls}">${val ?? 0}</div>
+                        </div>
+                    </div>`).join(''));
+            }
+
             const q = res.queue || [];
             $('#queueCountBadge').text(`${q.length} active`);
             $('#queueTableBody').html(q.map(item => `
                 <tr>
                     <td class="fw-bold">#${item.queue_position || '-'}</td>
+                    <td><span class="badge text-bg-light border">P${item.priority || 1}</span></td>
                     <td class="mono">${PF.esc(item.app_uid)}</td>
                     <td>${PF.esc(item.campaign_title)}</td>
                     <td>${PF.esc(item.customer_name)}</td>
                     <td>${PF.esc(item.agent_name)}</td>
-                    <td>${PF.esc(item.manager_name || 'Unassigned')}</td>
+                    <td>${PF.esc(item.manager_name || 'Unassigned')}${item.manager_availability ? ' ' + PF.statusBadge(item.manager_availability) : ''}</td>
                     <td>${item.lock_remaining_sec > 0 ? item.lock_remaining_sec + 's' : '-'}</td>
                     <td>${PF.statusBadge(item.status)}</td>
-                </tr>`).join('') || '<tr><td colspan="8" class="text-center text-muted py-4">Queue is empty.</td></tr>');
+                    <td class="text-end"><button class="btn btn-sm btn-outline-primary btn-open-assign" data-id="${item.id}" data-uid="${PF.esc(item.app_uid)}">Assign</button></td>
+                </tr>`).join('') || '<tr><td colspan="10" class="text-center text-muted py-4">Queue is empty.</td></tr>');
         });
     }
+
+    $('#adminQueueCampaignFilter').on('change', () => { lastQueueSyncToken = ''; loadQueue(false); });
+
+    $(document).on('click', '.btn-open-assign', function () {
+        const appId = Number($(this).data('id'));
+        const appUid = $(this).data('uid');
+        $('#assignAppId').val(appId);
+        $('#assignAppLabel').text(`Application: ${appUid}`);
+        const $sel = $('#assignManagerId').empty();
+        cachedManagers.filter(m => m.status === 'active').forEach(m => {
+            const avail = m.availability_status || 'offline';
+            $sel.append(`<option value="${m.id}">${PF.esc(m.full_name)} (${avail})</option>`);
+        });
+        assignModal.show();
+    });
+
+    $('#assignForm').on('submit', function (e) {
+        e.preventDefault();
+        PF.api('POST', 'queue/assign', {
+            application_id: Number($('#assignAppId').val()),
+            manager_id: Number($('#assignManagerId').val())
+        }).done(() => {
+            assignModal.hide();
+            lastQueueSyncToken = '';
+            PF.toast('Application assigned.');
+            loadQueue(false);
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Assignment failed.', 'error'));
+    });
+
+    $('#processOutboxBtn').on('click', function () {
+        PF.api('POST', 'notifications/process-outbox', { limit: 50 }).done(res => {
+            const o = res.outbox || {};
+            PF.toast(`Outbox: ${o.sent || 0} sent, ${o.retried || 0} retried, ${o.failed || 0} failed.`);
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to process outbox.', 'error'));
+    });
 
     // ------------------------------------------------------------------
     // Users (Agents & Managers)
@@ -456,7 +536,7 @@ $(function () {
                     <td class="mono">${PF.esc(u.mobile)}</td>
                     <td>${PF.esc(u.email || '-')}</td>
                     <td>${role === 'field_agent' ? u.submitted_apps : u.processed_apps}</td>
-                    <td>${PF.statusBadge(u.status)}</td>
+                    <td>${PF.statusBadge(u.status)} ${role === 'backend_manager' && u.availability_status ? PF.statusBadge(u.availability_status) : ''}</td>
                     <td class="text-end">
                         <button class="btn btn-sm btn-outline-primary btn-edit-user" data-user='${PF.esc(JSON.stringify(u))}'>Edit</button>
                     </td>

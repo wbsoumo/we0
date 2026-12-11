@@ -45,7 +45,11 @@ class AuthEngine
             Response::error('Your account is currently ' . $user['status'] . '.', 403);
         }
 
-        $pdo->prepare('UPDATE users SET last_login_at = NOW() WHERE id = ?')->execute([(int) $user['id']]);
+        $avail = $user['role_slug'] === 'backend_manager' ? 'online' : ($user['availability_status'] ?? 'offline');
+        $pdo->prepare('UPDATE users SET last_login_at = NOW(), availability_status = ?, last_heartbeat_at = NOW() WHERE id = ?')
+            ->execute([$avail, (int) $user['id']]);
+        $user['availability_status'] = $avail;
+
         $token = self::createSession($pdo, (int) $user['id'], $deviceType);
 
         if ($deviceType === 'web') {
@@ -106,7 +110,7 @@ class AuthEngine
             'expires_in' => 300,
         ];
 
-        // Expose sandbox OTP ONLY when explicitly enabled in local dev/testing
+        // Strict guard: never expose sandbox OTP in production
         if (env('APP_ENV', 'production') === 'local' && envBool('PROVIDER_SANDBOX_MODE', false)) {
             $payload['sandbox_otp'] = $otp;
         }
@@ -114,13 +118,21 @@ class AuthEngine
         return $payload;
     }
 
-    public static function verifyAgentOtp(string $mobileRaw, string $otp, ?string $fcmToken = null): array
-    {
+    public static function verifyAgentOtp(
+        string $mobileRaw,
+        string $otp,
+        ?string $fcmToken = null,
+        ?string $deviceUuid = null,
+        string $platform = 'android',
+        ?string $appVersion = null
+    ): array {
         $mobile = Validator::normalizeMobile($mobileRaw);
         $otp = trim($otp);
         if ($mobile === null || !preg_match('/^\d{6}$/', $otp)) {
             Response::error('Valid mobile number and 6-digit OTP are required.', 422);
         }
+
+        Security::checkRateLimit('otp_verify', $mobile . '|' . Security::getClientIp(), 15, 300);
 
         $pdo = Database::pdo();
         $stmt = $pdo->prepare(
@@ -158,11 +170,11 @@ class AuthEngine
             Response::error('Agent account unavailable.', 403);
         }
 
+        $pdo->prepare('UPDATE users SET last_login_at = NOW(), availability_status = "online", last_heartbeat_at = NOW() WHERE id = ?')
+            ->execute([(int) $user['id']]);
+
         if ($fcmToken !== null && trim($fcmToken) !== '') {
-            $pdo->prepare('UPDATE users SET fcm_token = ?, last_login_at = NOW() WHERE id = ?')
-                ->execute([Validator::cleanString($fcmToken, 255), (int) $user['id']]);
-        } else {
-            $pdo->prepare('UPDATE users SET last_login_at = NOW() WHERE id = ?')->execute([(int) $user['id']]);
+            self::registerDeviceToken((int) $user['id'], $deviceUuid ?: ('mobile_' . $user['id']), $platform, $fcmToken, $appVersion);
         }
 
         self::ensureWallet($pdo, (int) $user['id']);
@@ -175,9 +187,114 @@ class AuthEngine
         ];
     }
 
+    public static function registerDeviceToken(
+        int $userId,
+        string $deviceUuid,
+        string $platform,
+        string $fcmToken,
+        ?string $appVersion = null
+    ): void {
+        $fcmToken = Validator::cleanString($fcmToken, 512);
+        $deviceUuid = Validator::cleanString($deviceUuid, 120) ?: ('dev_' . bin2hex(random_bytes(6)));
+        if ($fcmToken === '') {
+            Response::error('FCM token cannot be empty.', 422);
+        }
+        $plat = in_array($platform, ['android', 'ios', 'web'], true) ? $platform : 'android';
+
+        $pdo = Database::pdo();
+        $pdo->prepare('UPDATE users SET fcm_token = ? WHERE id = ?')->execute([$fcmToken, $userId]);
+        $pdo->prepare(
+            'INSERT INTO user_devices (user_id, device_uuid, platform, fcm_token, app_version, is_active, last_seen_at)
+             VALUES (?, ?, ?, ?, ?, 1, NOW())
+             ON DUPLICATE KEY UPDATE
+               platform = VALUES(platform),
+               fcm_token = VALUES(fcm_token),
+               app_version = VALUES(app_version),
+               is_active = 1,
+               last_seen_at = NOW()'
+        )->execute([$userId, $deviceUuid, $plat, $fcmToken, $appVersion ? Validator::cleanString($appVersion, 40) : null]);
+
+        Security::auditLog($userId, 'device.token_registered', 'user_device', $userId, ['platform' => $plat]);
+    }
+
+    public static function heartbeat(array $user, ?string $availability = null): array
+    {
+        $pdo = Database::pdo();
+        $userId = (int) $user['id'];
+        $rawAvail = strtolower(trim((string) ($availability ?? '')));
+        $avail = in_array($rawAvail, ['online', 'busy', 'offline'], true) ? $rawAvail : null;
+
+        if ($avail !== null) {
+            $pdo->prepare('UPDATE users SET availability_status = ?, last_heartbeat_at = NOW() WHERE id = ?')
+                ->execute([$avail, $userId]);
+        } else {
+            $pdo->prepare('UPDATE users SET last_heartbeat_at = NOW() WHERE id = ?')->execute([$userId]);
+        }
+
+        // Renew active processing locks held by this manager when online/busy
+        $renewedLocks = 0;
+        if ($user['role_slug'] === 'backend_manager' && $avail !== 'offline') {
+            $stmt = $pdo->prepare(
+                'UPDATE applications a
+                 INNER JOIN campaigns c ON c.id = a.campaign_id
+                 SET a.lock_expires_at = DATE_ADD(NOW(), INTERVAL GREATEST(60, c.lock_ttl_seconds) SECOND)
+                 WHERE a.assigned_manager_id = ?
+                   AND a.status IN ("Assigned", "Processing", "Verification Pending")'
+            );
+            $stmt->execute([$userId]);
+            $renewedLocks = $stmt->rowCount();
+        }
+
+        $releasedLocks = 0;
+        if ($avail === 'offline' && $user['role_slug'] === 'backend_manager') {
+            $relIdsStmt = $pdo->prepare('SELECT id FROM applications WHERE assigned_manager_id = ? AND status = "Assigned"');
+            $relIdsStmt->execute([$userId]);
+            $relIds = $relIdsStmt->fetchAll(PDO::FETCH_COLUMN);
+
+            if ($relIds !== []) {
+                $rel = $pdo->prepare(
+                    'UPDATE applications
+                     SET status = "Queued", assigned_manager_id = NULL, assigned_at = NULL, lock_expires_at = NULL, lock_version = lock_version + 1
+                     WHERE id = ? AND assigned_manager_id = ? AND status = "Assigned"'
+                );
+                $hist = $pdo->prepare(
+                    'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
+                     VALUES (?, "Assigned", "Queued", ?, "Manager went offline; lock released to queue")'
+                );
+                foreach ($relIds as $aid) {
+                    $rel->execute([(int) $aid, $userId]);
+                    if ($rel->rowCount() > 0) {
+                        $hist->execute([(int) $aid, $userId]);
+                        $releasedLocks++;
+                    }
+                }
+            }
+        }
+
+        $uStmt = $pdo->prepare('SELECT availability_status, last_heartbeat_at FROM users WHERE id = ? LIMIT 1');
+        $uStmt->execute([$userId]);
+        $row = $uStmt->fetch() ?: [];
+
+        return [
+            'availability_status' => (string) ($row['availability_status'] ?? 'online'),
+            'last_heartbeat_at'   => $row['last_heartbeat_at'] ?? null,
+            'renewed_locks'       => $renewedLocks,
+            'released_locks'      => $releasedLocks,
+        ];
+    }
+
     public static function logout(array $user): void
     {
         $pdo = Database::pdo();
+        $pdo->prepare('UPDATE users SET availability_status = "offline" WHERE id = ?')->execute([(int) $user['id']]);
+        if ($user['role_slug'] === 'backend_manager') {
+            $pdo->prepare(
+                'UPDATE applications
+                 SET status = "Queued", assigned_manager_id = NULL, assigned_at = NULL, lock_expires_at = NULL, lock_version = lock_version + 1
+                 WHERE assigned_manager_id = ? AND status = "Assigned"'
+            )->execute([(int) $user['id']]);
+        }
+
         $bearer = Security::getBearerToken();
         if ($bearer !== null) {
             $pdo->prepare('DELETE FROM user_sessions WHERE token_hash = ?')->execute([Security::hashToken($bearer)]);
@@ -215,14 +332,15 @@ class AuthEngine
     public static function sanitizeUser(array $user): array
     {
         return [
-            'id'          => (int) $user['id'],
-            'full_name'   => (string) $user['full_name'],
-            'email'       => $user['email'],
-            'mobile'      => (string) $user['mobile'],
-            'role'        => (string) ($user['role_slug'] ?? ''),
-            'role_name'   => (string) ($user['role_name'] ?? ''),
-            'status'      => (string) $user['status'],
-            'permissions' => isset($user['permissions_json'])
+            'id'                  => (int) $user['id'],
+            'full_name'           => (string) $user['full_name'],
+            'email'               => $user['email'],
+            'mobile'              => (string) $user['mobile'],
+            'role'                => (string) ($user['role_slug'] ?? ''),
+            'role_name'           => (string) ($user['role_name'] ?? ''),
+            'status'              => (string) $user['status'],
+            'availability_status' => (string) ($user['availability_status'] ?? 'offline'),
+            'permissions'         => isset($user['permissions_json'])
                 ? (json_decode((string) $user['permissions_json'], true) ?: [])
                 : ($user['permissions'] ?? []),
         ];
@@ -231,12 +349,19 @@ class AuthEngine
     public static function listUsers(?string $roleSlug = null): array
     {
         $pdo = Database::pdo();
-        $sql = 'SELECT u.id, u.full_name, u.email, u.mobile, u.status, u.last_login_at, u.created_at,
+        $hbTtl = max(30, (int) (env('MANAGER_HEARTBEAT_TTL_SECONDS', '90') ?: 90));
+        $sql = "SELECT u.id, u.full_name, u.email, u.mobile, u.status,
+                       CASE
+                           WHEN u.availability_status IN ('online','busy') AND u.last_heartbeat_at IS NOT NULL AND u.last_heartbeat_at >= DATE_SUB(NOW(), INTERVAL {$hbTtl} SECOND)
+                           THEN u.availability_status
+                           ELSE 'offline'
+                       END AS availability_status,
+                       u.last_heartbeat_at, u.last_login_at, u.created_at,
                        r.slug AS role_slug, r.name AS role_name,
                        (SELECT COUNT(*) FROM applications a WHERE a.agent_id = u.id) AS submitted_apps,
-                       (SELECT COUNT(*) FROM applications a WHERE a.assigned_manager_id = u.id AND a.status IN ("Completed","Approved")) AS processed_apps
+                       (SELECT COUNT(*) FROM applications a WHERE a.assigned_manager_id = u.id AND a.status IN ('Completed','Approved')) AS processed_apps
                 FROM users u
-                INNER JOIN roles r ON r.id = u.role_id';
+                INNER JOIN roles r ON r.id = u.role_id";
         $params = [];
         if ($roleSlug !== null && $roleSlug !== '') {
             $sql .= ' WHERE r.slug = ?';

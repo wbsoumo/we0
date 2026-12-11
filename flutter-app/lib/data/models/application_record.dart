@@ -57,6 +57,7 @@ class ApplicationRecord {
   final String? customerEmail;
   final String status;
   final int? queuePosition;
+  final int priority;
   final String verificationStatus;
   final bool providerOtpEnabled;
   final String? providerRef;
@@ -77,6 +78,7 @@ class ApplicationRecord {
     this.customerEmail,
     required this.status,
     this.queuePosition,
+    this.priority = 1,
     required this.verificationStatus,
     required this.providerOtpEnabled,
     this.providerRef,
@@ -99,6 +101,7 @@ class ApplicationRecord {
       customerEmail: json['customer_email']?.toString(),
       status: (json['status'] ?? 'Submitted').toString(),
       queuePosition: (json['queue_position'] as num?)?.toInt(),
+      priority: (json['priority'] as num?)?.toInt() ?? 1,
       verificationStatus: (json['verification_status'] ?? 'none').toString(),
       providerOtpEnabled: json['provider_otp_enabled'] == true || json['provider_otp_enabled'] == 1,
       providerRef: json['provider_ref']?.toString(),
