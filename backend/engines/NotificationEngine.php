@@ -33,7 +33,7 @@ class NotificationEngine
 
             $tokens = self::getActiveTokensForUsers($pdo, [$userId]);
             self::enqueueOutbox($pdo, $notifId, $tokens, $eventType, $title, $body, $link, $entityType, $entityId);
-            self::processOutbox(10);
+            self::schedulePostResponseFlush();
         } catch (Throwable $e) {
             error_log('[PulseFlow] Notification error: ' . $e->getMessage());
         }
@@ -77,7 +77,7 @@ class NotificationEngine
             if ($userIds !== []) {
                 $tokens = self::getActiveTokensForUsers($pdo, $userIds);
                 self::enqueueOutbox($pdo, $notifId, $tokens, $eventType, $title, $body, $link, $entityType, $entityId);
-                self::processOutbox(15);
+                self::schedulePostResponseFlush();
             }
         } catch (Throwable $e) {
             error_log('[PulseFlow] Role notification error: ' . $e->getMessage());
@@ -95,6 +95,35 @@ class NotificationEngine
         );
         $stmt->execute([(int) $user['id'], (string) $user['role_slug'], $limit]);
         return $stmt->fetchAll();
+    }
+
+    private static bool $shutdownRegistered = false;
+
+    /**
+     * Never blocks API transactions or causes client timeouts on slow FCM calls.
+     * Flushes after response finishes on PHP-FPM/LiteSpeed; otherwise cPanel cron handles retries.
+     */
+    private static function schedulePostResponseFlush(): void
+    {
+        if (self::$shutdownRegistered) {
+            return;
+        }
+        self::$shutdownRegistered = true;
+        register_shutdown_function(static function (): void {
+            if (function_exists('fastcgi_finish_request')) {
+                @fastcgi_finish_request();
+            } elseif (function_exists('litespeed_finish_request')) {
+                @litespeed_finish_request();
+            } else {
+                // Avoid delaying response on servers without background flush; cron/process_notification_outbox.php delivers reliably.
+                return;
+            }
+            try {
+                self::processOutbox(10);
+            } catch (Throwable $e) {
+                error_log('[PulseFlow] Shutdown outbox flush error: ' . $e->getMessage());
+            }
+        });
     }
 
     public static function markAllRead(array $user): void
@@ -394,7 +423,8 @@ class NotificationEngine
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_POST           => true,
-            CURLOPT_TIMEOUT        => 6,
+            CURLOPT_CONNECTTIMEOUT => 2,
+            CURLOPT_TIMEOUT        => 3,
             CURLOPT_HTTPHEADER     => ['Content-Type: application/x-www-form-urlencoded'],
             CURLOPT_POSTFIELDS     => http_build_query([
                 'grant_type' => 'urn:ietf:params:oauth:grant-type:jwt-bearer',
@@ -442,6 +472,16 @@ class NotificationEngine
             $strData[(string) $k] = (string) $v;
         }
 
+        $eventType = (string) ($strData['event_type'] ?? '');
+        $isHighBell = in_array($eventType, ['campaign_published', 'campaign_access_approved'], true);
+        $channelId = $isHighBell ? 'pulseflow_uber_live_v1' : 'pulseflow_high_priority';
+
+        $androidNotif = [
+            'channel_id'            => $channelId,
+            'sound'                 => $isHighBell ? 'pulse_bell' : 'default',
+            'notification_priority' => $isHighBell ? 'PRIORITY_MAX' : 'PRIORITY_HIGH',
+        ];
+
         $payload = [
             'message' => [
                 'token'        => $deviceToken,
@@ -449,7 +489,7 @@ class NotificationEngine
                 'data'         => $strData,
                 'android'      => [
                     'priority'     => 'HIGH',
-                    'notification' => ['channel_id' => 'pulseflow_alerts'],
+                    'notification' => $androidNotif,
                 ],
             ],
         ];
@@ -461,7 +501,8 @@ class NotificationEngine
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_POST           => true,
-            CURLOPT_TIMEOUT        => 5,
+            CURLOPT_CONNECTTIMEOUT => 2,
+            CURLOPT_TIMEOUT        => 3,
             CURLOPT_HTTPHEADER     => [
                 'Authorization: Bearer ' . $accessToken,
                 'Content-Type: application/json',

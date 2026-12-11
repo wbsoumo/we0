@@ -17,9 +17,9 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 700))..forward();
+    _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 350))..forward();
     _scale = CurvedAnimation(parent: _controller, curve: Curves.easeOutBack);
-    Future.delayed(const Duration(milliseconds: 900), () {
+    Future.delayed(const Duration(milliseconds: 250), () {
       if (mounted) widget.onReady();
     });
   }

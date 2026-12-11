@@ -208,22 +208,26 @@ class AgentRepository {
     required String customerMobile,
     String? customerEmail,
     required Map<String, String> formData,
+    bool saveAsDraft = false,
     Map<String, String> filePaths = const {},
     Map<String, Map<String, String>> documentsBase64 = const {},
   }) async {
     if (previewMode) {
-      await Future.delayed(const Duration(milliseconds: 450));
-      if (campaign.duplicateMobileScope != 'none') {
+      await Future.delayed(const Duration(milliseconds: 350));
+      if (!saveAsDraft && campaign.duplicateMobileScope != 'none') {
         final dup = _previewApps.any((a) =>
             a.customerMobile == customerMobile &&
             a.status != 'Rejected' &&
+            a.status != 'Draft' &&
             (campaign.duplicateMobileScope == 'global' || a.campaignId == campaign.id));
         if (dup) {
           throw ApiException('Duplicate customer mobile number restricted by campaign rules.', 409);
         }
       }
       _nextId++;
-      final pos = _previewApps.where((a) => a.status == 'Queued' && a.campaignId == campaign.id).length + 1;
+      final pos = saveAsDraft
+          ? null
+          : _previewApps.where((a) => a.status == 'Queued' && a.campaignId == campaign.id).length + 1;
       final uid = 'APP${_nextId}P';
       final docs = <ApplicationDocument>[
         ...filePaths.entries.map((e) => ApplicationDocument(
@@ -247,7 +251,7 @@ class AgentRepository {
         customerName: customerName,
         customerMobile: customerMobile,
         customerEmail: customerEmail,
-        status: 'Queued',
+        status: saveAsDraft ? 'Draft' : 'Queued',
         queuePosition: pos,
         priority: campaign.priorityWeight,
         verificationStatus: 'none',
@@ -258,27 +262,29 @@ class AgentRepository {
         documents: docs,
         history: [
           ApplicationHistoryItem(
-            fromStatus: 'Submitted',
-            toStatus: 'Queued',
+            fromStatus: saveAsDraft ? null : 'Submitted',
+            toStatus: saveAsDraft ? 'Draft' : 'Queued',
             actorName: _previewUser.fullName,
-            note: 'Queued at position #$pos',
+            note: saveAsDraft ? 'Saved as Draft for later' : 'Queued at position #$pos',
             createdAt: 'Just now',
           ),
         ],
       );
       _previewApps.insert(0, rec);
-      _previewNotifs.insert(
-        0,
-        AppNotification(
-          id: _nextId,
-          eventType: 'application_submitted',
-          title: 'Application Queued: $uid',
-          body: '${campaign.title} • $customerName (Queue #$pos)',
-          deepLink: 'pulseflow://queue/$_nextId',
-          isRead: false,
-          createdAt: 'Just now',
-        ),
-      );
+      if (!saveAsDraft) {
+        _previewNotifs.insert(
+          0,
+          AppNotification(
+            id: _nextId,
+            eventType: 'application_submitted',
+            title: 'Application Queued: $uid',
+            body: '${campaign.title} • $customerName (Queue #$pos)',
+            deepLink: 'pulseflow://queue/$_nextId',
+            isRead: false,
+            createdAt: 'Just now',
+          ),
+        );
+      }
       return rec;
     }
 
@@ -287,6 +293,7 @@ class AgentRepository {
         'campaign_id': campaign.id.toString(),
         'customer_name': customerName,
         'customer_mobile': customerMobile,
+        'save_as_draft': saveAsDraft ? '1' : '0',
         if (customerEmail != null && customerEmail.isNotEmpty) 'customer_email': customerEmail,
         'form_data': jsonEncode(formData),
       };
@@ -305,9 +312,60 @@ class AgentRepository {
       'customer_name': customerName,
       'customer_mobile': customerMobile,
       'customer_email': customerEmail,
+      'save_as_draft': saveAsDraft ? 1 : 0,
       'form_data': formData,
       if (documentsBase64.isNotEmpty) 'documents_base64': documentsBase64,
     });
+    return ApplicationRecord.fromJson((res['application'] as Map).cast<String, dynamic>());
+  }
+
+  Future<ApplicationRecord> launchDraftApplication(int appId) async {
+    if (previewMode) {
+      await Future.delayed(const Duration(milliseconds: 250));
+      final idx = _previewApps.indexWhere((a) => a.id == appId);
+      if (idx == -1) throw ApiException('Draft lead not found.', 404);
+      final cur = _previewApps[idx];
+      final camp = _previewCampaigns.firstWhere((c) => c.id == cur.campaignId);
+      if (!camp.isLive) {
+        throw ApiException('Campaign is not live yet.', 422);
+      }
+      final pos = _previewApps.where((a) => a.status == 'Queued' && a.campaignId == cur.campaignId).length + 1;
+      final updated = ApplicationRecord(
+        id: cur.id,
+        appUid: cur.appUid,
+        campaignId: cur.campaignId,
+        campaignTitle: cur.campaignTitle,
+        customerName: cur.customerName,
+        customerMobile: cur.customerMobile,
+        customerEmail: cur.customerEmail,
+        status: 'Queued',
+        queuePosition: pos,
+        priority: cur.priority,
+        verificationStatus: cur.verificationStatus,
+        providerOtpEnabled: cur.providerOtpEnabled,
+        providerRef: cur.providerRef,
+        commissionSnapshot: cur.commissionSnapshot,
+        managerName: cur.managerName,
+        createdAt: cur.createdAt,
+        formData: cur.formData,
+        documents: cur.documents,
+        notes: cur.notes,
+        history: [
+          ApplicationHistoryItem(
+            fromStatus: 'Draft',
+            toStatus: 'Queued',
+            actorName: _previewUser.fullName,
+            note: 'Draft lead launched to queue #$pos',
+            createdAt: 'Just now',
+          ),
+          ...cur.history,
+        ],
+      );
+      _previewApps[idx] = updated;
+      return updated;
+    }
+
+    final res = await apiClient.post('applications/$appId/submit-draft');
     return ApplicationRecord.fromJson((res['application'] as Map).cast<String, dynamic>());
   }
 

@@ -348,6 +348,117 @@ if ($basePath === '.' || $basePath === '/') {
             </div>
         </section>
 
+        <!-- TAB: CAMPAIGN BUILDER (FULL PAGE) -->
+        <section class="admin-tab d-none" id="tab-campaign-builder">
+            <form id="campaignForm">
+                <input type="hidden" id="campId" value="0">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <div class="d-flex align-items-center gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="backToCampaignsBtn"><i class="bi bi-arrow-left me-1"></i>Back</button>
+                        <h2 class="h5 fw-bold mb-0" id="campaignBuilderTitle">Create Campaign</h2>
+                    </div>
+                    <button type="submit" class="btn btn-sm btn-gradient-primary px-4"><i class="bi bi-check2-circle me-1"></i>Save Campaign</button>
+                </div>
+
+                <!-- Card 1: Basics & Visibility -->
+                <div class="glass-card p-3 p-md-4 mb-4">
+                    <h3 class="h6 fw-bold mb-3">1. Campaign Details, Visibility &amp; Assignments</h3>
+                    <div class="row g-3">
+                        <div class="col-md-5"><label class="form-label small fw-semibold">Campaign Name *</label><input class="form-control form-control-sm" id="campTitle" required></div>
+                        <div class="col-md-3"><label class="form-label small fw-semibold">Category</label><input class="form-control form-control-sm" id="campCategory" value="Finance"></div>
+                        <div class="col-md-2"><label class="form-label small fw-semibold">Commission</label><input type="number" step="0.01" class="form-control form-control-sm" id="campCommission" value="150"></div>
+                        <div class="col-md-2">
+                            <label class="form-label small fw-semibold">Status</label>
+                            <select class="form-select form-select-sm" id="campStatus">
+                                <option value="published">Published (Live)</option>
+                                <option value="draft">Draft (Save Later Allowed)</option>
+                                <option value="paused">Paused</option>
+                                <option value="closed">Closed</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label small fw-semibold">Campaign Visibility</label>
+                            <select class="form-select form-select-sm" id="campVisibility">
+                                <option value="public">Public (All Agents)</option>
+                                <option value="need_approval">Need Approval (Agents Apply)</option>
+                                <option value="private">Private (Selected Agents Only)</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3"><label class="form-label small fw-semibold">Logo URL</label><input type="url" class="form-control form-control-sm" id="campLogoUrl"></div>
+                        <div class="col-md-3">
+                            <label class="form-label small fw-semibold">Duplicate Mobile Rule</label>
+                            <select class="form-select form-select-sm" id="campDupScope">
+                                <option value="campaign">Unique per Campaign</option>
+                                <option value="global">Unique Globally</option>
+                                <option value="none">Allow Duplicates</option>
+                            </select>
+                        </div>
+                        <div class="col-md-1"><label class="form-label small fw-semibold">Priority</label><input type="number" min="1" max="10" class="form-control form-control-sm" id="campPriorityWeight" value="1"></div>
+                        <div class="col-md-2"><label class="form-label small fw-semibold">Lock TTL (sec)</label><input type="number" class="form-control form-control-sm" id="campLockTtl" value="300"></div>
+                        <div class="col-12"><label class="form-label small fw-semibold">Description</label><textarea class="form-control form-control-sm" id="campDescription" rows="2"></textarea></div>
+                        <div class="col-md-3"><label class="form-label small fw-semibold">Start Date</label><input type="datetime-local" class="form-control form-control-sm" id="campStartsAt"></div>
+                        <div class="col-md-3"><label class="form-label small fw-semibold">End Date</label><input type="datetime-local" class="form-control form-control-sm" id="campEndsAt"></div>
+                        <div class="col-md-3"><label class="form-label small fw-semibold">Provider Code</label><input class="form-control form-control-sm" id="campProviderCode" placeholder="e.g. bank_ekyc"></div>
+                        <div class="col-md-3 d-flex flex-column justify-content-end gap-1">
+                            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="campReqApproval" checked><label class="form-check-label small" for="campReqApproval">Admin Approval</label></div>
+                            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="campProviderOtp"><label class="form-check-label small" for="campProviderOtp">Provider OTP Flow</label></div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Assigned Managers (empty = all managers)</label>
+                            <select class="form-select form-select-sm" id="campManagersSelect" multiple size="4"></select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-semibold">Approved Field Agents (for Private / Pre-approved)</label>
+                            <select class="form-select form-select-sm" id="campAgentsSelect" multiple size="4"></select>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Card 2: App Hero Branding & Core Customer Fields -->
+                <div class="glass-card p-3 p-md-4 mb-4">
+                    <h3 class="h6 fw-bold mb-3">2. App Top Branding &amp; Core Customer Fields</h3>
+                    <div class="row g-3">
+                        <div class="col-md-4"><label class="form-label small fw-semibold">Top App Header Badge (e.g. Digital Banking KYC)</label><input class="form-control form-control-sm" id="campBrandBadge" placeholder="Digital Banking KYC"></div>
+                        <div class="col-md-4"><label class="form-label small fw-semibold">Form Instruction Subtitle</label><input class="form-control form-control-sm" id="campBrandSubtitle" placeholder="Fill customer KYC details accurately"></div>
+                        <div class="col-md-4"><label class="form-label small fw-semibold">Primary Submit Button Label</label><input class="form-control form-control-sm" id="campSubmitLabel" value="Submit to Queue"></div>
+
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold">Customer Name Label</label>
+                            <input class="form-control form-control-sm mb-1" id="campCoreNameLabel" value="Customer Name">
+                            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="campEnforceName" checked><label class="form-check-label small" for="campEnforceName">Enforce Alphabetic Name Typography</label></div>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold">Customer Mobile Label</label>
+                            <input class="form-control form-control-sm mb-1" id="campCoreMobileLabel" value="Customer Mobile">
+                            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="campEnforceMobile" checked><label class="form-check-label small" for="campEnforceMobile">Enforce Strict 10-Digit Mobile</label></div>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-semibold">Customer Email Label</label>
+                            <input class="form-control form-control-sm mb-1" id="campCoreEmailLabel" value="Customer Email">
+                            <div class="d-flex gap-3">
+                                <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="campShowEmail" checked><label class="form-check-label small" for="campShowEmail">Show Email</label></div>
+                                <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="campRequireEmail"><label class="form-check-label small" for="campRequireEmail">Required</label></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Card 3: Dynamic Form Fields & Document Controls -->
+                <div class="glass-card p-3 p-md-4 mb-4">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                        <h3 class="h6 fw-bold mb-0">3. Dynamic Form Fields, KYC Presets &amp; Camera/Gallery Controls</h3>
+                        <div class="d-flex flex-wrap gap-1">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="presetAadhaarBtn">+ Aadhaar (12 Digits)</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="presetPanBtn">+ PAN Card</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="presetPhotoBtn">+ Document Photo</button>
+                            <button type="button" class="btn btn-sm btn-outline-primary" id="addDynamicFieldBtn"><i class="bi bi-plus-lg me-1"></i>Custom Field</button>
+                        </div>
+                    </div>
+                    <div id="dynamicFieldsContainer" class="vstack gap-2"></div>
+                </div>
+            </form>
+        </section>
+
         <!-- TAB: SETTINGS & RBAC -->
         <section class="admin-tab d-none" id="tab-settings">
             <div class="row g-4">
@@ -388,80 +499,6 @@ if ($basePath === '.' || $basePath === '/') {
                 </div>
             </div>
         </section>
-    </div>
-</div>
-
-<!-- Dynamic Campaign Builder Modal -->
-<div class="modal fade" id="campaignModal" tabindex="-1">
-    <div class="modal-dialog modal-xl modal-dialog-scrollable">
-        <form id="campaignForm" class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title fw-bold" id="campaignModalTitle">Campaign Builder</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-            </div>
-            <div class="modal-body">
-                    <input type="hidden" id="campId" value="0">
-                    <div class="row g-3 mb-3">
-                        <div class="col-md-5"><label class="form-label small fw-semibold">Campaign Name *</label><input class="form-control form-control-sm" id="campTitle" required></div>
-                        <div class="col-md-3"><label class="form-label small fw-semibold">Category</label><input class="form-control form-control-sm" id="campCategory" value="Finance"></div>
-                        <div class="col-md-2"><label class="form-label small fw-semibold">Commission</label><input type="number" step="0.01" class="form-control form-control-sm" id="campCommission" value="150"></div>
-                        <div class="col-md-2">
-                            <label class="form-label small fw-semibold">Status</label>
-                            <select class="form-select form-select-sm" id="campStatus">
-                                <option value="draft">Draft</option>
-                                <option value="published">Published</option>
-                                <option value="paused">Paused</option>
-                                <option value="closed">Closed</option>
-                            </select>
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label small fw-semibold">Campaign Visibility</label>
-                            <select class="form-select form-select-sm" id="campVisibility">
-                                <option value="public">Public (All Agents)</option>
-                                <option value="need_approval">Need Approval (Agents Apply)</option>
-                                <option value="private">Private (Selected Agents Only)</option>
-                            </select>
-                        </div>
-                        <div class="col-md-3"><label class="form-label small fw-semibold">Logo URL</label><input type="url" class="form-control form-control-sm" id="campLogoUrl"></div>
-                        <div class="col-md-3">
-                            <label class="form-label small fw-semibold">Duplicate Mobile Rule</label>
-                            <select class="form-select form-select-sm" id="campDupScope">
-                                <option value="campaign">Unique per Campaign</option>
-                                <option value="global">Unique Globally</option>
-                                <option value="none">Allow Duplicates</option>
-                            </select>
-                        </div>
-                        <div class="col-md-1"><label class="form-label small fw-semibold">Priority</label><input type="number" min="1" max="10" class="form-control form-control-sm" id="campPriorityWeight" value="1"></div>
-                        <div class="col-md-2"><label class="form-label small fw-semibold">Lock TTL (sec)</label><input type="number" class="form-control form-control-sm" id="campLockTtl" value="300"></div>
-                        <div class="col-12"><label class="form-label small fw-semibold">Description</label><textarea class="form-control form-control-sm" id="campDescription" rows="2"></textarea></div>
-                        <div class="col-md-3"><label class="form-label small fw-semibold">Start Date</label><input type="datetime-local" class="form-control form-control-sm" id="campStartsAt"></div>
-                        <div class="col-md-3"><label class="form-label small fw-semibold">End Date</label><input type="datetime-local" class="form-control form-control-sm" id="campEndsAt"></div>
-                        <div class="col-md-3"><label class="form-label small fw-semibold">Provider Code</label><input class="form-control form-control-sm" id="campProviderCode" placeholder="e.g. bank_ekyc"></div>
-                        <div class="col-md-3 d-flex flex-column justify-content-end gap-1">
-                            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="campReqApproval" checked><label class="form-check-label small" for="campReqApproval">Admin Approval</label></div>
-                            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="campProviderOtp"><label class="form-check-label small" for="campProviderOtp">Provider OTP Flow</label></div>
-                        </div>
-                        <div class="col-md-6">
-                            <label class="form-label small fw-semibold">Assigned Managers (leave empty for all managers)</label>
-                            <select class="form-select form-select-sm" id="campManagersSelect" multiple size="3"></select>
-                        </div>
-                        <div class="col-md-6">
-                            <label class="form-label small fw-semibold">Approved Field Agents (for Private / Pre-approved)</label>
-                            <select class="form-select form-select-sm" id="campAgentsSelect" multiple size="3"></select>
-                        </div>
-                    </div>
-
-                    <div class="d-flex justify-content-between align-items-center border-top pt-3 mb-2">
-                        <h6 class="fw-bold mb-0">Dynamic Form &amp; Document Fields</h6>
-                        <button type="button" class="btn btn-sm btn-outline-primary" id="addDynamicFieldBtn"><i class="bi bi-plus-lg me-1"></i>Add Field</button>
-                    </div>
-                    <div id="dynamicFieldsContainer" class="vstack gap-2"></div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-sm btn-gradient-primary">Save Campaign</button>
-                </div>
-        </form>
     </div>
 </div>
 

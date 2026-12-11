@@ -24,8 +24,14 @@ class FormEngine
         }, $rows);
     }
 
-    public static function validateSubmission(array $campaign, array $formValues, array $uploadedFiles = [], array $base64Docs = []): array
-    {
+    public static function validateSubmission(
+        array $campaign,
+        array $formValues,
+        array $uploadedFiles = [],
+        array $base64Docs = [],
+        bool $isDraft = false,
+        array $existingDocKeys = []
+    ): array {
         $fields = $campaign['fields'] ?? self::getCampaignFields((int) $campaign['id']);
         $cleanData = [];
         $documentsToStore = [];
@@ -34,8 +40,9 @@ class FormEngine
             $key = $field['field_key'];
             $label = $field['label'];
             $type = $field['field_type'];
-            $required = !empty($field['is_required']);
+            $required = !$isDraft && !empty($field['is_required']);
             $rules = $field['validation_rules'] ?? [];
+            $preset = strtolower((string) ($rules['preset'] ?? ''));
 
             if (!Validator::isSafeFieldKey($key)) {
                 Response::error("Prohibited field key '{$key}'.", 422);
@@ -50,8 +57,9 @@ class FormEngine
                 }
                 $hasMultipart = $multipartFile !== null;
                 $hasBase64 = !empty($base64Docs[$key]['data']);
+                $hasExisting = in_array($key, $existingDocKeys, true);
 
-                if ($required && !$hasMultipart && !$hasBase64) {
+                if ($required && !$hasMultipart && !$hasBase64 && !$hasExisting) {
                     Response::error("Document '{$label}' is required.", 422);
                 }
 
@@ -68,6 +76,8 @@ class FormEngine
                     $stored['field_key'] = $key;
                     $documentsToStore[] = $stored;
                     $cleanData[$key] = $stored['original_name'];
+                } elseif ($hasExisting && isset($formValues[$key])) {
+                    $cleanData[$key] = Validator::cleanString((string) $formValues[$key], 255);
                 }
                 continue;
             }
@@ -79,6 +89,30 @@ class FormEngine
             if ($val === '') {
                 $cleanData[$key] = '';
                 continue;
+            }
+
+            if ($preset === 'aadhaar') {
+                $digits = preg_replace('/\s+/', '', $val) ?? '';
+                if (!preg_match('/^\d{12}$/', $digits)) {
+                    Response::error("'{$label}' must be a valid 12-digit Aadhaar number.", 422);
+                }
+                $val = $digits;
+            } elseif ($preset === 'pan') {
+                $pan = strtoupper(preg_replace('/\s+/', '', $val) ?? '');
+                if (!preg_match('/^[A-Z]{5}[0-9]{4}[A-Z]$/', $pan)) {
+                    Response::error("'{$label}' must match valid PAN format (e.g., ABCDE1234F).", 422);
+                }
+                $val = $pan;
+            } elseif ($preset === 'name') {
+                if (!preg_match('/^[A-Za-z][A-Za-z\s.\'-]{1,100}$/u', $val)) {
+                    Response::error("'{$label}' must contain valid alphabetic name characters.", 422);
+                }
+            } elseif ($preset === 'mobile') {
+                $digits = preg_replace('/\D+/', '', $val) ?? '';
+                if (!preg_match('/^\d{10}$/', $digits)) {
+                    Response::error("'{$label}' must be a valid 10-digit mobile number.", 422);
+                }
+                $val = $digits;
             }
 
             switch ($type) {

@@ -58,7 +58,7 @@ class ProcessingEngine
         }
 
         $sql = 'SELECT a.id, a.app_uid, a.campaign_id, a.agent_id, a.assigned_manager_id,
-                       a.customer_name, a.customer_mobile, a.customer_email, a.status,
+                       a.customer_name, a.customer_mobile, a.customer_email, a.form_data_json, a.status,
                        a.queue_number, a.priority, a.lock_version, a.assigned_at,
                        a.lock_expires_at, a.provider_ref, a.verification_status,
                        a.commission_snapshot, a.submitted_at, a.completed_at, a.approved_at, a.created_at,
@@ -75,8 +75,28 @@ class ProcessingEngine
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
         $rows = $stmt->fetchAll();
+
+        $docsByApp = [];
+        if ($rows !== []) {
+            $appIds = array_map(static fn($r): int => (int) $r['id'], $rows);
+            $ph = implode(',', array_fill(0, count($appIds), '?'));
+            $dStmt = $pdo->prepare(
+                "SELECT id, application_id, field_key, original_name, mime_type, file_size, created_at
+                 FROM application_documents WHERE application_id IN ({$ph}) ORDER BY id ASC"
+            );
+            $dStmt->execute($appIds);
+            foreach ($dStmt->fetchAll() as $doc) {
+                $doc['id'] = (int) $doc['id'];
+                $aid = (int) $doc['application_id'];
+                $doc['application_id'] = $aid;
+                $doc['file_size'] = (int) $doc['file_size'];
+                $docsByApp[$aid][] = $doc;
+            }
+        }
+
         foreach ($rows as &$r) {
-            $r['id'] = (int) $r['id'];
+            $aid = (int) $r['id'];
+            $r['id'] = $aid;
             $r['campaign_id'] = (int) $r['campaign_id'];
             $r['agent_id'] = (int) $r['agent_id'];
             $r['assigned_manager_id'] = $r['assigned_manager_id'] !== null ? (int) $r['assigned_manager_id'] : null;
@@ -87,6 +107,9 @@ class ProcessingEngine
             $r['commission_snapshot'] = (float) ($r['commission_snapshot'] ?? 0);
             $r['provider_otp_enabled'] = !empty($r['provider_otp_enabled']);
             $r['requires_admin_approval'] = !empty($r['requires_admin_approval']);
+            $r['form_data'] = json_decode((string) ($r['form_data_json'] ?? '{}'), true) ?: [];
+            $r['documents'] = $docsByApp[$aid] ?? [];
+            unset($r['form_data_json']);
         }
         return $rows;
     }

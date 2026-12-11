@@ -35,6 +35,8 @@ class AgentStore extends ChangeNotifier {
   String _lastSyncToken = '';
   String? pendingDeepLink;
   void Function(String deepLink)? onDeepLinkRequested;
+  Map<String, dynamic>? activeLiveBanner;
+  final Set<int> _seenBannerNotifIds = {};
 
   AgentStore({bool previewMode = false, SecureTokenStore? tokenStoreOverride})
       : apiClient = ApiClient(),
@@ -42,7 +44,22 @@ class AgentStore extends ChangeNotifier {
     repository = AgentRepository(apiClient: apiClient, previewMode: previewMode);
     FcmService.instance.onTokenRegistered = (token) => syncDeviceToken(token);
     FcmService.instance.onForegroundMessage = () => refreshAll(silent: true);
+    FcmService.instance.onLiveBannerEvent = (data) {
+      activeLiveBanner = data;
+      notifyListeners();
+    };
     FcmService.instance.onDeepLink = (dl) => dispatchDeepLink(dl);
+  }
+
+  void dismissLiveBanner() {
+    activeLiveBanner = null;
+    notifyListeners();
+  }
+
+  void triggerLiveBanner(Map<String, dynamic> data) {
+    activeLiveBanner = data;
+    FcmService.instance.playAlertBell();
+    notifyListeners();
   }
 
   void dispatchDeepLink(String deepLink) {
@@ -58,6 +75,8 @@ class AgentStore extends ChangeNotifier {
   String get baseUrl => apiClient.baseUrl;
 
   int get unreadNotificationCount => notifications.where((n) => !n.isRead).length;
+  List<ApplicationRecord> get draftApplications =>
+      applications.where((a) => a.status == 'Draft').toList();
   List<ApplicationRecord> get queuedAndActiveApplications => applications
       .where((a) => const [
             'Submitted',
@@ -92,9 +111,12 @@ class AgentStore extends ChangeNotifier {
         role: 'field_agent',
         status: 'active',
       );
-      await refreshAll();
-      await syncDeviceToken();
+      initialized = true;
+      notifyListeners();
+      unawaited(refreshAll());
+      unawaited(syncDeviceToken());
       startPolling();
+      return;
     }
     initialized = true;
     notifyListeners();
@@ -210,7 +232,27 @@ class AgentStore extends ChangeNotifier {
       transactions = wRes.$2;
       withdrawals = wRes.$3;
     }
-    if (nRes != null) notifications = nRes;
+    if (nRes != null) {
+      notifications = nRes;
+      // Show Uber-style bottom alert for newly arrived unread campaign launch/approval
+      for (final n in notifications) {
+        if (!n.isRead &&
+            (n.eventType == 'campaign_published' || n.eventType == 'campaign_access_approved') &&
+            !_seenBannerNotifIds.contains(n.id)) {
+          _seenBannerNotifIds.add(n.id);
+          if (activeLiveBanner == null && n.deepLink != null && n.deepLink!.isNotEmpty) {
+            activeLiveBanner = {
+              'title': n.title,
+              'body': n.body,
+              'deep_link': n.deepLink!,
+              'event_type': n.eventType,
+            };
+            FcmService.instance.playAlertBell();
+          }
+          break;
+        }
+      }
+    }
 
     errorMessage = firstError;
     _updateAdaptiveInterval();
@@ -279,6 +321,7 @@ class AgentStore extends ChangeNotifier {
     required String customerMobile,
     String? customerEmail,
     required Map<String, String> formData,
+    bool saveAsDraft = false,
     Map<String, String> filePaths = const {},
     Map<String, Map<String, String>> documentsBase64 = const {},
   }) async {
@@ -288,11 +331,19 @@ class AgentStore extends ChangeNotifier {
       customerMobile: customerMobile,
       customerEmail: customerEmail,
       formData: formData,
+      saveAsDraft: saveAsDraft,
       filePaths: filePaths,
       documentsBase64: documentsBase64,
     );
     _lastSyncToken = '';
-    await refreshAll(silent: true);
+    unawaited(refreshAll(silent: true));
+    return rec;
+  }
+
+  Future<ApplicationRecord> launchDraftApplication(int appId) async {
+    final rec = await repository.launchDraftApplication(appId);
+    _lastSyncToken = '';
+    unawaited(refreshAll(silent: true));
     return rec;
   }
 

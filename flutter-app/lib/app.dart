@@ -220,28 +220,53 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
               return LayoutBuilder(
                 builder: (context, constraints) {
                   final wide = constraints.maxWidth >= 720;
+                  final banner = _store.activeLiveBanner;
                   return GlassScaffold(
                     body: SafeArea(
-                      child: wide
-                          ? Row(
-                              children: [
-                                NavigationRail(
-                                  selectedIndex: _tabIndex,
-                                  onDestinationSelected: (i) => setState(() => _tabIndex = i),
-                                  labelType: NavigationRailLabelType.all,
-                                  backgroundColor: Colors.white.withValues(alpha: 0.75),
-                                  destinations: const [
-                                    NavigationRailDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded), label: Text('Home')),
-                                    NavigationRailDestination(icon: Icon(Icons.campaign_outlined), selectedIcon: Icon(Icons.campaign_rounded), label: Text('Campaigns')),
-                                    NavigationRailDestination(icon: Icon(Icons.layers_outlined), selectedIcon: Icon(Icons.layers_rounded), label: Text('Queue')),
-                                    NavigationRailDestination(icon: Icon(Icons.account_balance_wallet_outlined), selectedIcon: Icon(Icons.account_balance_wallet_rounded), label: Text('Wallet')),
-                                    NavigationRailDestination(icon: Icon(Icons.person_outline_rounded), selectedIcon: Icon(Icons.person_rounded), label: Text('Profile')),
+                      child: Stack(
+                        children: [
+                          wide
+                              ? Row(
+                                  children: [
+                                    NavigationRail(
+                                      selectedIndex: _tabIndex,
+                                      onDestinationSelected: (i) => setState(() => _tabIndex = i),
+                                      labelType: NavigationRailLabelType.all,
+                                      backgroundColor: Colors.white.withValues(alpha: 0.75),
+                                      destinations: const [
+                                        NavigationRailDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded), label: Text('Home')),
+                                        NavigationRailDestination(icon: Icon(Icons.campaign_outlined), selectedIcon: Icon(Icons.campaign_rounded), label: Text('Campaigns')),
+                                        NavigationRailDestination(icon: Icon(Icons.layers_outlined), selectedIcon: Icon(Icons.layers_rounded), label: Text('Queue')),
+                                        NavigationRailDestination(icon: Icon(Icons.account_balance_wallet_outlined), selectedIcon: Icon(Icons.account_balance_wallet_rounded), label: Text('Wallet')),
+                                        NavigationRailDestination(icon: Icon(Icons.person_outline_rounded), selectedIcon: Icon(Icons.person_rounded), label: Text('Profile')),
+                                      ],
+                                    ),
+                                    Expanded(child: IndexedStack(index: _tabIndex, children: screens)),
                                   ],
-                                ),
-                                Expanded(child: IndexedStack(index: _tabIndex, children: screens)),
-                              ],
-                            )
-                          : IndexedStack(index: _tabIndex, children: screens),
+                                )
+                              : IndexedStack(index: _tabIndex, children: screens),
+                          if (banner != null)
+                            Positioned(
+                              left: 12,
+                              right: 12,
+                              bottom: 10,
+                              child: _UberLiveBannerCard(
+                                title: (banner['title'] ?? 'Campaign Live Now').toString(),
+                                body: (banner['body'] ?? '').toString(),
+                                onAccept: () {
+                                  final link = (banner['deep_link'] ?? '').toString();
+                                  _store.dismissLiveBanner();
+                                  if (link.isNotEmpty) {
+                                    _handleDeepLink(link);
+                                  } else {
+                                    setState(() => _tabIndex = 1);
+                                  }
+                                },
+                                onSkip: () => _store.dismissLiveBanner(),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                     bottomNavigationBar: wide
                         ? null
@@ -263,6 +288,108 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
           ),
         );
       },
+    );
+  }
+}
+
+class _UberLiveBannerCard extends StatelessWidget {
+  final String title;
+  final String body;
+  final VoidCallback onAccept;
+  final VoidCallback onSkip;
+
+  const _UberLiveBannerCard({
+    required this.title,
+    required this.body,
+    required this.onAccept,
+    required this.onSkip,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      elevation: 14,
+      borderRadius: BorderRadius.circular(20),
+      color: const Color(0xFF0F172A),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.emerald,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.notifications_active_rounded, size: 13, color: Colors.white),
+                      SizedBox(width: 5),
+                      Text(
+                        'LIVE NOW',
+                        style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14.5),
+                  ),
+                ),
+              ],
+            ),
+            if (body.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                body,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 12.5),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: onSkip,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white70,
+                      side: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    child: const Text('Skip'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: FilledButton.icon(
+                    onPressed: onAccept,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.emerald,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    icon: const Icon(Icons.bolt_rounded, size: 18),
+                    label: const Text('Accept & Start', style: TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

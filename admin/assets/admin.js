@@ -11,7 +11,6 @@ $(function () {
     let cachedManagers = [];
     let cachedAgents = [];
 
-    const campaignModal = new bootstrap.Modal('#campaignModal');
     const userModal = new bootstrap.Modal('#userModal');
     const appModal = new bootstrap.Modal('#appDetailModal');
     const assignModal = new bootstrap.Modal('#assignModal');
@@ -262,12 +261,15 @@ $(function () {
     function addFieldRow(f) {
         const field = f || { field_key: '', label: '', field_type: 'text', is_required: true, options: [], validation_rules: {} };
         const optsText = (field.options || []).join(', ');
-        const minLen = field.validation_rules?.min_length ?? '';
-        const maxLen = field.validation_rules?.max_length ?? '';
+        const rules = field.validation_rules || {};
+        const minLen = rules.min_length ?? '';
+        const maxLen = rules.max_length ?? '';
+        const preset = rules.preset || 'none';
+        const uploadSrc = rules.upload_source || 'both';
         const html = `
             <div class="p-2 rounded border bg-light dyn-field-row">
                 <div class="row g-2 align-items-center">
-                    <div class="col-md-3"><input class="form-control form-control-sm f-label" placeholder="Field Label" value="${PF.esc(field.label)}" required></div>
+                    <div class="col-md-2"><input class="form-control form-control-sm f-label" placeholder="Field Label" value="${PF.esc(field.label)}" required></div>
                     <div class="col-md-2"><input class="form-control form-control-sm f-key mono" placeholder="field_key" value="${PF.esc(field.field_key)}"></div>
                     <div class="col-md-2">
                         <select class="form-select form-select-sm f-type">
@@ -279,9 +281,27 @@ $(function () {
                             <option value="file" ${field.field_type === 'file' ? 'selected' : ''}>File Upload</option>
                         </select>
                     </div>
-                    <div class="col-md-2"><input class="form-control form-control-sm f-opts" placeholder="Dropdown opts" value="${PF.esc(optsText)}"></div>
-                    <div class="col-md-1"><input type="number" class="form-control form-control-sm f-min" placeholder="Min" value="${PF.esc(minLen)}"></div>
-                    <div class="col-md-1"><input type="number" class="form-control form-control-sm f-max" placeholder="Max" value="${PF.esc(maxLen)}"></div>
+                    <div class="col-md-2">
+                        <select class="form-select form-select-sm f-preset" title="Validation Preset">
+                            <option value="none" ${preset === 'none' ? 'selected' : ''}>Standard Format</option>
+                            <option value="aadhaar" ${preset === 'aadhaar' ? 'selected' : ''}>Aadhaar (12 Digits)</option>
+                            <option value="pan" ${preset === 'pan' ? 'selected' : ''}>PAN (ABCDE1234F)</option>
+                            <option value="name" ${preset === 'name' ? 'selected' : ''}>Person Name Only</option>
+                            <option value="mobile" ${preset === 'mobile' ? 'selected' : ''}>Mobile (10 Digits)</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <select class="form-select form-select-sm f-upload-src ${field.field_type === 'file' ? '' : 'd-none'}" title="Upload Source">
+                            <option value="both" ${uploadSrc === 'both' ? 'selected' : ''}>Camera &amp; Gallery</option>
+                            <option value="camera" ${uploadSrc === 'camera' ? 'selected' : ''}>Camera Only</option>
+                            <option value="gallery" ${uploadSrc === 'gallery' ? 'selected' : ''}>Gallery Only</option>
+                        </select>
+                        <input class="form-control form-control-sm f-opts ${field.field_type === 'file' ? 'd-none' : ''}" placeholder="Dropdown opts (comma)" value="${PF.esc(optsText)}">
+                    </div>
+                    <div class="col-md-1 d-flex gap-1">
+                        <input type="number" class="form-control form-control-sm f-min" placeholder="Min" value="${PF.esc(minLen)}">
+                        <input type="number" class="form-control form-control-sm f-max" placeholder="Max" value="${PF.esc(maxLen)}">
+                    </div>
                     <div class="col-md-1 d-flex align-items-center justify-content-between">
                         <input type="checkbox" class="form-check-input f-req" title="Required" ${field.is_required ? 'checked' : ''}>
                         <button type="button" class="btn btn-sm btn-outline-danger btn-rem-field"><i class="bi bi-x"></i></button>
@@ -290,6 +310,13 @@ $(function () {
             </div>`;
         $('#dynamicFieldsContainer').append(html);
     }
+
+    $(document).on('change', '.f-type', function () {
+        const $r = $(this).closest('.dyn-field-row');
+        const isFile = $(this).val() === 'file';
+        $r.find('.f-upload-src').toggleClass('d-none', !isFile);
+        $r.find('.f-opts').toggleClass('d-none', isFile);
+    });
 
     function populateManagerSelect(selectedIds) {
         const $sel = $('#campManagersSelect').empty();
@@ -307,29 +334,49 @@ $(function () {
         });
     }
 
+    function showCampaignBuilderPage(title) {
+        currentTab = 'campaign-builder';
+        $('#adminNav a').removeClass('active');
+        $('#adminNav a[data-tab="campaigns"]').addClass('active');
+        $('.admin-tab').addClass('d-none');
+        $('#tab-campaign-builder').removeClass('d-none');
+        $('#pageHeading').text(title);
+        $('#campaignBuilderTitle').text(title);
+    }
+
+    $('#backToCampaignsBtn').on('click', () => switchTab('campaigns'));
+
     $('#newCampaignBtn').on('click', function () {
-        $('#campaignModalTitle').text('Create Campaign');
         $('#campaignForm')[0].reset();
         $('#campId').val(0);
         $('#campStatus').val('published');
         $('#campVisibility').val('public');
         $('#campReqApproval').prop('checked', true);
+        $('#campEnforceName').prop('checked', true);
+        $('#campEnforceMobile').prop('checked', true);
+        $('#campShowEmail').prop('checked', true);
+        $('#campRequireEmail').prop('checked', false);
+        $('#campSubmitLabel').val('Submit to Queue');
         $('#dynamicFieldsContainer').empty();
-        addFieldRow({ label: 'PAN / ID Number', field_key: 'id_number', field_type: 'text', is_required: true });
-        addFieldRow({ label: 'ID Document Photo', field_key: 'id_document', field_type: 'file', is_required: true });
+        addFieldRow({ label: 'PAN Card', field_key: 'pan_number', field_type: 'text', is_required: true, validation_rules: { preset: 'pan' } });
+        addFieldRow({ label: 'ID Document Photo', field_key: 'id_document', field_type: 'file', is_required: true, validation_rules: { upload_source: 'both' } });
         populateManagerSelect([]);
         populateAgentSelect([]);
-        campaignModal.show();
+        showCampaignBuilderPage('Create Campaign');
     });
 
     $('#addDynamicFieldBtn').on('click', () => addFieldRow(null));
+    $('#presetAadhaarBtn').on('click', () => addFieldRow({ label: 'Aadhaar Number', field_key: 'aadhaar_number', field_type: 'number', is_required: true, validation_rules: { preset: 'aadhaar' } }));
+    $('#presetPanBtn').on('click', () => addFieldRow({ label: 'PAN Number', field_key: 'pan_number', field_type: 'text', is_required: true, validation_rules: { preset: 'pan' } }));
+    $('#presetPhotoBtn').on('click', () => addFieldRow({ label: 'Document Photo', field_key: 'doc_photo', field_type: 'file', is_required: true, validation_rules: { upload_source: 'camera' } }));
     $(document).on('click', '.btn-rem-field', function () { $(this).closest('.dyn-field-row').remove(); });
 
     $(document).on('click', '.btn-edit-camp', function () {
         const id = $(this).data('id');
         PF.api('GET', 'campaigns/' + id).done(res => {
             const c = res.campaign;
-            $('#campaignModalTitle').text('Edit Campaign');
+            const s = c.settings || {};
+            const core = s.core_fields || {};
             $('#campId').val(c.id);
             $('#campTitle').val(c.title);
             $('#campCategory').val(c.category);
@@ -346,11 +393,23 @@ $(function () {
             $('#campProviderCode').val(c.provider_code || '');
             $('#campReqApproval').prop('checked', Boolean(c.requires_admin_approval));
             $('#campProviderOtp').prop('checked', Boolean(c.provider_otp_enabled));
+
+            $('#campBrandBadge').val(s.branding_badge || '');
+            $('#campBrandSubtitle').val(s.branding_subtitle || '');
+            $('#campSubmitLabel').val(s.submit_button_label || 'Submit to Queue');
+            $('#campCoreNameLabel').val(core.name_label || 'Customer Name');
+            $('#campEnforceName').prop('checked', core.enforce_name_format !== false);
+            $('#campCoreMobileLabel').val(core.mobile_label || 'Customer Mobile');
+            $('#campEnforceMobile').prop('checked', core.enforce_indian_mobile !== false);
+            $('#campCoreEmailLabel').val(core.email_label || 'Customer Email');
+            $('#campShowEmail').prop('checked', core.show_email !== false);
+            $('#campRequireEmail').prop('checked', Boolean(core.require_email));
+
             $('#dynamicFieldsContainer').empty();
             (c.fields || []).forEach(f => addFieldRow(f));
             populateManagerSelect((c.assigned_managers || []).map(m => Number(m.manager_id)));
             populateAgentSelect((c.approved_agents || []).map(a => Number(a.agent_id)));
-            campaignModal.show();
+            showCampaignBuilderPage('Edit Campaign: ' + c.title);
         });
     });
 
@@ -359,15 +418,20 @@ $(function () {
         const fields = [];
         $('.dyn-field-row').each(function (idx) {
             const $r = $(this);
+            const fType = $r.find('.f-type').val();
             const min = $r.find('.f-min').val();
             const max = $r.find('.f-max').val();
+            const preset = $r.find('.f-preset').val();
+            const uploadSrc = $r.find('.f-upload-src').val();
             const rules = {};
             if (min !== '') rules.min_length = Number(min);
             if (max !== '') rules.max_length = Number(max);
+            if (preset && preset !== 'none') rules.preset = preset;
+            if (fType === 'file') rules.upload_source = uploadSrc || 'both';
             fields.push({
                 label: $r.find('.f-label').val().trim(),
                 field_key: $r.find('.f-key').val().trim(),
-                field_type: $r.find('.f-type').val(),
+                field_type: fType,
                 options: $r.find('.f-opts').val().split(',').map(s => s.trim()).filter(Boolean),
                 validation_rules: rules,
                 is_required: $r.find('.f-req').is(':checked'),
@@ -394,13 +458,26 @@ $(function () {
             provider_otp_enabled: $('#campProviderOtp').is(':checked'),
             manager_ids: ($('#campManagersSelect').val() || []).map(Number),
             approved_agent_ids: ($('#campAgentsSelect').val() || []).map(Number),
+            settings: {
+                branding_badge: $('#campBrandBadge').val().trim(),
+                branding_subtitle: $('#campBrandSubtitle').val().trim(),
+                submit_button_label: $('#campSubmitLabel').val().trim() || 'Submit to Queue',
+                core_fields: {
+                    name_label: $('#campCoreNameLabel').val().trim() || 'Customer Name',
+                    enforce_name_format: $('#campEnforceName').is(':checked'),
+                    mobile_label: $('#campCoreMobileLabel').val().trim() || 'Customer Mobile',
+                    enforce_indian_mobile: $('#campEnforceMobile').is(':checked'),
+                    email_label: $('#campCoreEmailLabel').val().trim() || 'Customer Email',
+                    show_email: $('#campShowEmail').is(':checked'),
+                    require_email: $('#campRequireEmail').is(':checked')
+                }
+            },
             fields
         };
 
         PF.api('POST', 'campaigns', payload).done(() => {
-            campaignModal.hide();
             PF.toast('Campaign saved.');
-            loadCampaigns();
+            switchTab('campaigns');
         }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to save campaign.', 'error'));
     });
 

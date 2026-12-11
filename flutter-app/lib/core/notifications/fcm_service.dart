@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 typedef DeepLinkCallback = void Function(String deepLink);
+typedef LiveBannerCallback = void Function(Map<String, dynamic> data);
 
 @pragma('vm:entry-point')
 Future<void> pulseflowFirebaseBackgroundHandler(RemoteMessage message) async {
@@ -20,20 +22,39 @@ class FcmService {
   static final FcmService instance = FcmService._();
   FcmService._();
 
+  static const MethodChannel _soundChannel = MethodChannel('com.pulseflow.in/alert_sound');
   final FlutterLocalNotificationsPlugin _localNotifications = FlutterLocalNotificationsPlugin();
   bool _initialized = false;
   bool _firebaseAvailable = false;
   String? currentToken;
   DeepLinkCallback? onDeepLink;
+  LiveBannerCallback? onLiveBannerEvent;
   void Function(String token)? onTokenRegistered;
   VoidCallback? onForegroundMessage;
 
-  static const AndroidNotificationChannel _channel = AndroidNotificationChannel(
+  static final AndroidNotificationChannel _uberChannel = AndroidNotificationChannel(
+    'pulseflow_uber_live_v1',
+    'PulseFlow Live Campaign Alerts',
+    description: 'High-priority loud alerts when approved campaigns go live.',
+    importance: Importance.max,
+    sound: const RawResourceAndroidNotificationSound('pulse_bell'),
+    playSound: true,
+    enableVibration: true,
+    vibrationPattern: Int64List.fromList([0, 450, 180, 450, 180, 500]),
+  );
+
+  static const AndroidNotificationChannel _standardChannel = AndroidNotificationChannel(
     'pulseflow_high_priority',
-    'PulseFlow Live Alerts',
-    description: 'Campaign launches, queue assignments, OTP alerts and payouts.',
+    'PulseFlow Queue & Wallet Updates',
+    description: 'Queue positions, chat messages, OTP verification alerts and payouts.',
     importance: Importance.high,
   );
+
+  Future<void> playAlertBell() async {
+    try {
+      await _soundChannel.invokeMethod('playBell');
+    } catch (_) {}
+  }
 
   Future<void> init({bool enableNetwork = true}) async {
     if (_initialized || !enableNetwork) return;
@@ -59,7 +80,8 @@ class FcmService {
 
       final androidPlugin = _localNotifications
           .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-      await androidPlugin?.createNotificationChannel(_channel);
+      await androidPlugin?.createNotificationChannel(_uberChannel);
+      await androidPlugin?.createNotificationChannel(_standardChannel);
     } catch (_) {}
 
     try {
@@ -90,8 +112,20 @@ class FcmService {
       });
 
       FirebaseMessaging.onMessage.listen((msg) {
+        final ev = msg.data['event_type']?.toString() ?? '';
+        final isLiveAlert = ev == 'campaign_published' || ev == 'campaign_access_approved';
+        if (isLiveAlert) {
+          playAlertBell();
+          onLiveBannerEvent?.call({
+            'title': msg.notification?.title ?? msg.data['title']?.toString() ?? 'Campaign Live Now',
+            'body': msg.notification?.body ?? msg.data['body']?.toString() ?? '',
+            'deep_link': msg.data['deep_link']?.toString() ?? '',
+            'entity_id': msg.data['entity_id']?.toString() ?? '',
+            'event_type': ev,
+          });
+        }
         onForegroundMessage?.call();
-        _showForegroundLocalNotification(msg);
+        _showForegroundLocalNotification(msg, isLiveAlert: isLiveAlert);
       });
 
       FirebaseMessaging.onMessageOpenedApp.listen(_handleMessageTap);
@@ -101,7 +135,6 @@ class FcmService {
         _handleMessageTap(initialMsg);
       }
     } catch (e) {
-      // Safe fallback when google-services.json is not yet configured or offline
       _firebaseAvailable = false;
       debugPrint('[PulseFlow FCM] Deferred initialization: $e');
     }
@@ -126,9 +159,10 @@ class FcmService {
     }
   }
 
-  Future<void> _showForegroundLocalNotification(RemoteMessage msg) async {
+  Future<void> _showForegroundLocalNotification(RemoteMessage msg, {bool isLiveAlert = false}) async {
     final title = msg.notification?.title ?? msg.data['title']?.toString() ?? 'PulseFlow Update';
     final body = msg.notification?.body ?? msg.data['body']?.toString() ?? '';
+    final ch = isLiveAlert ? _uberChannel : _standardChannel;
     try {
       await _localNotifications.show(
         msg.hashCode,
@@ -136,11 +170,18 @@ class FcmService {
         body,
         NotificationDetails(
           android: AndroidNotificationDetails(
-            _channel.id,
-            _channel.name,
-            channelDescription: _channel.description,
-            importance: Importance.high,
-            priority: Priority.high,
+            ch.id,
+            ch.name,
+            channelDescription: ch.description,
+            importance: isLiveAlert ? Importance.max : Importance.high,
+            priority: isLiveAlert ? Priority.max : Priority.high,
+            fullScreenIntent: isLiveAlert,
+            sound: isLiveAlert ? const RawResourceAndroidNotificationSound('pulse_bell') : null,
+            actions: isLiveAlert
+                ? const [
+                    AndroidNotificationAction('accept_live', 'Accept & Open Form', showsUserInterface: true),
+                  ]
+                : null,
           ),
         ),
         payload: jsonEncode(msg.data),

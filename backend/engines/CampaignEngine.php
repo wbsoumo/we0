@@ -15,9 +15,7 @@ class CampaignEngine
             $joinExtra = ' LEFT JOIN campaign_agent_access caa ON caa.campaign_id = c.id AND caa.agent_id = ?';
             $params[] = (int) $user['id'];
             $selectExtra = ', caa.status AS raw_access_status';
-            $where .= ' AND c.status = "published"
-                        AND (c.starts_at IS NULL OR c.starts_at <= NOW())
-                        AND (c.ends_at IS NULL OR c.ends_at >= NOW())
+            $where .= ' AND c.status IN ("published", "draft", "paused")
                         AND (
                             c.visibility IN ("public", "need_approval")
                             OR (c.visibility = "private" AND caa.status = "approved")
@@ -58,6 +56,10 @@ class CampaignEngine
             $row['settings'] = json_decode((string) ($row['settings_json'] ?? '{}'), true) ?: [];
             $row['fields'] = FormEngine::getCampaignFields((int) $row['id']);
             $row['assigned_managers'] = self::getCampaignManagers((int) $row['id']);
+            $nowTs = time();
+            $startsOk = empty($row['starts_at']) || strtotime((string) $row['starts_at']) <= $nowTs;
+            $endsOk = empty($row['ends_at']) || strtotime((string) $row['ends_at']) >= $nowTs;
+            $row['is_live'] = ($row['status'] === 'published' && $startsOk && $endsOk);
             if ($onlyLive || $user['role_slug'] === 'field_agent') {
                 $rawAcc = $row['raw_access_status'] ?? null;
                 $row['agent_access_status'] = $row['visibility'] === 'public'
@@ -90,6 +92,11 @@ class CampaignEngine
         $row['fields'] = FormEngine::getCampaignFields($campaignId);
         $row['assigned_managers'] = self::getCampaignManagers($campaignId);
         $row['approved_agents'] = self::getCampaignApprovedAgents($campaignId);
+
+        $nowTs = time();
+        $startsOk = empty($row['starts_at']) || strtotime((string) $row['starts_at']) <= $nowTs;
+        $endsOk = empty($row['ends_at']) || strtotime((string) $row['ends_at']) >= $nowTs;
+        $row['is_live'] = ($row['status'] === 'published' && $startsOk && $endsOk);
 
         if ($user !== null && $user['role_slug'] === 'field_agent') {
             if ($row['visibility'] === 'public') {
@@ -367,14 +374,34 @@ class CampaignEngine
         Security::auditLog($actorId, 'campaign.status_' . $newStatus, 'campaign', $campaignId);
 
         if ($newStatus === 'published' && $c['status'] !== 'published') {
-            NotificationEngine::notifyRole(
-                'field_agent',
-                'campaign_published',
-                'Campaign Published: ' . $c['title'],
-                'Earn ' . number_format((float) $c['commission_amount'], 2) . ' per approved application.',
-                'campaign',
-                $campaignId
-            );
+            $full = self::getCampaign($campaignId);
+            $vis = $full['visibility'] ?? 'public';
+            $link = $vis === 'need_approval'
+                ? 'pulseflow://campaign/' . $campaignId
+                : 'pulseflow://campaign/' . $campaignId . '/form';
+            if ($vis === 'private') {
+                foreach ($full['approved_agents'] ?? [] as $ag) {
+                    NotificationEngine::notifyUser(
+                        (int) $ag['agent_id'],
+                        'campaign_published',
+                        'Campaign LIVE Now: ' . $c['title'],
+                        'Earn ' . number_format((float) $c['commission_amount'], 2) . ' per approved application.',
+                        'campaign',
+                        $campaignId,
+                        $link
+                    );
+                }
+            } else {
+                NotificationEngine::notifyRole(
+                    'field_agent',
+                    'campaign_published',
+                    'Campaign LIVE Now: ' . $c['title'],
+                    'Earn ' . number_format((float) $c['commission_amount'], 2) . ' per approved application.',
+                    'campaign',
+                    $campaignId,
+                    $link
+                );
+            }
         } elseif (in_array($newStatus, ['paused', 'closed'], true)) {
             NotificationEngine::notifyRole(
                 'field_agent',

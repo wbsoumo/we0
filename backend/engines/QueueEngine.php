@@ -62,12 +62,15 @@ class QueueEngine
 
     public static function submitApplication(array $agent, int $campaignId, array $input, array $files = []): array
     {
-        $campaign = CampaignEngine::getCampaign($campaignId);
+        $campaign = CampaignEngine::getCampaign($campaignId, $agent);
         if (!$campaign) {
             Response::error('Campaign not found.', 404);
         }
-        if ($campaign['status'] !== 'published') {
-            Response::error('This campaign is not accepting submissions.', 422);
+
+        $saveAsDraft = !empty($input['save_as_draft']) && !in_array((string) $input['save_as_draft'], ['0', 'false'], true);
+
+        if ($campaign['status'] === 'closed') {
+            Response::error('This campaign is closed.', 422);
         }
         if ($agent['role_slug'] === 'field_agent' && ($campaign['visibility'] ?? 'public') !== 'public') {
             $accStmt = Database::pdo()->prepare('SELECT status FROM campaign_agent_access WHERE campaign_id = ? AND agent_id = ? LIMIT 1');
@@ -76,20 +79,38 @@ class QueueEngine
                 Response::error('Admin approval is required before submitting leads to this campaign.', 403);
             }
         }
+
         $now = time();
-        if (!empty($campaign['starts_at']) && strtotime((string) $campaign['starts_at']) > $now) {
-            Response::error('Campaign has not started yet.', 422);
-        }
-        if (!empty($campaign['ends_at']) && strtotime((string) $campaign['ends_at']) < $now) {
-            Response::error('Campaign has ended.', 422);
+        if (!$saveAsDraft) {
+            if ($campaign['status'] !== 'published') {
+                Response::error('Campaign is not live yet. Save customer details as Draft for later.', 422);
+            }
+            if (!empty($campaign['starts_at']) && strtotime((string) $campaign['starts_at']) > $now) {
+                Response::error('Campaign has not started yet. Save as Draft until launch.', 422);
+            }
+            if (!empty($campaign['ends_at']) && strtotime((string) $campaign['ends_at']) < $now) {
+                Response::error('Campaign has ended.', 422);
+            }
         }
 
         $customerName = Validator::cleanString($input['customer_name'] ?? '', 120);
         $customerMobile = Validator::normalizeMobile((string) ($input['customer_mobile'] ?? ''));
-        $customerEmail = Validator::validateEmail($input['customer_email'] ?? null);
+        $rawEmail = trim((string) ($input['customer_email'] ?? ''));
+        $customerEmail = Validator::validateEmail($rawEmail);
 
         if ($customerName === '' || $customerMobile === null) {
             Response::error('Customer name and valid 10-15 digit customer mobile are required.', 422);
+        }
+
+        $coreCfg = $campaign['settings']['core_fields'] ?? [];
+        if (!empty($coreCfg['enforce_name_format']) && !preg_match('/^[A-Za-z][A-Za-z\s.\'-]{1,100}$/u', $customerName)) {
+            Response::error('Customer name must contain alphabetic characters only.', 422);
+        }
+        if (!empty($coreCfg['require_email']) && !$saveAsDraft && $customerEmail === null) {
+            Response::error('A valid Customer Email is required for this campaign.', 422);
+        }
+        if ($rawEmail !== '' && $customerEmail === null) {
+            Response::error('Customer email format is invalid.', 422);
         }
 
         $formValues = $input['form_data'] ?? [];
@@ -101,38 +122,50 @@ class QueueEngine
             $base64Docs = json_decode($base64Docs, true) ?: [];
         }
 
-        $validated = FormEngine::validateSubmission($campaign, is_array($formValues) ? $formValues : [], $files, is_array($base64Docs) ? $base64Docs : []);
+        $validated = FormEngine::validateSubmission(
+            $campaign,
+            is_array($formValues) ? $formValues : [],
+            $files,
+            is_array($base64Docs) ? $base64Docs : [],
+            $saveAsDraft
+        );
         $priority = max(1, min(10, (int) ($input['priority'] ?? $campaign['priority_weight'] ?? 1)));
 
         return Database::transaction(function (PDO $pdo) use (
-            $agent, $campaign, $campaignId, $customerName, $customerMobile, $customerEmail, $validated, $priority
+            $agent, $campaign, $campaignId, $customerName, $customerMobile, $customerEmail, $validated, $priority, $saveAsDraft
         ): array {
-            // Enforce duplicate mobile restrictions atomically
-            $scope = $campaign['duplicate_mobile_scope'];
-            if ($scope === 'campaign') {
-                $dup = $pdo->prepare('SELECT id FROM applications WHERE campaign_id = ? AND customer_mobile = ? AND status != "Rejected" LIMIT 1 FOR UPDATE');
-                $dup->execute([$campaignId, $customerMobile]);
-                if ($dup->fetchColumn() !== false) {
-                    Response::error('Customer mobile number already submitted for this campaign.', 409);
-                }
-            } elseif ($scope === 'global') {
-                $dup = $pdo->prepare('SELECT id FROM applications WHERE customer_mobile = ? AND status != "Rejected" LIMIT 1 FOR UPDATE');
-                $dup->execute([$customerMobile]);
-                if ($dup->fetchColumn() !== false) {
-                    Response::error('Customer mobile number already exists in the platform.', 409);
+            if (!$saveAsDraft) {
+                // Enforce duplicate mobile restrictions atomically against live/completed applications
+                $scope = $campaign['duplicate_mobile_scope'];
+                if ($scope === 'campaign') {
+                    $dup = $pdo->prepare('SELECT id FROM applications WHERE campaign_id = ? AND customer_mobile = ? AND status NOT IN ("Rejected", "Draft") LIMIT 1 FOR UPDATE');
+                    $dup->execute([$campaignId, $customerMobile]);
+                    if ($dup->fetchColumn() !== false) {
+                        Response::error('Customer mobile number already submitted for this campaign.', 409);
+                    }
+                } elseif ($scope === 'global') {
+                    $dup = $pdo->prepare('SELECT id FROM applications WHERE customer_mobile = ? AND status NOT IN ("Rejected", "Draft") LIMIT 1 FOR UPDATE');
+                    $dup->execute([$customerMobile]);
+                    if ($dup->fetchColumn() !== false) {
+                        Response::error('Customer mobile number already exists in the platform.', 409);
+                    }
                 }
             }
 
-            $qStmt = $pdo->prepare('SELECT COALESCE(MAX(queue_number), 0) + 1 FROM applications WHERE campaign_id = ? FOR UPDATE');
-            $qStmt->execute([$campaignId]);
-            $queueNumber = (int) $qStmt->fetchColumn();
+            $queueNumber = null;
+            if (!$saveAsDraft) {
+                $qStmt = $pdo->prepare('SELECT COALESCE(MAX(queue_number), 0) + 1 FROM applications WHERE campaign_id = ? FOR UPDATE');
+                $qStmt->execute([$campaignId]);
+                $queueNumber = (int) $qStmt->fetchColumn();
+            }
 
+            $status = $saveAsDraft ? 'Draft' : 'Queued';
             $appUid = 'APP' . strtoupper(bin2hex(random_bytes(5)));
             $ins = $pdo->prepare(
                 'INSERT INTO applications
                  (app_uid, campaign_id, agent_id, customer_name, customer_mobile, customer_email,
                   form_data_json, status, queue_number, priority, lock_version, commission_snapshot, submitted_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, "Queued", ?, ?, 1, ?, NOW())'
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ' . ($saveAsDraft ? 'NULL' : 'NOW()') . ')'
             );
             $ins->execute([
                 $appUid,
@@ -142,6 +175,7 @@ class QueueEngine
                 $customerMobile,
                 $customerEmail,
                 json_encode($validated['form_data'], JSON_UNESCAPED_UNICODE),
+                $status,
                 $queueNumber,
                 $priority,
                 $campaign['commission_amount'],
@@ -168,17 +202,115 @@ class QueueEngine
 
             $hist = $pdo->prepare(
                 'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
-                 VALUES (?, "Submitted", "Queued", ?, ?)'
+                 VALUES (?, ?, ?, ?, ?)'
             );
-            $hist->execute([$appId, (int) $agent['id'], 'Application submitted and queued at position #' . $queueNumber]);
+            $hist->execute([
+                $appId,
+                $saveAsDraft ? null : 'Submitted',
+                $status,
+                (int) $agent['id'],
+                $saveAsDraft ? 'Lead saved as Draft for later launch' : ('Application submitted and queued at position #' . $queueNumber),
+            ]);
 
-            Security::auditLog((int) $agent['id'], 'application.submitted', 'application', $appId, ['campaign_id' => $campaignId]);
+            Security::auditLog((int) $agent['id'], $saveAsDraft ? 'application.draft_saved' : 'application.submitted', 'application', $appId, ['campaign_id' => $campaignId]);
+
+            if (!$saveAsDraft) {
+                NotificationEngine::notifyRole(
+                    'backend_manager',
+                    'application_submitted',
+                    'New Application Queued: ' . $appUid,
+                    $campaign['title'] . ' • ' . $customerName . ($priority > 1 ? (' (P' . $priority . ')') : ''),
+                    'application',
+                    $appId,
+                    'pulseflow://queue/' . $appId
+                );
+            }
+
+            return ProcessingEngine::getApplicationDetail($appId, $agent);
+        });
+    }
+
+    public static function launchDraftApplication(int $appId, array $agent): array
+    {
+        return Database::transaction(function (PDO $pdo) use ($appId, $agent): array {
+            $stmt = $pdo->prepare('SELECT * FROM applications WHERE id = ? LIMIT 1 FOR UPDATE');
+            $stmt->execute([$appId]);
+            $app = $stmt->fetch();
+            if (!$app) {
+                Response::error('Draft application not found.', 404);
+            }
+            if ((int) $app['agent_id'] !== (int) $agent['id'] && $agent['role_slug'] !== 'super_admin') {
+                Response::error('Access denied.', 403);
+            }
+            if ($app['status'] !== 'Draft') {
+                Response::error('Only Draft leads can be sent to the queue.', 409);
+            }
+
+            $campaignId = (int) $app['campaign_id'];
+            $campaign = CampaignEngine::getCampaign($campaignId, $agent);
+            if (!$campaign || $campaign['status'] !== 'published') {
+                Response::error('Campaign is not live yet. Wait until Admin publishes the campaign.', 422);
+            }
+            $now = time();
+            if (!empty($campaign['starts_at']) && strtotime((string) $campaign['starts_at']) > $now) {
+                Response::error('Campaign has not started yet.', 422);
+            }
+            if (!empty($campaign['ends_at']) && strtotime((string) $campaign['ends_at']) < $now) {
+                Response::error('Campaign has ended.', 422);
+            }
+            if ($agent['role_slug'] === 'field_agent' && ($campaign['visibility'] ?? 'public') !== 'public') {
+                $accStmt = $pdo->prepare('SELECT status FROM campaign_agent_access WHERE campaign_id = ? AND agent_id = ? LIMIT 1');
+                $accStmt->execute([$campaignId, (int) $agent['id']]);
+                if ($accStmt->fetchColumn() !== 'approved') {
+                    Response::error('Admin approval is required before launching leads for this campaign.', 403);
+                }
+            }
+
+            // Re-validate stored draft fields and existing uploaded document keys strictly
+            $formValues = json_decode((string) $app['form_data_json'], true) ?: [];
+            $dStmt = $pdo->prepare('SELECT field_key FROM application_documents WHERE application_id = ?');
+            $dStmt->execute([$appId]);
+            $existingDocKeys = $dStmt->fetchAll(PDO::FETCH_COLUMN);
+            FormEngine::validateSubmission($campaign, $formValues, [], [], false, $existingDocKeys);
+
+            $scope = $campaign['duplicate_mobile_scope'];
+            if ($scope === 'campaign') {
+                $dup = $pdo->prepare('SELECT id FROM applications WHERE campaign_id = ? AND customer_mobile = ? AND id != ? AND status NOT IN ("Rejected", "Draft") LIMIT 1 FOR UPDATE');
+                $dup->execute([$campaignId, $app['customer_mobile'], $appId]);
+                if ($dup->fetchColumn() !== false) {
+                    Response::error('Customer mobile number already submitted for this campaign.', 409);
+                }
+            } elseif ($scope === 'global') {
+                $dup = $pdo->prepare('SELECT id FROM applications WHERE customer_mobile = ? AND id != ? AND status NOT IN ("Rejected", "Draft") LIMIT 1 FOR UPDATE');
+                $dup->execute([$app['customer_mobile'], $appId]);
+                if ($dup->fetchColumn() !== false) {
+                    Response::error('Customer mobile number already exists in the platform.', 409);
+                }
+            }
+
+            $qStmt = $pdo->prepare('SELECT COALESCE(MAX(queue_number), 0) + 1 FROM applications WHERE campaign_id = ? FOR UPDATE');
+            $qStmt->execute([$campaignId]);
+            $queueNumber = (int) $qStmt->fetchColumn();
+            $priority = max(1, min(10, (int) ($campaign['priority_weight'] ?? 1)));
+
+            $pdo->prepare(
+                'UPDATE applications
+                 SET status = "Queued", queue_number = ?, priority = ?, lock_version = lock_version + 1, submitted_at = NOW()
+                 WHERE id = ?'
+            )->execute([$queueNumber, $priority, $appId]);
+
+            $pdo->prepare(
+                'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
+                 VALUES (?, "Draft", "Queued", ?, ?)'
+            )->execute([$appId, (int) $agent['id'], 'Draft lead launched into queue at position #' . $queueNumber]);
+
+            Security::auditLog((int) $agent['id'], 'application.draft_launched', 'application', $appId);
 
             NotificationEngine::notifyRole(
                 'backend_manager',
                 'application_submitted',
-                'New Application Queued: ' . $appUid,
-                $campaign['title'] . ' • ' . $customerName . ($priority > 1 ? (' (P' . $priority . ')') : ''),
+                'New Application Queued: ' . $app['app_uid'],
+                $campaign['title'] . ' • ' . $app['customer_name'],
                 'application',
                 $appId,
                 'pulseflow://queue/' . $appId

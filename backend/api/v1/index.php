@@ -333,7 +333,17 @@ try {
                 Response::error('campaign_id is required.', 422);
             }
             $app = QueueEngine::submitApplication($agent, $campaignId, $in, $_FILES);
-            Response::success(['application' => $app], 'Application submitted to queue.', 201);
+            Response::success(
+                ['application' => $app],
+                ($app['status'] ?? '') === 'Draft' ? 'Lead saved as Draft.' : 'Application submitted to queue.',
+                201
+            );
+        }
+
+        if ($method === 'POST' && $idSeg !== null && $subAction === 'submit-draft') {
+            $agent = Security::requireAuth(['field_agent', 'super_admin']);
+            $app = QueueEngine::launchDraftApplication($idSeg, $agent);
+            Response::success(['application' => $app], 'Draft lead sent to queue.');
         }
 
         if ($method === 'GET' && $idSeg !== null) {

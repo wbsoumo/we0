@@ -55,6 +55,8 @@ class Campaign {
   final bool providerOtpEnabled;
   final String? providerCode;
   final int priorityWeight;
+  final bool isLive;
+  final Map<String, dynamic> settings;
   final List<String> stages;
   final List<CampaignField> fields;
 
@@ -72,11 +74,31 @@ class Campaign {
     required this.providerOtpEnabled,
     this.providerCode,
     this.priorityWeight = 1,
+    this.isLive = true,
+    this.settings = const {},
     this.stages = const [],
     this.fields = const [],
   });
 
   bool get canSubmitLeads => visibility == 'public' || agentAccessStatus == 'approved';
+
+  String get brandingBadge {
+    final s = (settings['branding_badge'] ?? '').toString().trim();
+    return s.isNotEmpty ? s : '$category KYC';
+  }
+
+  String get brandingSubtitle {
+    final s = (settings['branding_subtitle'] ?? '').toString().trim();
+    return s.isNotEmpty ? s : description;
+  }
+
+  String get submitButtonLabel {
+    final s = (settings['submit_button_label'] ?? '').toString().trim();
+    return s.isNotEmpty ? s : 'Submit to Queue';
+  }
+
+  Map<String, dynamic> get coreFields =>
+      settings['core_fields'] is Map ? (settings['core_fields'] as Map).cast<String, dynamic>() : const {};
 
   Campaign copyWith({String? agentAccessStatus}) {
     return Campaign(
@@ -93,6 +115,8 @@ class Campaign {
       providerOtpEnabled: providerOtpEnabled,
       providerCode: providerCode,
       priorityWeight: priorityWeight,
+      isLive: isLive,
+      settings: settings,
       stages: stages,
       fields: fields,
     );
@@ -101,13 +125,14 @@ class Campaign {
   factory Campaign.fromJson(Map<String, dynamic> json) {
     final vis = (json['visibility'] ?? 'public').toString();
     final acc = (json['agent_access_status'] ?? (vis == 'public' ? 'approved' : 'none')).toString();
+    final st = (json['status'] ?? 'published').toString();
     return Campaign(
       id: parseInt(json['id']),
       title: (json['title'] ?? '').toString(),
       category: (json['category'] ?? 'General').toString(),
       description: (json['description'] ?? '').toString(),
       logoUrl: json['logo_url']?.toString(),
-      status: (json['status'] ?? 'published').toString(),
+      status: st,
       visibility: vis,
       agentAccessStatus: acc,
       commissionAmount: parseDouble(json['commission_amount']),
@@ -115,6 +140,8 @@ class Campaign {
       providerOtpEnabled: parseBool(json['provider_otp_enabled']),
       providerCode: json['provider_code']?.toString(),
       priorityWeight: parseInt(json['priority_weight'], 1),
+      isLive: json.containsKey('is_live') ? parseBool(json['is_live'], true) : st == 'published',
+      settings: json['settings'] is Map ? (json['settings'] as Map).cast<String, dynamic>() : const {},
       stages: (json['stages'] as List?)?.map((e) => e.toString()).toList() ??
           const ['Submitted', 'Queued', 'Assigned', 'Processing', 'In Review', 'Approved'],
       fields: (json['fields'] as List?)

@@ -142,8 +142,8 @@ class _CampaignDetailsScreenState extends State<CampaignDetailsScreen> {
           const SizedBox(height: 20),
           if (campaign.canSubmitLeads)
             GradientButton(
-              label: 'Register Customer',
-              icon: Icons.app_registration_rounded,
+              label: campaign.isLive ? 'Register Customer' : 'Prepare Draft Lead (Save for Later)',
+              icon: campaign.isLive ? Icons.app_registration_rounded : Icons.bookmark_add_outlined,
               onPressed: widget.onStartRegistration,
             )
           else if (campaign.agentAccessStatus == 'pending')

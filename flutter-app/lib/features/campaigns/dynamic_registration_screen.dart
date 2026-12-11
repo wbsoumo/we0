@@ -86,12 +86,18 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
     }
   }
 
-  Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
-
-    for (final f in widget.campaign.fields) {
-      if (f.fieldType == CampaignFieldType.file && f.isRequired && !_pickedFiles.containsKey(f.fieldKey)) {
-        setState(() => _error = 'Please upload ${f.label}.');
+  Future<void> _submit({bool saveAsDraft = false}) async {
+    if (!saveAsDraft) {
+      if (!_formKey.currentState!.validate()) return;
+      for (final f in widget.campaign.fields) {
+        if (f.fieldType == CampaignFieldType.file && f.isRequired && !_pickedFiles.containsKey(f.fieldKey)) {
+          setState(() => _error = 'Please upload ${f.label}.');
+          return;
+        }
+      }
+    } else {
+      if (_nameCtrl.text.trim().isEmpty || _mobileCtrl.text.trim().length < 10) {
+        setState(() => _error = 'Enter customer name and valid 10-digit mobile to save draft.');
         return;
       }
     }
@@ -107,12 +113,20 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
         if (f.fieldType == CampaignFieldType.dropdown) {
           formData[f.fieldKey] = _dropdownValues[f.fieldKey] ?? '';
         } else if (f.fieldType != CampaignFieldType.file) {
-          formData[f.fieldKey] = _controllers[f.fieldKey]?.text.trim() ?? '';
+          var v = _controllers[f.fieldKey]?.text.trim() ?? '';
+          if ((f.validationRules['preset'] ?? '') == 'pan') {
+            v = v.toUpperCase();
+          }
+          formData[f.fieldKey] = v;
         }
       }
 
       final filePaths = <String, String>{
         for (final entry in _pickedFiles.entries) entry.key: entry.value.path,
+      };
+      final previewDocs = <String, Map<String, String>>{
+        if (widget.store.previewMode)
+          for (final entry in _pickedFiles.entries) entry.key: {'name': entry.value.name, 'data': 'preview'},
       };
 
       final record = await widget.store.submitApplication(
@@ -121,7 +135,9 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
         customerMobile: _mobileCtrl.text.trim(),
         customerEmail: _emailCtrl.text.trim().isEmpty ? null : _emailCtrl.text.trim(),
         formData: formData,
+        saveAsDraft: saveAsDraft,
         filePaths: filePaths,
+        documentsBase64: previewDocs,
       );
 
       if (mounted) setState(() => _submitted = record);
@@ -154,6 +170,15 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
       );
     }
 
+    final core = widget.campaign.coreFields;
+    final nameLabel = (core['name_label'] ?? 'Customer Name').toString();
+    final enforceName = core['enforce_name_format'] != false;
+    final mobileLabel = (core['mobile_label'] ?? 'Customer Mobile').toString();
+    final enforceMobile = core['enforce_indian_mobile'] != false;
+    final showEmail = core['show_email'] != false;
+    final requireEmail = core['require_email'] == true;
+    final emailLabel = (core['email_label'] ?? 'Customer Email').toString();
+
     return GlassScaffold(
       appBar: AppBar(title: Text(widget.campaign.title)),
       body: Form(
@@ -162,6 +187,46 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
           padding: const EdgeInsets.all(16),
           children: [
             GlassCard(
+              gradient: AppColors.fintechGradient,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          widget.campaign.brandingBadge,
+                          style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      StatusBadge(status: widget.campaign.isLive ? 'published' : widget.campaign.status),
+                    ],
+                  ),
+                  if (widget.campaign.brandingSubtitle.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      widget.campaign.brandingSubtitle,
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontSize: 12.5),
+                    ),
+                  ],
+                  if (!widget.campaign.isLive) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Campaign not live yet — fill details and tap Save for Later (Draft).',
+                      style: TextStyle(color: Colors.amber.shade100, fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            GlassCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -169,22 +234,49 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _nameCtrl,
-                    decoration: const InputDecoration(labelText: 'Customer Name *'),
-                    validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: InputDecoration(labelText: '$nameLabel *'),
+                    validator: (v) {
+                      final s = v?.trim() ?? '';
+                      if (s.isEmpty) return 'Required';
+                      if (enforceName && !RegExp(r"^[A-Za-z][A-Za-z\s.'-]{1,100}$").hasMatch(s)) {
+                        return 'Enter valid alphabetic name';
+                      }
+                      return null;
+                    },
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _mobileCtrl,
                     keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(labelText: 'Customer Mobile *'),
-                    validator: (v) => (v == null || v.trim().length < 10) ? 'Valid 10+ digit mobile required' : null,
+                    maxLength: enforceMobile ? 10 : 15,
+                    decoration: InputDecoration(labelText: '$mobileLabel *', counterText: ''),
+                    validator: (v) {
+                      final digits = (v ?? '').replaceAll(RegExp(r'\D'), '');
+                      if (enforceMobile) {
+                        if (!RegExp(r'^[0-9]{10}$').hasMatch(digits)) return 'Enter valid 10-digit mobile';
+                      } else if (digits.length < 10) {
+                        return 'Valid 10+ digit mobile required';
+                      }
+                      return null;
+                    },
                   ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _emailCtrl,
-                    keyboardType: TextInputType.emailAddress,
-                    decoration: const InputDecoration(labelText: 'Customer Email'),
-                  ),
+                  if (showEmail) ...[
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _emailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: InputDecoration(labelText: requireEmail ? '$emailLabel *' : emailLabel),
+                      validator: (v) {
+                        final s = v?.trim() ?? '';
+                        if (requireEmail && s.isEmpty) return 'Email is required';
+                        if (s.isNotEmpty && !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(s)) {
+                          return 'Enter valid email address';
+                        }
+                        return null;
+                      },
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -206,12 +298,30 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
               ),
             ],
             const SizedBox(height: 18),
-            GradientButton(
-              label: 'Submit to Queue',
-              icon: Icons.send_rounded,
-              loading: _submitting,
-              onPressed: _submit,
-            ),
+            if (widget.campaign.isLive) ...[
+              GradientButton(
+                label: widget.campaign.submitButtonLabel,
+                icon: Icons.send_rounded,
+                loading: _submitting,
+                onPressed: () => _submit(saveAsDraft: false),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: _submitting ? null : () => _submit(saveAsDraft: true),
+                icon: const Icon(Icons.bookmark_add_outlined, size: 19),
+                label: const Text('Save for Later (Draft)'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+            ] else
+              GradientButton(
+                label: 'Save for Later (Draft)',
+                icon: Icons.bookmark_add_outlined,
+                loading: _submitting,
+                onPressed: () => _submit(saveAsDraft: true),
+              ),
             const SizedBox(height: 24),
           ],
         ),
@@ -235,6 +345,9 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
         );
       case CampaignFieldType.file:
         final picked = _pickedFiles[f.fieldKey];
+        final uploadSrc = (f.validationRules['upload_source'] ?? 'both').toString();
+        final allowCamera = uploadSrc == 'both' || uploadSrc == 'camera';
+        final allowGallery = uploadSrc == 'both' || uploadSrc == 'gallery';
         return Padding(
           padding: const EdgeInsets.only(bottom: 14),
           child: Column(
@@ -244,21 +357,23 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
               const SizedBox(height: 8),
               Row(
                 children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () => _pickImage(f.fieldKey, ImageSource.camera),
-                      icon: const Icon(Icons.camera_alt_rounded, size: 18),
-                      label: const Text('Camera'),
+                  if (allowCamera)
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _pickImage(f.fieldKey, ImageSource.camera),
+                        icon: const Icon(Icons.camera_alt_rounded, size: 18),
+                        label: const Text('Camera'),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () => _pickImage(f.fieldKey, ImageSource.gallery),
-                      icon: const Icon(Icons.photo_library_rounded, size: 18),
-                      label: const Text('Gallery'),
+                  if (allowCamera && allowGallery) const SizedBox(width: 10),
+                  if (allowGallery)
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _pickImage(f.fieldKey, ImageSource.gallery),
+                        icon: const Icon(Icons.photo_library_rounded, size: 18),
+                        label: const Text('Gallery'),
+                      ),
                     ),
-                  ),
                 ],
               ),
               if (picked != null) ...[
@@ -304,23 +419,55 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
           ),
         );
       default:
-        final kb = switch (f.fieldType) {
-          CampaignFieldType.number => TextInputType.number,
-          CampaignFieldType.email => TextInputType.emailAddress,
-          _ => TextInputType.text,
+        final preset = (f.validationRules['preset'] ?? '').toString().toLowerCase();
+        final kb = switch (preset) {
+          'aadhaar' || 'mobile' => TextInputType.number,
+          _ => switch (f.fieldType) {
+              CampaignFieldType.number => TextInputType.number,
+              CampaignFieldType.email => TextInputType.emailAddress,
+              _ => TextInputType.text,
+            },
+        };
+        final maxLenRule = switch (preset) {
+          'aadhaar' => 12,
+          'pan' || 'mobile' => 10,
+          _ => (f.validationRules['max_length'] as num?)?.toInt(),
         };
         return Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: TextFormField(
             controller: _controllers[f.fieldKey],
             keyboardType: kb,
-            decoration: InputDecoration(labelText: '${f.label}$reqMark'),
+            maxLength: maxLenRule,
+            textCapitalization: preset == 'pan'
+                ? TextCapitalization.characters
+                : (preset == 'name' ? TextCapitalization.words : TextCapitalization.none),
+            decoration: InputDecoration(
+              labelText: '${f.label}$reqMark',
+              counterText: '',
+            ),
             validator: (v) {
               final text = v?.trim() ?? '';
               if (f.isRequired && text.isEmpty) return 'Required';
-              if (text.isNotEmpty && f.fieldType == CampaignFieldType.email && !text.contains('@')) return 'Invalid email';
+              if (text.isEmpty) return null;
+
+              if (preset == 'aadhaar' && !RegExp(r'^\d{12}$').hasMatch(text.replaceAll(' ', ''))) {
+                return 'Enter exact 12-digit Aadhaar number';
+              }
+              if (preset == 'pan' && !RegExp(r'^[A-Z]{5}[0-9]{4}[A-Z]$').hasMatch(text.toUpperCase())) {
+                return 'Enter valid PAN (e.g. ABCDE1234F)';
+              }
+              if (preset == 'name' && !RegExp(r"^[A-Za-z][A-Za-z\s.'-]{1,100}$").hasMatch(text)) {
+                return 'Enter valid alphabetic name';
+              }
+              if (preset == 'mobile' && !RegExp(r'^\d{10}$').hasMatch(text.replaceAll(RegExp(r'\D'), ''))) {
+                return 'Enter valid 10-digit mobile number';
+              }
+              if (f.fieldType == CampaignFieldType.email && !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(text)) {
+                return 'Invalid email';
+              }
               final minLen = (f.validationRules['min_length'] as num?)?.toInt();
-              if (text.isNotEmpty && minLen != null && text.length < minLen) return 'Minimum $minLen characters';
+              if (minLen != null && text.length < minLen) return 'Minimum $minLen characters';
               return null;
             },
           ),
@@ -361,14 +508,23 @@ class _SubmissionSuccessScreen extends StatelessWidget {
                   child: const Icon(Icons.check_circle_rounded, size: 42, color: AppColors.emerald),
                 ),
                 const SizedBox(height: 18),
-                const Text('Application Queued', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                Text(
+                  record.status == 'Draft' ? 'Saved for Later (Draft)' : 'Application Queued',
+                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+                ),
                 const SizedBox(height: 8),
                 Text(record.appUid, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.blue)),
                 const SizedBox(height: 6),
-                Text('Queue Position: #${record.queuePosition ?? 1}', style: const TextStyle(fontSize: 14, color: AppColors.textMuted)),
+                Text(
+                  record.status == 'Draft'
+                      ? 'Go to Live Queue -> Proceed Draft Lead when campaign goes live.'
+                      : 'Queue Position: #${record.queuePosition ?? 1}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 14, color: AppColors.textMuted),
+                ),
                 const SizedBox(height: 22),
                 GradientButton(
-                  label: 'Track Live Queue',
+                  label: record.status == 'Draft' ? 'Go to Queue & Drafts' : 'Track Live Queue',
                   icon: Icons.layers_rounded,
                   onPressed: onTrackQueue,
                 ),

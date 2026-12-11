@@ -125,10 +125,19 @@ class _CampaignsListScreenState extends State<CampaignsListScreen> {
                               ],
                             ),
                           ),
-                          StatusBadge(
-                            status: c.visibility == 'need_approval' && c.agentAccessStatus != 'approved'
-                                ? (c.agentAccessStatus == 'pending' ? 'pending' : 'need_approval')
-                                : c.visibility,
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              StatusBadge(
+                                status: c.visibility == 'need_approval' && c.agentAccessStatus != 'approved'
+                                    ? (c.agentAccessStatus == 'pending' ? 'pending' : 'need_approval')
+                                    : c.visibility,
+                              ),
+                              if (!c.isLive) ...[
+                                const SizedBox(height: 4),
+                                StatusBadge(status: c.status),
+                              ],
+                            ],
                           ),
                         ],
                       ),

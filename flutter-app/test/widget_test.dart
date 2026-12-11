@@ -98,6 +98,51 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
+    // 5c. Save Draft -> Pick in Queue Pop-Up -> Send to Queue
+    await tester.tap(find.text('Campaigns'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Smart Broadband Fiber Lead'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Register Customer'));
+    await tester.pumpAndSettle();
+
+    final draftFields = find.byType(TextFormField);
+    await tester.enterText(draftFields.at(0), 'Priya Sen');
+    await tester.enterText(draftFields.at(1), '9830011223');
+    await tester.scrollUntilVisible(
+      find.text('Save for Later (Draft)'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.tap(find.text('Save for Later (Draft)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Saved for Later (Draft)'), findsOneWidget);
+    await tester.tap(find.text('Go to Queue & Drafts'));
+    await tester.pumpAndSettle();
+
+    // Queue Lead Picker Pop-up
+    await tester.tap(find.text('Proceed Saved Draft Lead'));
+    await tester.pumpAndSettle();
+    expect(find.text('Choose Lead to Proceed'), findsOneWidget);
+    await tester.tap(find.text('Priya Sen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Send to Queue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Priya Sen • 9830011223'), findsWidgets);
+
+    // 5d. Uber-style Live Banner Pop-up (Accept / Skip)
+    store.triggerLiveBanner({
+      'title': 'Campaign LIVE Now: VIP Priority',
+      'body': 'Commission: 500.00',
+      'deep_link': 'pulseflow://campaign/3/form',
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('LIVE NOW'), findsOneWidget);
+    expect(find.text('Accept & Start'), findsOneWidget);
+    await tester.tap(find.text('Skip'));
+    await tester.pumpAndSettle();
+    expect(find.text('LIVE NOW'), findsNothing);
+
     // 6. Wallet & Withdrawal
     await tester.tap(find.text('Wallet'));
     await tester.pumpAndSettle();
