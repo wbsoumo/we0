@@ -25,9 +25,9 @@ void main() {
     await tester.tap(find.text('Skip'));
     await tester.pumpAndSettle();
 
-    // 2. OTP Login screen
+    // 2. OTP Login screen via Agent ID
     expect(find.text('Agent Sign In'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).first, '9876543210');
+    await tester.enterText(find.byType(TextField).first, 'AG0101');
     await tester.tap(find.text('Send OTP'));
     await tester.pumpAndSettle();
     expect(find.textContaining('123456'), findsOneWidget);
@@ -40,14 +40,17 @@ void main() {
     expect(find.textContaining('Hello,'), findsOneWidget);
     expect(find.textContaining('1240.00'), findsOneWidget);
 
-    // 4. Campaigns -> Details -> Dynamic Registration (Smart Broadband Fiber Lead has no required file)
+    // 4. Campaigns -> Details -> Join Queue -> Add New Lead
     await tester.tap(find.text('Campaigns'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Smart Broadband Fiber Lead'));
     await tester.pumpAndSettle();
     expect(find.text('Campaign Details'), findsOneWidget);
 
-    await tester.tap(find.text('Register Customer'));
+    await tester.tap(find.text('Join Queue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Join Campaign Queue'), findsOneWidget);
+    await tester.tap(find.text('Add New Lead'));
     await tester.pumpAndSettle();
     expect(find.text('Customer Details'), findsOneWidget);
 
@@ -99,12 +102,14 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    // 5c. Save Draft -> Pick in Queue Pop-Up -> Send to Queue
+    // 5c. Save Draft -> Join Queue -> Select Existing Pending Lead
     await tester.tap(find.text('Campaigns'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Smart Broadband Fiber Lead'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Register Customer'));
+    await tester.tap(find.text('Join Queue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add New Lead'));
     await tester.pumpAndSettle();
 
     final draftFields = find.byType(TextFormField);

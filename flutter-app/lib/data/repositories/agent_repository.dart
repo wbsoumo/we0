@@ -26,17 +26,17 @@ class AgentRepository {
     this.previewMode = true,
   });
 
-  Future<String?> requestOtp(String mobile) async {
+  Future<String?> requestOtp(String identifier) async {
     if (previewMode) {
       await Future.delayed(const Duration(milliseconds: 350));
       return '123456'; // Development preview OTP
     }
-    final res = await apiClient.post('auth/otp/request', {'mobile': mobile});
+    final res = await apiClient.post('auth/otp/request', {'identifier': identifier});
     return res['sandbox_otp']?.toString();
   }
 
   Future<(String token, AgentUser user)> verifyOtp(
-    String mobile,
+    String identifier,
     String otp, {
     String? fcmToken,
   }) async {
@@ -45,10 +45,12 @@ class AgentRepository {
       if (otp.trim().length < 4) {
         throw ApiException('Enter a valid OTP code.', 422);
       }
+      final looksLikeCode = RegExp(r'^[A-Za-z]').hasMatch(identifier.trim());
       _previewUser = AgentUser(
         id: 101,
+        agentCode: looksLikeCode ? identifier.trim().toUpperCase() : 'AG0101',
         fullName: SamplePreviewData.agent.fullName,
-        mobile: mobile,
+        mobile: looksLikeCode ? SamplePreviewData.agent.mobile : identifier.trim(),
         email: SamplePreviewData.agent.email,
         role: 'field_agent',
         status: 'active',
@@ -56,7 +58,7 @@ class AgentRepository {
       return ('preview_session_token', _previewUser);
     }
     final res = await apiClient.post('auth/otp/verify', {
-      'mobile': mobile,
+      'identifier': identifier,
       'otp': otp,
       if (fcmToken != null && fcmToken.isNotEmpty) 'fcm_token': fcmToken,
     });
@@ -157,12 +159,18 @@ class AgentRepository {
     return (access['status'] ?? 'pending').toString();
   }
 
-  Future<ApplicationRecord> sendChatMessage(int appId, String message) async {
+  Future<ApplicationRecord> sendChatMessage(
+    int appId,
+    String message, {
+    String? filePath,
+    String? fileName,
+  }) async {
     if (previewMode) {
       await Future.delayed(const Duration(milliseconds: 200));
       final idx = _previewApps.indexWhere((a) => a.id == appId);
       if (idx == -1) throw ApiException('Application not found.', 404);
       final cur = _previewApps[idx];
+      final hasDoc = filePath != null && filePath.isNotEmpty;
       final updated = ApplicationRecord(
         id: cur.id,
         appUid: cur.appUid,
@@ -183,6 +191,7 @@ class AgentRepository {
         formData: cur.formData,
         documents: cur.documents,
         history: cur.history,
+        otpRequests: cur.otpRequests,
         notes: [
           ...cur.notes,
           ApplicationChatNote(
@@ -190,7 +199,13 @@ class AgentRepository {
             userId: _previewUser.id,
             authorName: _previewUser.fullName,
             authorRole: 'field_agent',
-            note: message,
+            messageType: hasDoc ? 'document' : 'text',
+            note: message.isEmpty && hasDoc ? 'Shared document: ${fileName ?? 'file'}' : message,
+            documentId: hasDoc ? _nextId : null,
+            attachmentName: hasDoc ? (fileName ?? filePath.split('/').last) : null,
+            attachmentMime: hasDoc && (fileName ?? filePath).toLowerCase().endsWith('.pdf')
+                ? 'application/pdf'
+                : (hasDoc ? 'image/jpeg' : null),
             createdAt: 'Just now',
           ),
         ],
@@ -198,10 +213,82 @@ class AgentRepository {
       _previewApps[idx] = updated;
       return updated;
     }
+    if (filePath != null && filePath.isNotEmpty) {
+      final file = await http.MultipartFile.fromPath('attachment', filePath);
+      final res = await apiClient.postMultipart(
+        'applications/$appId/notes',
+        {'note': message, 'is_internal': '0'},
+        [file],
+      );
+      return ApplicationRecord.fromJson((res['application'] as Map).cast<String, dynamic>());
+    }
     final res = await apiClient.post('applications/$appId/notes', {
       'note': message,
       'is_internal': 0,
     });
+    return ApplicationRecord.fromJson((res['application'] as Map).cast<String, dynamic>());
+  }
+
+  Future<ApplicationRecord> submitOtpRequest(int appId, int reqId, String otp) async {
+    if (previewMode) {
+      await Future.delayed(const Duration(milliseconds: 250));
+      final idx = _previewApps.indexWhere((a) => a.id == appId);
+      if (idx == -1) throw ApiException('Application not found.', 404);
+      final cur = _previewApps[idx];
+      final updatedReqs = cur.otpRequests
+          .map((r) => r.id == reqId
+              ? OtpRequestItem(
+                  id: r.id,
+                  requestUid: r.requestUid,
+                  applicationId: r.applicationId,
+                  sequenceNo: r.sequenceNo,
+                  purposeLabel: r.purposeLabel,
+                  status: 'submitted',
+                  otpMasked: '******',
+                  requestedByName: r.requestedByName,
+                  createdAt: r.createdAt,
+                )
+              : r)
+          .toList();
+      final updated = ApplicationRecord(
+        id: cur.id,
+        appUid: cur.appUid,
+        campaignId: cur.campaignId,
+        campaignTitle: cur.campaignTitle,
+        customerName: cur.customerName,
+        customerMobile: cur.customerMobile,
+        customerEmail: cur.customerEmail,
+        status: 'Processing',
+        queuePosition: cur.queuePosition,
+        priority: cur.priority,
+        verificationStatus: 'pending',
+        providerOtpEnabled: cur.providerOtpEnabled,
+        providerRef: cur.providerRef,
+        commissionSnapshot: cur.commissionSnapshot,
+        managerName: cur.managerName,
+        createdAt: cur.createdAt,
+        formData: cur.formData,
+        documents: cur.documents,
+        history: cur.history,
+        otpRequests: updatedReqs,
+        notes: [
+          ...cur.notes,
+          ApplicationChatNote(
+            id: ++_nextId,
+            userId: _previewUser.id,
+            authorName: 'System',
+            authorRole: 'field_agent',
+            messageType: 'otp_event',
+            note: 'OTP received for ${cur.campaignTitle}, Customer: ${cur.customerName}.',
+            createdAt: 'Just now',
+          ),
+        ],
+      );
+      _previewApps[idx] = updated;
+      return updated;
+    }
+
+    final res = await apiClient.post('applications/$appId/otp-requests/$reqId/submit', {'otp': otp});
     return ApplicationRecord.fromJson((res['application'] as Map).cast<String, dynamic>());
   }
 

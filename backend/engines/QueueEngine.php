@@ -16,7 +16,7 @@ class QueueEngine
              LEFT JOIN users u ON u.id = a.assigned_manager_id
              WHERE (a.status = "Assigned" AND a.lock_expires_at IS NOT NULL AND a.lock_expires_at < NOW())
                 OR (
-                    a.status IN ("Assigned", "Processing", "Verification Pending")
+                    a.status IN ("Assigned", "Processing", "OTP Required", "Documents Required", "Verification Pending")
                     AND a.assigned_manager_id IS NOT NULL
                     AND u.last_heartbeat_at IS NOT NULL
                     AND (u.availability_status = "offline" OR u.last_heartbeat_at < DATE_SUB(NOW(), INTERVAL ? SECOND))
@@ -72,7 +72,7 @@ class QueueEngine
         if ($campaign['status'] === 'closed') {
             Response::error('This campaign is closed.', 422);
         }
-        if ($agent['role_slug'] === 'field_agent' && ($campaign['visibility'] ?? 'public') !== 'public') {
+        if ($agent['role_slug'] === 'field_agent' && !(($campaign['visibility'] ?? 'public') === 'public' && !empty($campaign['allow_direct_public']))) {
             $accStmt = Database::pdo()->prepare('SELECT status FROM campaign_agent_access WHERE campaign_id = ? AND agent_id = ? LIMIT 1');
             $accStmt->execute([$campaignId, (int) $agent['id']]);
             if ($accStmt->fetchColumn() !== 'approved') {
@@ -131,9 +131,9 @@ class QueueEngine
         );
         $priority = max(1, min(10, (int) ($input['priority'] ?? $campaign['priority_weight'] ?? 1)));
 
-        return Database::transaction(function (PDO $pdo) use (
+        $created = Database::transaction(function (PDO $pdo) use (
             $agent, $campaign, $campaignId, $customerName, $customerMobile, $customerEmail, $validated, $priority, $saveAsDraft
-        ): array {
+        ): int {
             if (!$saveAsDraft) {
                 // Enforce duplicate mobile restrictions atomically against live/completed applications
                 $scope = $campaign['duplicate_mobile_scope'];
@@ -206,11 +206,21 @@ class QueueEngine
             );
             $hist->execute([
                 $appId,
-                $saveAsDraft ? null : 'Submitted',
+                $saveAsDraft ? null : 'New',
                 $status,
                 (int) $agent['id'],
-                $saveAsDraft ? 'Lead saved as Draft for later launch' : ('Application submitted and queued at position #' . $queueNumber),
+                $saveAsDraft ? 'Lead saved as pending draft for later launch' : ('Lead entered campaign queue at position #' . $queueNumber),
             ]);
+
+            if (!$saveAsDraft) {
+                ProcessingEngine::addSystemChatNote(
+                    $pdo,
+                    $appId,
+                    (int) $agent['id'],
+                    'Lead ' . $appUid . ' joined the live queue at #' . $queueNumber . '.',
+                    'system'
+                );
+            }
 
             Security::auditLog((int) $agent['id'], $saveAsDraft ? 'application.draft_saved' : 'application.submitted', 'application', $appId, ['campaign_id' => $campaignId]);
 
@@ -226,13 +236,19 @@ class QueueEngine
                 );
             }
 
-            return ProcessingEngine::getApplicationDetail($appId, $agent);
+            return $appId;
         });
+
+        if (!$saveAsDraft) {
+            self::autoAssignQueuedApplications($campaignId);
+        }
+
+        return ProcessingEngine::getApplicationDetail($created, $agent);
     }
 
     public static function launchDraftApplication(int $appId, array $agent): array
     {
-        return Database::transaction(function (PDO $pdo) use ($appId, $agent): array {
+        $campaignId = Database::transaction(function (PDO $pdo) use ($appId, $agent): int {
             $stmt = $pdo->prepare('SELECT * FROM applications WHERE id = ? LIMIT 1 FOR UPDATE');
             $stmt->execute([$appId]);
             $app = $stmt->fetch();
@@ -242,8 +258,8 @@ class QueueEngine
             if ((int) $app['agent_id'] !== (int) $agent['id'] && $agent['role_slug'] !== 'super_admin') {
                 Response::error('Access denied.', 403);
             }
-            if ($app['status'] !== 'Draft') {
-                Response::error('Only Draft leads can be sent to the queue.', 409);
+            if (!in_array($app['status'], ['Draft', 'New'], true)) {
+                Response::error('Only pending Draft/New leads can be sent to the queue.', 409);
             }
 
             $campaignId = (int) $app['campaign_id'];
@@ -258,7 +274,7 @@ class QueueEngine
             if (!empty($campaign['ends_at']) && strtotime((string) $campaign['ends_at']) < $now) {
                 Response::error('Campaign has ended.', 422);
             }
-            if ($agent['role_slug'] === 'field_agent' && ($campaign['visibility'] ?? 'public') !== 'public') {
+            if ($agent['role_slug'] === 'field_agent' && !(($campaign['visibility'] ?? 'public') === 'public' && !empty($campaign['allow_direct_public']))) {
                 $accStmt = $pdo->prepare('SELECT status FROM campaign_agent_access WHERE campaign_id = ? AND agent_id = ? LIMIT 1');
                 $accStmt->execute([$campaignId, (int) $agent['id']]);
                 if ($accStmt->fetchColumn() !== 'approved') {
@@ -301,8 +317,16 @@ class QueueEngine
 
             $pdo->prepare(
                 'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
-                 VALUES (?, "Draft", "Queued", ?, ?)'
-            )->execute([$appId, (int) $agent['id'], 'Draft lead launched into queue at position #' . $queueNumber]);
+                 VALUES (?, ?, "Queued", ?, ?)'
+            )->execute([$appId, (string) $app['status'], (int) $agent['id'], 'Pending lead joined queue at position #' . $queueNumber]);
+
+            ProcessingEngine::addSystemChatNote(
+                $pdo,
+                $appId,
+                (int) $agent['id'],
+                'Lead ' . $app['app_uid'] . ' joined the live queue at #' . $queueNumber . '.',
+                'system'
+            );
 
             Security::auditLog((int) $agent['id'], 'application.draft_launched', 'application', $appId);
 
@@ -316,7 +340,150 @@ class QueueEngine
                 'pulseflow://queue/' . $appId
             );
 
-            return ProcessingEngine::getApplicationDetail($appId, $agent);
+            return $campaignId;
+        });
+
+        self::autoAssignQueuedApplications($campaignId);
+
+        return ProcessingEngine::getApplicationDetail($appId, $agent);
+    }
+
+    /**
+     * Least-loaded automated lead distribution respecting manager availability,
+     * project-level permissions, and max active lead workload limits.
+     */
+    public static function autoAssignQueuedApplications(?int $onlyCampaignId = null): int
+    {
+        $pdo = Database::pdo();
+        $enabledStmt = $pdo->prepare('SELECT setting_value FROM system_settings WHERE setting_key = "auto_assign_enabled" LIMIT 1');
+        $enabledStmt->execute();
+        $autoVal = $enabledStmt->fetchColumn();
+        if ($autoVal !== false && trim((string) $autoVal) === '0') {
+            return 0;
+        }
+
+        $maxStmt = $pdo->prepare('SELECT setting_value FROM system_settings WHERE setting_key = "default_max_active_leads" LIMIT 1');
+        $maxStmt->execute();
+        $defaultMaxActive = max(1, (int) ($maxStmt->fetchColumn() ?: 5));
+        $hbTtl = max(30, min(600, (int) (env('MANAGER_HEARTBEAT_TTL_SECONDS', '90') ?: 90)));
+
+        return Database::transaction(function (PDO $pdo) use ($onlyCampaignId, $defaultMaxActive, $hbTtl): int {
+            self::releaseExpiredLocks($pdo);
+
+            $where = ' WHERE a.status = "Queued" AND a.assigned_manager_id IS NULL';
+            $params = [];
+            if ($onlyCampaignId !== null && $onlyCampaignId > 0) {
+                $where .= ' AND a.campaign_id = ?';
+                $params[] = $onlyCampaignId;
+            }
+
+            $qStmt = $pdo->prepare(
+                'SELECT a.id, a.app_uid, a.campaign_id, a.agent_id, a.customer_name, a.lock_version,
+                        c.title AS campaign_title, c.lock_ttl_seconds
+                 FROM applications a
+                 INNER JOIN campaigns c ON c.id = a.campaign_id'
+                . $where . ' ORDER BY a.priority DESC, a.queue_number ASC, a.id ASC LIMIT 50 FOR UPDATE'
+            );
+            $qStmt->execute($params);
+            $queued = $qStmt->fetchAll();
+            if ($queued === []) {
+                return 0;
+            }
+
+            $mgrSql =
+                'SELECT u.id, u.full_name, COALESCE(u.max_active_leads, ?) AS max_limit, u.last_assigned_at,
+                        (SELECT COUNT(*) FROM applications a2
+                         WHERE a2.assigned_manager_id = u.id
+                           AND a2.status IN ("Assigned","Processing","OTP Required","Documents Required","Verification Pending")) AS active_leads
+                 FROM users u
+                 INNER JOIN roles r ON r.id = u.role_id AND r.slug = "backend_manager"
+                 WHERE u.status = "active"
+                   AND u.availability_status = "online"
+                   AND u.last_heartbeat_at IS NOT NULL
+                   AND u.last_heartbeat_at >= DATE_SUB(NOW(), INTERVAL ? SECOND)
+                   AND (
+                       NOT EXISTS (SELECT 1 FROM campaign_managers cm2 WHERE cm2.campaign_id = ?)
+                       OR EXISTS (
+                           SELECT 1 FROM campaign_managers cm
+                           WHERE cm.campaign_id = ? AND cm.manager_id = u.id AND cm.can_view_leads = 1 AND cm.can_update_status = 1
+                       )
+                   )
+                 HAVING active_leads < max_limit
+                 ORDER BY active_leads ASC, COALESCE(u.last_assigned_at, "1970-01-01 00:00:00") ASC, u.id ASC
+                 LIMIT 1 FOR UPDATE';
+
+            $updApp = $pdo->prepare(
+                'UPDATE applications
+                 SET status = "Assigned", assigned_manager_id = ?, assigned_at = NOW(),
+                     lock_expires_at = DATE_ADD(NOW(), INTERVAL ? SECOND),
+                     lock_version = lock_version + 1
+                 WHERE id = ? AND status = "Queued" AND assigned_manager_id IS NULL AND lock_version = ?'
+            );
+            $updMgr = $pdo->prepare('UPDATE users SET last_assigned_at = NOW() WHERE id = ?');
+            $hist = $pdo->prepare(
+                'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
+                 VALUES (?, "Queued", "Assigned", ?, ?)'
+            );
+
+            $assignedCount = 0;
+            foreach ($queued as $app) {
+                $cid = (int) $app['campaign_id'];
+                $mStmt = $pdo->prepare($mgrSql);
+                $mStmt->execute([$defaultMaxActive, $hbTtl, $cid, $cid]);
+                $mgr = $mStmt->fetch();
+                if (!$mgr) {
+                    continue;
+                }
+
+                $mgrId = (int) $mgr['id'];
+                $appId = (int) $app['id'];
+                $ttl = max(60, (int) ($app['lock_ttl_seconds'] ?? 300));
+                $curVer = (int) ($app['lock_version'] ?? 1);
+
+                $updApp->execute([$mgrId, $ttl, $appId, $curVer]);
+                if ($updApp->rowCount() === 0) {
+                    continue;
+                }
+
+                $updMgr->execute([$mgrId]);
+                $hist->execute([$appId, $mgrId, 'Auto-assigned (least-loaded) to manager ' . $mgr['full_name']]);
+
+                ProcessingEngine::addSystemChatNote(
+                    $pdo,
+                    $appId,
+                    $mgrId,
+                    'Connected to Manager ' . $mgr['full_name'] . ' for ' . $app['campaign_title'] . '.',
+                    'system'
+                );
+
+                NotificationEngine::notifyUser(
+                    (int) $app['agent_id'],
+                    'application_assigned',
+                    'Manager Connected: ' . $app['app_uid'],
+                    $mgr['full_name'] . ' is ready to process ' . $app['customer_name'] . '. Opening chat.',
+                    'application',
+                    $appId,
+                    'pulseflow://application/' . $appId . '/chat'
+                );
+
+                NotificationEngine::notifyUser(
+                    $mgrId,
+                    'application_assigned',
+                    'New Lead Assigned: ' . $app['app_uid'],
+                    $app['campaign_title'] . ' • ' . $app['customer_name'],
+                    'application',
+                    $appId,
+                    'pulseflow://queue/' . $appId
+                );
+
+                Security::auditLog($mgrId, 'queue.auto_assigned', 'application', $appId, [
+                    'campaign_id' => $cid,
+                    'active_before' => (int) $mgr['active_leads'],
+                ]);
+                $assignedCount++;
+            }
+
+            return $assignedCount;
         });
     }
 
@@ -342,7 +509,7 @@ class QueueEngine
             // Enforce manager campaign permissions if campaign has explicit managers assigned
             $where .= ' AND (
                 NOT EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id)
-                OR EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id AND cm.manager_id = ? AND cm.can_process = 1)
+                OR EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id AND cm.manager_id = ? AND cm.can_view_leads = 1 AND cm.can_update_status = 1)
             )';
             $params[] = $managerId;
 
@@ -479,8 +646,9 @@ class QueueEngine
     {
         $pdo = Database::pdo();
         self::releaseExpiredLocks($pdo);
+        self::autoAssignQueuedApplications($campaignId);
 
-        $where = ' WHERE a.status IN ("Queued", "Assigned", "Processing", "Verification Pending", "Verification Successful", "Verification Failed")';
+        $where = ' WHERE a.status IN ("Queued", "Assigned", "Processing", "OTP Required", "Documents Required", "Verification Pending", "Verification Successful", "Verification Failed")';
         $params = [];
 
         if ($campaignId !== null && $campaignId > 0) {
@@ -493,7 +661,7 @@ class QueueEngine
         } elseif ($user['role_slug'] === 'backend_manager') {
             $where .= ' AND (
                 NOT EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id)
-                OR EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id AND cm.manager_id = ?)
+                OR EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id AND cm.manager_id = ? AND cm.can_view_leads = 1)
             )';
             $params[] = (int) $user['id'];
         }
@@ -514,11 +682,21 @@ class QueueEngine
                 INNER JOIN campaigns c ON c.id = a.campaign_id
                 INNER JOIN users ag ON ag.id = a.agent_id
                 LEFT JOIN users mg ON mg.id = a.assigned_manager_id'
-            . $where . ' ORDER BY FIELD(a.status, "Assigned","Processing","Verification Pending","Verification Successful","Verification Failed","Queued"), a.priority DESC, a.queue_number ASC, a.id ASC';
+            . $where . ' ORDER BY FIELD(a.status, "Assigned","Processing","OTP Required","Documents Required","Verification Pending","Verification Successful","Verification Failed","Queued"), a.priority DESC, a.queue_number ASC, a.id ASC';
 
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
-        return $stmt->fetchAll();
+        $rows = $stmt->fetchAll();
+        if ($user['role_slug'] === 'backend_manager') {
+            foreach ($rows as &$r) {
+                $perms = ProcessingEngine::getManagerCampaignPermissions($pdo, (int) $r['campaign_id'], $user);
+                if (!$perms['can_view_customer']) {
+                    $r['customer_name'] = 'Restricted';
+                    $r['customer_mobile'] = '**********';
+                }
+            }
+        }
+        return $rows;
     }
 
     public static function getQueueAnalytics(?int $campaignId = null): array
@@ -538,10 +716,10 @@ class QueueEngine
             'SELECT
                 SUM(CASE WHEN a.status = "Queued" THEN 1 ELSE 0 END) AS queued_count,
                 SUM(CASE WHEN a.status = "Assigned" THEN 1 ELSE 0 END) AS assigned_count,
-                SUM(CASE WHEN a.status = "Processing" THEN 1 ELSE 0 END) AS processing_count,
-                SUM(CASE WHEN a.status = "Verification Pending" THEN 1 ELSE 0 END) AS verification_pending_count,
+                SUM(CASE WHEN a.status IN ("Processing", "Documents Required") THEN 1 ELSE 0 END) AS processing_count,
+                SUM(CASE WHEN a.status IN ("OTP Required", "Verification Pending") THEN 1 ELSE 0 END) AS verification_pending_count,
                 SUM(CASE WHEN a.status = "Verification Failed" THEN 1 ELSE 0 END) AS verification_failed_count,
-                SUM(CASE WHEN a.status = "In Review" THEN 1 ELSE 0 END) AS in_review_count,
+                SUM(CASE WHEN a.status IN ("Pending Admin Review", "In Review", "On Hold") THEN 1 ELSE 0 END) AS in_review_count,
                 COALESCE(ROUND(AVG(CASE WHEN a.status = "Queued" AND a.submitted_at IS NOT NULL THEN TIMESTAMPDIFF(SECOND, a.submitted_at, NOW()) END)), 0) AS avg_wait_seconds,
                 MAX(a.updated_at) AS last_updated
              FROM applications a' . $where
@@ -552,7 +730,7 @@ class QueueEngine
         $campRows = $pdo->query(
             'SELECT c.id, c.title, c.priority_weight,
                     SUM(CASE WHEN a.status = "Queued" THEN 1 ELSE 0 END) AS queued_count,
-                    SUM(CASE WHEN a.status IN ("Assigned","Processing","Verification Pending") THEN 1 ELSE 0 END) AS active_count
+                    SUM(CASE WHEN a.status IN ("Assigned","Processing","OTP Required","Documents Required","Verification Pending") THEN 1 ELSE 0 END) AS active_count
              FROM campaigns c
              LEFT JOIN applications a ON a.campaign_id = c.id
              WHERE c.status = "published"
@@ -561,12 +739,12 @@ class QueueEngine
         )->fetchAll();
 
         $mStmt = $pdo->prepare(
-            'SELECT u.id, u.full_name, u.email, u.availability_status, u.last_heartbeat_at,
+            'SELECT u.id, u.full_name, u.email, u.availability_status, u.max_active_leads, u.last_heartbeat_at,
                     CASE WHEN u.availability_status != "offline" AND u.last_heartbeat_at IS NOT NULL AND u.last_heartbeat_at >= DATE_SUB(NOW(), INTERVAL ? SECOND) THEN 1 ELSE 0 END AS is_live,
                     COUNT(a.id) AS active_locks
              FROM users u
              INNER JOIN roles r ON r.id = u.role_id AND r.slug = "backend_manager"
-             LEFT JOIN applications a ON a.assigned_manager_id = u.id AND a.status IN ("Assigned","Processing","Verification Pending","Verification Successful","Verification Failed")
+             LEFT JOIN applications a ON a.assigned_manager_id = u.id AND a.status IN ("Assigned","Processing","OTP Required","Documents Required","Verification Pending","Verification Successful","Verification Failed")
              WHERE u.status = "active"
              GROUP BY u.id
              ORDER BY is_live DESC, active_locks ASC, u.full_name ASC'

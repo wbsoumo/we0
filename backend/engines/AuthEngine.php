@@ -67,47 +67,62 @@ class AuthEngine
         ];
     }
 
-    public static function requestAgentOtp(string $mobileRaw): array
+    public static function requestAgentOtp(string $identifierRaw): array
     {
-        $mobile = Validator::normalizeMobile($mobileRaw);
-        if ($mobile === null) {
-            Response::error('Please enter a valid 10-15 digit mobile number.', 422);
+        $raw = trim($identifierRaw);
+        $mobile = Validator::normalizeMobile($raw);
+        $agentCode = strtoupper($raw);
+        if ($raw === '') {
+            Response::error('Please enter your registered Agent ID or mobile number.', 422);
         }
 
-        Security::checkRateLimit('otp_request', $mobile . '|' . Security::getClientIp(), 5, 900);
+        Security::checkRateLimit('otp_request', ($mobile ?? $agentCode) . '|' . Security::getClientIp(), 8, 900);
 
         $pdo = Database::pdo();
         $stmt = $pdo->prepare(
             'SELECT u.*, r.slug AS role_slug
              FROM users u
              INNER JOIN roles r ON r.id = u.role_id
-             WHERE u.mobile = ?
+             WHERE r.slug = "field_agent"
+               AND ((? IS NOT NULL AND u.mobile = ?) OR UPPER(COALESCE(u.agent_code, "")) = ?)
              LIMIT 1'
         );
-        $stmt->execute([$mobile]);
+        $stmt->execute([$mobile, $mobile, $agentCode]);
         $user = $stmt->fetch();
 
         if (!$user || $user['role_slug'] !== 'field_agent') {
-            Response::error('No active field agent account found for this mobile number.', 404);
+            Response::error('No active field agent account found for this Agent ID / mobile.', 404);
         }
         if ($user['status'] !== 'active') {
             Response::error('Agent account is ' . $user['status'] . '.', 403);
         }
+        if (empty($user['agent_code'])) {
+            $genCode = 'AG' . str_pad((string) $user['id'], 4, '0', STR_PAD_LEFT);
+            $pdo->prepare('UPDATE users SET agent_code = ? WHERE id = ?')->execute([$genCode, (int) $user['id']]);
+            $user['agent_code'] = $genCode;
+        }
 
+        $targetMobile = (string) $user['mobile'];
         $otp = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-        $otpHash = Security::hashToken($mobile . ':' . $otp);
+        $otpHash = Security::hashToken($targetMobile . ':' . $otp);
 
         $ins = $pdo->prepare(
             'INSERT INTO otp_challenges (mobile, purpose, otp_hash, expires_at)
              VALUES (?, "agent_login", ?, DATE_ADD(NOW(), INTERVAL 5 MINUTE))'
         );
-        $ins->execute([$mobile, $otpHash]);
+        $ins->execute([$targetMobile, $otpHash]);
 
         Security::auditLog((int) $user['id'], 'auth.otp_requested', 'user', (int) $user['id']);
 
+        $maskedMobile = strlen($targetMobile) > 4
+            ? str_repeat('*', strlen($targetMobile) - 4) . substr($targetMobile, -4)
+            : $targetMobile;
+
         $payload = [
-            'mobile'     => $mobile,
-            'expires_in' => 300,
+            'agent_code'    => (string) $user['agent_code'],
+            'mobile'        => $targetMobile,
+            'masked_mobile' => $maskedMobile,
+            'expires_in'    => 300,
         ];
 
         // Strict guard: never expose sandbox OTP in production
@@ -119,22 +134,38 @@ class AuthEngine
     }
 
     public static function verifyAgentOtp(
-        string $mobileRaw,
+        string $identifierRaw,
         string $otp,
         ?string $fcmToken = null,
         ?string $deviceUuid = null,
         string $platform = 'android',
         ?string $appVersion = null
     ): array {
-        $mobile = Validator::normalizeMobile($mobileRaw);
+        $raw = trim($identifierRaw);
+        $mobileCandidate = Validator::normalizeMobile($raw);
+        $agentCodeCandidate = strtoupper($raw);
         $otp = trim($otp);
-        if ($mobile === null || !preg_match('/^\d{6}$/', $otp)) {
-            Response::error('Valid mobile number and 6-digit OTP are required.', 422);
+        if ($raw === '' || !preg_match('/^\d{6}$/', $otp)) {
+            Response::error('Valid Agent ID / mobile number and 6-digit OTP are required.', 422);
         }
 
+        $pdo = Database::pdo();
+        $uLookup = $pdo->prepare(
+            'SELECT u.*, r.slug AS role_slug, r.name AS role_name, r.permissions_json
+             FROM users u INNER JOIN roles r ON r.id = u.role_id
+             WHERE r.slug = "field_agent"
+               AND ((? IS NOT NULL AND u.mobile = ?) OR UPPER(COALESCE(u.agent_code, "")) = ?)
+             LIMIT 1'
+        );
+        $uLookup->execute([$mobileCandidate, $mobileCandidate, $agentCodeCandidate]);
+        $user = $uLookup->fetch();
+        if (!$user || $user['status'] !== 'active') {
+            Response::error('Agent account unavailable.', 403);
+        }
+
+        $mobile = (string) $user['mobile'];
         Security::checkRateLimit('otp_verify', $mobile . '|' . Security::getClientIp(), 15, 300);
 
-        $pdo = Database::pdo();
         $stmt = $pdo->prepare(
             'SELECT * FROM otp_challenges
              WHERE mobile = ? AND purpose = "agent_login" AND verified_at IS NULL AND expires_at > NOW()
@@ -158,17 +189,6 @@ class AuthEngine
         }
 
         $pdo->prepare('UPDATE otp_challenges SET verified_at = NOW() WHERE id = ?')->execute([(int) $challenge['id']]);
-
-        $uStmt = $pdo->prepare(
-            'SELECT u.*, r.slug AS role_slug, r.name AS role_name, r.permissions_json
-             FROM users u INNER JOIN roles r ON r.id = u.role_id
-             WHERE u.mobile = ? LIMIT 1'
-        );
-        $uStmt->execute([$mobile]);
-        $user = $uStmt->fetch();
-        if (!$user || $user['status'] !== 'active') {
-            Response::error('Agent account unavailable.', 403);
-        }
 
         $pdo->prepare('UPDATE users SET last_login_at = NOW(), availability_status = "online", last_heartbeat_at = NOW() WHERE id = ?')
             ->execute([(int) $user['id']]);
@@ -275,11 +295,18 @@ class AuthEngine
         $uStmt->execute([$userId]);
         $row = $uStmt->fetch() ?: [];
 
+        // Auto-assign queued leads when a manager comes online/heartbeats cleanly
+        $autoAssigned = 0;
+        if ($user['role_slug'] === 'backend_manager' && ($row['availability_status'] ?? 'offline') === 'online') {
+            $autoAssigned = QueueEngine::autoAssignQueuedApplications();
+        }
+
         return [
             'availability_status' => (string) ($row['availability_status'] ?? 'online'),
             'last_heartbeat_at'   => $row['last_heartbeat_at'] ?? null,
             'renewed_locks'       => $renewedLocks,
             'released_locks'      => $releasedLocks,
+            'auto_assigned'       => $autoAssigned,
         ];
     }
 
@@ -333,6 +360,7 @@ class AuthEngine
     {
         return [
             'id'                  => (int) $user['id'],
+            'agent_code'          => $user['agent_code'] ?? null,
             'full_name'           => (string) $user['full_name'],
             'email'               => $user['email'],
             'mobile'              => (string) $user['mobile'],
@@ -340,6 +368,7 @@ class AuthEngine
             'role_name'           => (string) ($user['role_name'] ?? ''),
             'status'              => (string) $user['status'],
             'availability_status' => (string) ($user['availability_status'] ?? 'offline'),
+            'max_active_leads'    => (int) ($user['max_active_leads'] ?? 5),
             'permissions'         => isset($user['permissions_json'])
                 ? (json_decode((string) $user['permissions_json'], true) ?: [])
                 : ($user['permissions'] ?? []),
@@ -350,7 +379,8 @@ class AuthEngine
     {
         $pdo = Database::pdo();
         $hbTtl = max(30, (int) (env('MANAGER_HEARTBEAT_TTL_SECONDS', '90') ?: 90));
-        $sql = "SELECT u.id, u.full_name, u.email, u.mobile, u.status,
+        $sql = "SELECT u.id, u.agent_code, u.full_name, u.email, u.mobile, u.status,
+                       u.max_active_leads,
                        CASE
                            WHEN u.availability_status IN ('online','busy') AND u.last_heartbeat_at IS NOT NULL AND u.last_heartbeat_at >= DATE_SUB(NOW(), INTERVAL {$hbTtl} SECOND)
                            THEN u.availability_status
@@ -359,7 +389,8 @@ class AuthEngine
                        u.last_heartbeat_at, u.last_login_at, u.created_at,
                        r.slug AS role_slug, r.name AS role_name,
                        (SELECT COUNT(*) FROM applications a WHERE a.agent_id = u.id) AS submitted_apps,
-                       (SELECT COUNT(*) FROM applications a WHERE a.assigned_manager_id = u.id AND a.status IN ('Completed','Approved')) AS processed_apps
+                       (SELECT COUNT(*) FROM applications a WHERE a.assigned_manager_id = u.id AND a.status IN ('Assigned','Processing','OTP Required','Documents Required','Verification Pending')) AS active_leads,
+                       (SELECT COUNT(*) FROM applications a WHERE a.assigned_manager_id = u.id AND a.status IN ('Processing Completed','Completed','Approved','Pending Admin Review')) AS processed_apps
                 FROM users u
                 INNER JOIN roles r ON r.id = u.role_id";
         $params = [];
@@ -370,7 +401,15 @@ class AuthEngine
         $sql .= ' ORDER BY u.created_at DESC, u.id DESC';
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
-        return $stmt->fetchAll();
+        $rows = $stmt->fetchAll();
+        foreach ($rows as &$r) {
+            $r['id'] = (int) $r['id'];
+            $r['max_active_leads'] = (int) ($r['max_active_leads'] ?? 5);
+            $r['submitted_apps'] = (int) ($r['submitted_apps'] ?? 0);
+            $r['active_leads'] = (int) ($r['active_leads'] ?? 0);
+            $r['processed_apps'] = (int) ($r['processed_apps'] ?? 0);
+        }
+        return $rows;
     }
 
     public static function createOrUpdateUser(array $input, int $actorId): array
@@ -384,6 +423,9 @@ class AuthEngine
         $rawStatus = (string) ($input['status'] ?? 'active');
         $status = in_array($rawStatus, ['active', 'inactive', 'suspended'], true) ? $rawStatus : 'active';
         $password = (string) ($input['password'] ?? '');
+        $agentCodeRaw = strtoupper(preg_replace('/[^A-Za-z0-9_-]/', '', (string) ($input['agent_code'] ?? '')));
+        $agentCode = $agentCodeRaw !== '' ? mb_substr($agentCodeRaw, 0, 32, 'UTF-8') : null;
+        $maxActiveLeads = max(1, min(100, (int) ($input['max_active_leads'] ?? 5)));
 
         if ($fullName === '' || $mobile === null) {
             Response::error('Full name and valid 10-15 digit mobile number are required.', 422);
@@ -396,6 +438,14 @@ class AuthEngine
             Response::error('Invalid role selected.', 422);
         }
 
+        if ($agentCode !== null) {
+            $acDup = $pdo->prepare('SELECT id FROM users WHERE agent_code = ? AND id != ? LIMIT 1');
+            $acDup->execute([$agentCode, $id]);
+            if ($acDup->fetchColumn() !== false) {
+                Response::error('Agent ID is already assigned to another user.', 409);
+            }
+        }
+
         if ($id > 0) {
             $dupStmt = $pdo->prepare('SELECT id FROM users WHERE (mobile = ? OR (email IS NOT NULL AND email = ?)) AND id != ? LIMIT 1');
             $dupStmt->execute([$mobile, $email, $id]);
@@ -403,19 +453,26 @@ class AuthEngine
                 Response::error('Mobile number or email already belongs to another user.', 409);
             }
 
+            if ($roleSlug === 'field_agent' && $agentCode === null) {
+                $curCodeStmt = $pdo->prepare('SELECT agent_code FROM users WHERE id = ? LIMIT 1');
+                $curCodeStmt->execute([$id]);
+                $existingCode = $curCodeStmt->fetchColumn();
+                $agentCode = ($existingCode && $existingCode !== '') ? (string) $existingCode : ('AG' . str_pad((string) $id, 4, '0', STR_PAD_LEFT));
+            }
+
             if ($password !== '') {
                 $hash = password_hash($password, PASSWORD_DEFAULT);
-                $upd = $pdo->prepare('UPDATE users SET role_id = ?, full_name = ?, email = ?, mobile = ?, password_hash = ?, status = ? WHERE id = ?');
-                $upd->execute([(int) $roleId, $fullName, $email, $mobile, $hash, $status, $id]);
+                $upd = $pdo->prepare('UPDATE users SET role_id = ?, agent_code = ?, full_name = ?, email = ?, mobile = ?, password_hash = ?, status = ?, max_active_leads = ? WHERE id = ?');
+                $upd->execute([(int) $roleId, $agentCode, $fullName, $email, $mobile, $hash, $status, $maxActiveLeads, $id]);
             } else {
-                $upd = $pdo->prepare('UPDATE users SET role_id = ?, full_name = ?, email = ?, mobile = ?, status = ? WHERE id = ?');
-                $upd->execute([(int) $roleId, $fullName, $email, $mobile, $status, $id]);
+                $upd = $pdo->prepare('UPDATE users SET role_id = ?, agent_code = ?, full_name = ?, email = ?, mobile = ?, status = ?, max_active_leads = ? WHERE id = ?');
+                $upd->execute([(int) $roleId, $agentCode, $fullName, $email, $mobile, $status, $maxActiveLeads, $id]);
             }
             if ($roleSlug === 'field_agent') {
                 self::ensureWallet($pdo, $id);
             }
-            Security::auditLog($actorId, 'user.updated', 'user', $id, ['role' => $roleSlug, 'status' => $status]);
-            return ['id' => $id];
+            Security::auditLog($actorId, 'user.updated', 'user', $id, ['role' => $roleSlug, 'status' => $status, 'max_active_leads' => $maxActiveLeads]);
+            return ['id' => $id, 'agent_code' => $agentCode];
         }
 
         if (in_array($roleSlug, ['super_admin', 'backend_manager'], true) && strlen($password) < 8) {
@@ -429,14 +486,18 @@ class AuthEngine
         }
 
         $hash = $password !== '' ? password_hash($password, PASSWORD_DEFAULT) : null;
-        $ins = $pdo->prepare('INSERT INTO users (role_id, full_name, email, mobile, password_hash, status) VALUES (?, ?, ?, ?, ?, ?)');
-        $ins->execute([(int) $roleId, $fullName, $email, $mobile, $hash, $status]);
+        $ins = $pdo->prepare('INSERT INTO users (role_id, agent_code, full_name, email, mobile, password_hash, status, max_active_leads) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+        $ins->execute([(int) $roleId, $agentCode, $fullName, $email, $mobile, $hash, $status, $maxActiveLeads]);
         $newId = (int) $pdo->lastInsertId();
 
         if ($roleSlug === 'field_agent') {
+            if ($agentCode === null) {
+                $agentCode = 'AG' . str_pad((string) $newId, 4, '0', STR_PAD_LEFT);
+                $pdo->prepare('UPDATE users SET agent_code = ? WHERE id = ?')->execute([$agentCode, $newId]);
+            }
             self::ensureWallet($pdo, $newId);
         }
-        Security::auditLog($actorId, 'user.created', 'user', $newId, ['role' => $roleSlug]);
-        return ['id' => $newId];
+        Security::auditLog($actorId, 'user.created', 'user', $newId, ['role' => $roleSlug, 'agent_code' => $agentCode]);
+        return ['id' => $newId, 'agent_code' => $agentCode];
     }
 }

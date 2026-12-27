@@ -91,7 +91,7 @@ $(function () {
     }
 
     function loadTabData(tab) {
-        if (tab === 'overview' || tab === 'reports') loadDashboard();
+        if (tab === 'overview' || tab === 'reports') { loadDashboard(); if (tab === 'reports') loadAuditLogs(); }
         if (tab === 'campaigns') { loadCampaigns(); loadAccessRequests(); }
         if (tab === 'applications' || tab === 'overview') loadApplications();
         if (tab === 'queue') loadQueue();
@@ -101,6 +101,21 @@ $(function () {
         if (tab === 'notifications') loadNotifications();
         if (tab === 'settings') loadSettingsAndRbac();
     }
+
+    function loadAuditLogs() {
+        PF.api('GET', 'audit-logs', { limit: 100 }).done(res => {
+            $('#auditLogsBody').html((res.logs || []).map(l => `
+                <tr>
+                    <td class="text-muted text-nowrap">${PF.esc(l.created_at)}</td>
+                    <td>${PF.esc(l.actor_name || 'System')}</td>
+                    <td class="mono fw-semibold">${PF.esc(l.action)}</td>
+                    <td class="mono">${PF.esc(l.entity_type || '')}${l.entity_id ? '#' + l.entity_id : ''}</td>
+                    <td class="small text-muted text-truncate" style="max-width:260px;">${PF.esc(l.details_json || '')}</td>
+                </tr>`).join('') || '<tr><td colspan="5" class="text-center text-muted py-3">No audit events yet.</td></tr>');
+        });
+    }
+
+    $('#refreshAuditLogsBtn').on('click', loadAuditLogs);
 
     function scheduleNextPoll() {
         if (pollTimer) clearTimeout(pollTimer);
@@ -318,13 +333,50 @@ $(function () {
         $r.find('.f-opts').toggleClass('d-none', isFile);
     });
 
-    function populateManagerSelect(selectedIds) {
-        const $sel = $('#campManagersSelect').empty();
+    const MGR_PERM_KEYS = [
+        'can_view_leads', 'can_view_customer', 'can_view_docs', 'can_chat',
+        'can_request_otp', 'can_mark_wrong_otp', 'can_update_status', 'can_complete',
+        'can_push_admin_review', 'can_direct_approve', 'can_approve_with_credit',
+        'can_reject', 'can_hold'
+    ];
+
+    function populateManagerSelect(assignedManagers) {
+        const assignedMap = {};
+        (assignedManagers || []).forEach(m => {
+            assignedMap[Number(m.manager_id)] = m;
+        });
+        const $tb = $('#campManagersPermTable').empty();
+        if (!cachedManagers.length) {
+            $tb.html('<tr><td colspan="15" class="text-center text-muted py-2">No active managers created yet.</td></tr>');
+            return;
+        }
         cachedManagers.forEach(m => {
-            const sel = (selectedIds || []).includes(Number(m.id)) ? 'selected' : '';
-            $sel.append(`<option value="${m.id}" ${sel}>${PF.esc(m.full_name)} (${PF.esc(m.mobile)})</option>`);
+            const mId = Number(m.id);
+            const cur = assignedMap[mId] || null;
+            const isAssigned = Boolean(cur);
+            const defaults = {
+                can_view_leads: true, can_view_customer: true, can_view_docs: true, can_chat: true,
+                can_request_otp: true, can_mark_wrong_otp: true, can_update_status: true, can_complete: true,
+                can_push_admin_review: true, can_direct_approve: false, can_approve_with_credit: false,
+                can_reject: true, can_hold: true
+            };
+            const permCells = MGR_PERM_KEYS.map(pk => {
+                const checked = cur ? Boolean(cur[pk]) : defaults[pk];
+                return `<td class="text-center"><input type="checkbox" class="form-check-input camp-mgr-perm" data-perm="${pk}" ${checked ? 'checked' : ''} ${isAssigned ? '' : 'disabled'}></td>`;
+            }).join('');
+            $tb.append(`
+                <tr class="camp-mgr-row" data-mgr-id="${mId}">
+                    <td class="text-center"><input type="checkbox" class="form-check-input camp-mgr-assign" ${isAssigned ? 'checked' : ''}></td>
+                    <td class="text-nowrap fw-semibold">${PF.esc(m.full_name)}</td>
+                    ${permCells}
+                </tr>`);
         });
     }
+
+    $(document).on('change', '.camp-mgr-assign', function () {
+        const checked = $(this).is(':checked');
+        $(this).closest('.camp-mgr-row').find('.camp-mgr-perm').prop('disabled', !checked);
+    });
 
     function populateAgentSelect(selectedIds) {
         const $sel = $('#campAgentsSelect').empty();
@@ -351,6 +403,7 @@ $(function () {
         $('#campId').val(0);
         $('#campStatus').val('published');
         $('#campVisibility').val('public');
+        $('#campAllowDirectPublic').prop('checked', false);
         $('#campReqApproval').prop('checked', true);
         $('#campEnforceName').prop('checked', true);
         $('#campEnforceMobile').prop('checked', true);
@@ -383,6 +436,7 @@ $(function () {
             $('#campCommission').val(c.commission_amount);
             $('#campStatus').val(c.status);
             $('#campVisibility').val(c.visibility || 'public');
+            $('#campAllowDirectPublic').prop('checked', Boolean(c.allow_direct_public));
             $('#campLogoUrl').val(c.logo_url || '');
             $('#campDupScope').val(c.duplicate_mobile_scope);
             $('#campPriorityWeight').val(c.priority_weight || 1);
@@ -407,7 +461,7 @@ $(function () {
 
             $('#dynamicFieldsContainer').empty();
             (c.fields || []).forEach(f => addFieldRow(f));
-            populateManagerSelect((c.assigned_managers || []).map(m => Number(m.manager_id)));
+            populateManagerSelect(c.assigned_managers || []);
             populateAgentSelect((c.approved_agents || []).map(a => Number(a.agent_id)));
             showCampaignBuilderPage('Edit Campaign: ' + c.title);
         });
@@ -439,6 +493,18 @@ $(function () {
             });
         });
 
+        const managerAssignments = [];
+        $('.camp-mgr-row').each(function () {
+            const $row = $(this);
+            if ($row.find('.camp-mgr-assign').is(':checked')) {
+                const entry = { manager_id: Number($row.data('mgr-id')) };
+                $row.find('.camp-mgr-perm').each(function () {
+                    entry[$(this).data('perm')] = $(this).is(':checked');
+                });
+                managerAssignments.push(entry);
+            }
+        });
+
         const payload = {
             id: Number($('#campId').val()) || 0,
             title: $('#campTitle').val().trim(),
@@ -446,6 +512,7 @@ $(function () {
             commission_amount: Number($('#campCommission').val() || 0),
             status: $('#campStatus').val(),
             visibility: $('#campVisibility').val(),
+            allow_direct_public: $('#campAllowDirectPublic').is(':checked'),
             logo_url: $('#campLogoUrl').val().trim(),
             duplicate_mobile_scope: $('#campDupScope').val(),
             priority_weight: Number($('#campPriorityWeight').val() || 1),
@@ -456,7 +523,7 @@ $(function () {
             provider_code: $('#campProviderCode').val().trim(),
             requires_admin_approval: $('#campReqApproval').is(':checked'),
             provider_otp_enabled: $('#campProviderOtp').is(':checked'),
-            manager_ids: ($('#campManagersSelect').val() || []).map(Number),
+            manager_assignments: managerAssignments,
             approved_agent_ids: ($('#campAgentsSelect').val() || []).map(Number),
             settings: {
                 branding_badge: $('#campBrandBadge').val().trim(),
@@ -688,24 +755,50 @@ $(function () {
     function loadUsers(role, targetSelector) {
         PF.api('GET', 'users', { role }).done(res => {
             const list = res.users || [];
-            $(targetSelector).html(list.map(u => `
-                <tr>
-                    <td class="fw-semibold">${PF.esc(u.full_name)}</td>
-                    <td class="mono">${PF.esc(u.mobile)}</td>
-                    <td>${PF.esc(u.email || '-')}</td>
-                    <td>${role === 'field_agent' ? u.submitted_apps : u.processed_apps}</td>
-                    <td>${PF.statusBadge(u.status)} ${role === 'backend_manager' && u.availability_status ? PF.statusBadge(u.availability_status) : ''}</td>
-                    <td class="text-end">
-                        <button class="btn btn-sm btn-outline-primary btn-edit-user" data-user='${PF.esc(JSON.stringify(u))}'>Edit</button>
-                    </td>
-                </tr>`).join('') || '<tr><td colspan="6" class="text-center text-muted py-4">No accounts found.</td></tr>');
+            if (role === 'field_agent') {
+                $(targetSelector).html(list.map(u => `
+                    <tr>
+                        <td class="mono fw-bold text-primary">${PF.esc(u.agent_code || ('AG' + String(u.id).padStart(4, '0')))}</td>
+                        <td class="fw-semibold">${PF.esc(u.full_name)}</td>
+                        <td class="mono">${PF.esc(u.mobile)}</td>
+                        <td>${PF.esc(u.email || '-')}</td>
+                        <td>${u.submitted_apps}</td>
+                        <td>${PF.statusBadge(u.status)}</td>
+                        <td class="text-end">
+                            <button class="btn btn-sm btn-outline-primary btn-edit-user" data-user='${PF.esc(JSON.stringify(u))}'>Edit</button>
+                        </td>
+                    </tr>`).join('') || '<tr><td colspan="7" class="text-center text-muted py-4">No agents found.</td></tr>');
+            } else {
+                $(targetSelector).html(list.map(u => `
+                    <tr>
+                        <td class="fw-semibold">${PF.esc(u.full_name)}</td>
+                        <td class="mono">${PF.esc(u.mobile)}</td>
+                        <td>${PF.esc(u.email || '-')}</td>
+                        <td><span class="badge text-bg-light border">${u.active_leads ?? 0} / ${u.max_active_leads ?? 5}</span></td>
+                        <td>${u.processed_apps}</td>
+                        <td>${PF.statusBadge(u.status)} ${u.availability_status ? PF.statusBadge(u.availability_status) : ''}</td>
+                        <td class="text-end">
+                            <button class="btn btn-sm btn-outline-primary btn-edit-user" data-user='${PF.esc(JSON.stringify(u))}'>Edit</button>
+                        </td>
+                    </tr>`).join('') || '<tr><td colspan="7" class="text-center text-muted py-4">No managers found.</td></tr>');
+            }
         });
     }
+
+    function syncUserRoleFields() {
+        const role = $('#usrRole').val();
+        $('#usrAgentCodeWrap').toggleClass('d-none', role !== 'field_agent');
+        $('#usrMaxLeadsWrap').toggleClass('d-none', role !== 'backend_manager');
+    }
+
+    $('#usrRole').on('change', syncUserRoleFields);
 
     $('.btn-new-user').on('click', function () {
         $('#userForm')[0].reset();
         $('#usrId').val(0);
         $('#usrRole').val($(this).data('role'));
+        $('#usrMaxLeads').val(5);
+        syncUserRoleFields();
         $('#userModalTitle').text('Create User');
         userModal.show();
     });
@@ -714,11 +807,14 @@ $(function () {
         const u = JSON.parse($(this).attr('data-user'));
         $('#usrId').val(u.id);
         $('#usrRole').val(u.role_slug);
+        $('#usrAgentCode').val(u.agent_code || '');
+        $('#usrMaxLeads').val(u.max_active_leads || 5);
         $('#usrName').val(u.full_name);
         $('#usrMobile').val(u.mobile);
         $('#usrEmail').val(u.email || '');
         $('#usrPassword').val('');
         $('#usrStatus').val(u.status);
+        syncUserRoleFields();
         $('#userModalTitle').text('Edit User');
         userModal.show();
     });
@@ -728,6 +824,8 @@ $(function () {
         PF.api('POST', 'users', {
             id: Number($('#usrId').val()) || 0,
             role: $('#usrRole').val(),
+            agent_code: $('#usrAgentCode').val().trim(),
+            max_active_leads: Number($('#usrMaxLeads').val() || 5),
             full_name: $('#usrName').val().trim(),
             mobile: $('#usrMobile').val().trim(),
             email: $('#usrEmail').val().trim(),
@@ -841,6 +939,9 @@ $(function () {
             $('#setCurrency').val(s.currency_symbol || 'INR');
             $('#setLockTtl').val(s.default_lock_ttl_seconds || 300);
             $('#setMinWithdrawal').val(s.min_withdrawal_amount || 100);
+            $('#setPollInterval').val(s.queue_poll_interval_seconds || 5);
+            $('#setMaxActiveLeads').val(s.default_max_active_leads || 5);
+            $('#setAutoAssign').prop('checked', String(s.auto_assign_enabled ?? '1') !== '0');
             renderFcmStatus(res.fcm);
         });
 
@@ -865,8 +966,11 @@ $(function () {
             platform_name: $('#setPlatformName').val().trim(),
             currency_symbol: $('#setCurrency').val().trim(),
             default_lock_ttl_seconds: $('#setLockTtl').val(),
-            min_withdrawal_amount: $('#setMinWithdrawal').val()
-        }).done(() => PF.toast('Settings updated.'));
+            min_withdrawal_amount: $('#setMinWithdrawal').val(),
+            queue_poll_interval_seconds: $('#setPollInterval').val(),
+            default_max_active_leads: $('#setMaxActiveLeads').val(),
+            auto_assign_enabled: $('#setAutoAssign').is(':checked') ? '1' : '0'
+        }).done(() => PF.toast('Settings & queue config updated.'));
     });
 
     $('#fcmForm').on('submit', function (e) {

@@ -26,12 +26,69 @@ class ApplicationHistoryItem {
   }
 }
 
+class OtpRequestItem {
+  final int id;
+  final String requestUid;
+  final int applicationId;
+  final int sequenceNo;
+  final String purposeLabel;
+  final String status;
+  final String? otpMasked;
+  final String? wrongReason;
+  final String? requestedByName;
+  final String? submittedAt;
+  final String? verifiedAt;
+  final String? expiresAt;
+  final String createdAt;
+
+  const OtpRequestItem({
+    required this.id,
+    required this.requestUid,
+    required this.applicationId,
+    required this.sequenceNo,
+    required this.purposeLabel,
+    required this.status,
+    this.otpMasked,
+    this.wrongReason,
+    this.requestedByName,
+    this.submittedAt,
+    this.verifiedAt,
+    this.expiresAt,
+    required this.createdAt,
+  });
+
+  bool get isPending => status == 'pending';
+  bool get isWrong => status == 'wrong_otp';
+
+  factory OtpRequestItem.fromJson(Map<String, dynamic> json) {
+    return OtpRequestItem(
+      id: parseInt(json['id']),
+      requestUid: (json['request_uid'] ?? '').toString(),
+      applicationId: parseInt(json['application_id']),
+      sequenceNo: parseInt(json['sequence_no'], 1),
+      purposeLabel: (json['purpose_label'] ?? 'Customer OTP').toString(),
+      status: (json['status'] ?? 'pending').toString(),
+      otpMasked: json['otp_masked']?.toString(),
+      wrongReason: json['wrong_reason']?.toString(),
+      requestedByName: json['requested_by_name']?.toString(),
+      submittedAt: json['submitted_at']?.toString(),
+      verifiedAt: json['verified_at']?.toString(),
+      expiresAt: json['expires_at']?.toString(),
+      createdAt: (json['created_at'] ?? '').toString(),
+    );
+  }
+}
+
 class ApplicationChatNote {
   final int id;
   final int userId;
   final String authorName;
   final String authorRole;
+  final String messageType;
   final String note;
+  final int? documentId;
+  final String? attachmentName;
+  final String? attachmentMime;
   final String createdAt;
   final String? readAt;
 
@@ -40,12 +97,17 @@ class ApplicationChatNote {
     required this.userId,
     required this.authorName,
     required this.authorRole,
+    this.messageType = 'text',
     required this.note,
+    this.documentId,
+    this.attachmentName,
+    this.attachmentMime,
     required this.createdAt,
     this.readAt,
   });
 
   bool get isAgent => authorRole == 'field_agent';
+  bool get isSystem => messageType == 'system' || messageType == 'otp_event';
   bool get isRead => readAt != null && readAt!.isNotEmpty;
 
   factory ApplicationChatNote.fromJson(Map<String, dynamic> json) {
@@ -55,7 +117,11 @@ class ApplicationChatNote {
       userId: parseInt(json['user_id']),
       authorName: (json['author_name'] ?? 'Team').toString(),
       authorRole: (json['author_role'] ?? 'backend_manager').toString(),
+      messageType: (json['message_type'] ?? 'text').toString(),
       note: (json['note'] ?? '').toString(),
+      documentId: parseIntOrNull(json['document_id']),
+      attachmentName: json['attachment_name']?.toString(),
+      attachmentMime: json['attachment_mime']?.toString(),
       createdAt: (json['created_at'] ?? '').toString(),
       readAt: (rawReadAt == null || rawReadAt.isEmpty) ? null : rawReadAt,
     );
@@ -106,6 +172,7 @@ class ApplicationRecord {
   final List<ApplicationDocument> documents;
   final List<ApplicationHistoryItem> history;
   final List<ApplicationChatNote> notes;
+  final List<OtpRequestItem> otpRequests;
 
   const ApplicationRecord({
     required this.id,
@@ -128,7 +195,22 @@ class ApplicationRecord {
     this.documents = const [],
     this.history = const [],
     this.notes = const [],
+    this.otpRequests = const [],
   });
+
+  OtpRequestItem? get pendingOtpRequest {
+    for (final r in otpRequests) {
+      if (r.isPending) return r;
+    }
+    return null;
+  }
+
+  OtpRequestItem? get latestWrongOtpRequest {
+    for (final r in otpRequests) {
+      if (r.isWrong) return r;
+    }
+    return null;
+  }
 
   factory ApplicationRecord.fromJson(Map<String, dynamic> json) {
     return ApplicationRecord(
@@ -139,7 +221,7 @@ class ApplicationRecord {
       customerName: (json['customer_name'] ?? '').toString(),
       customerMobile: (json['customer_mobile'] ?? '').toString(),
       customerEmail: json['customer_email']?.toString(),
-      status: (json['status'] ?? 'Submitted').toString(),
+      status: (json['status'] ?? 'New').toString(),
       queuePosition: parseIntOrNull(json['queue_position']),
       priority: parseInt(json['priority'], 1),
       verificationStatus: (json['verification_status'] ?? 'none').toString(),
@@ -162,6 +244,11 @@ class ApplicationRecord {
       notes: (json['notes'] as List?)
               ?.whereType<Map>()
               .map((e) => ApplicationChatNote.fromJson(e.cast<String, dynamic>()))
+              .toList() ??
+          const [],
+      otpRequests: (json['otp_requests'] as List?)
+              ?.whereType<Map>()
+              .map((e) => OtpRequestItem.fromJson(e.cast<String, dynamic>()))
               .toList() ??
           const [],
     );

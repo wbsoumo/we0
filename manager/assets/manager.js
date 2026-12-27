@@ -289,25 +289,70 @@ $(function () {
                 </div>`).join('')
             : '<div class="col-12 small text-muted">No extra text fields.</div>');
 
+        if (a.manager_permissions) {
+            const p = a.manager_permissions;
+            $('.btn-proc-status[data-status="Processing"], .btn-proc-status[data-status="Documents Required"]').toggleClass('d-none', !p.can_update_status);
+            $('.btn-proc-status[data-status="Processing Completed"]').toggleClass('d-none', !p.can_complete);
+            $('.btn-final-action').each(function () {
+                const reqPerm = $(this).data('perm');
+                $(this).toggleClass('d-none', reqPerm ? !p[reqPerm] : false);
+            });
+            $('#wsMultiOtpCard').toggleClass('d-none', !p.can_request_otp);
+            $('#procNoteInput, #wsChatAttachBtn, #wsChatSendBtn').prop('disabled', !p.can_chat);
+        } else {
+            $('.btn-proc-status, .btn-final-action').removeClass('d-none');
+            $('#wsMultiOtpCard').removeClass('d-none');
+            $('#procNoteInput, #wsChatAttachBtn, #wsChatSendBtn').prop('disabled', false);
+        }
+
+        const canViewDocs = !a.manager_permissions || a.manager_permissions.can_view_docs;
         const docs = a.documents || [];
-        $('#wsDocsSidebar').html(docs.length
-            ? docs.map(d => {
-                const url = `${PF.apiBase}/documents/${d.id}`;
-                const isImg = (d.mime_type || '').startsWith('image/');
-                return `
-                    <div class="col-6">
-                        <div class="doc-preview-tile text-center">
-                            <a href="#" class="btn-doc-preview text-decoration-none" data-url="${PF.esc(url)}" data-name="${PF.esc(d.original_name)}" data-img="${isImg ? '1' : '0'}">
-                                ${isImg
-                                    ? `<img src="${PF.esc(url)}" class="img-fluid rounded mb-1" style="height:78px;width:100%;object-fit:cover;">`
-                                    : `<div class="py-3 text-primary"><i class="bi bi-file-earmark-pdf fs-3"></i></div>`}
-                                <div class="small fw-semibold text-truncate text-dark">${PF.esc(d.field_key)}</div>
-                                <div class="text-muted text-truncate" style="font-size:0.7rem;">${PF.esc(d.original_name)}</div>
-                            </a>
-                        </div>
-                    </div>`;
-            }).join('')
-            : '<div class="col-12 small text-muted">No documents uploaded.</div>');
+        $('#wsDocsSidebar').html(!canViewDocs
+            ? '<div class="col-12 small text-danger">Document viewing restricted by Admin.</div>'
+            : (docs.length
+                ? docs.map(d => {
+                    const url = `${PF.apiBase}/documents/${d.id}`;
+                    const isImg = (d.mime_type || '').startsWith('image/');
+                    return `
+                        <div class="col-6">
+                            <div class="doc-preview-tile text-center">
+                                <a href="#" class="btn-doc-preview text-decoration-none" data-url="${PF.esc(url)}" data-name="${PF.esc(d.original_name)}" data-img="${isImg ? '1' : '0'}">
+                                    ${isImg
+                                        ? `<img src="${PF.esc(url)}" class="img-fluid rounded mb-1" style="height:78px;width:100%;object-fit:cover;">`
+                                        : `<div class="py-3 text-primary"><i class="bi bi-file-earmark-pdf fs-3"></i></div>`}
+                                    <div class="small fw-semibold text-truncate text-dark">${PF.esc(d.field_key)}</div>
+                                    <div class="text-muted text-truncate" style="font-size:0.7rem;">${PF.esc(d.original_name)}</div>
+                                </a>
+                            </div>
+                        </div>`;
+                }).join('')
+                : '<div class="col-12 small text-muted">No documents uploaded.</div>'));
+
+        // Restricted Multi-OTP Requests list
+        const otpReqs = a.otp_requests || [];
+        const canWrongOtp = !a.manager_permissions || a.manager_permissions.can_mark_wrong_otp;
+        $('#wsOtpCountBadge').text(`${otpReqs.length}`);
+        $('#wsOtpRequestsList').html(otpReqs.length
+            ? otpReqs.map(o => `
+                <div class="p-2 rounded border bg-white">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span class="mono fw-bold">#${o.sequence_no} ${PF.esc(o.request_uid)}</span>
+                        ${PF.statusBadge(o.status)}
+                    </div>
+                    <div class="text-muted mb-1">${PF.esc(o.purpose_label)}</div>
+                    ${o.otp_value ? `
+                        <div class="p-2 rounded bg-success bg-opacity-10 border border-success d-flex justify-content-between align-items-center mb-2">
+                            <span class="fw-semibold text-success">Submitted OTP:</span>
+                            <span class="fs-6 fw-bold mono text-dark">${PF.esc(o.otp_value)}</span>
+                        </div>` : (o.otp_masked ? `<div class="text-muted mono mb-1">OTP: ${PF.esc(o.otp_masked)}</div>` : '')}
+                    ${o.wrong_reason ? `<div class="text-danger mb-1">Reason: ${PF.esc(o.wrong_reason)}</div>` : ''}
+                    ${o.status === 'submitted' ? `
+                        <div class="d-flex gap-1">
+                            <button type="button" class="btn btn-xs btn-success btn-sm flex-grow-1 btn-otp-verify" data-req-id="${o.id}">Mark Verified</button>
+                            ${canWrongOtp ? `<button type="button" class="btn btn-xs btn-outline-danger btn-sm flex-grow-1 btn-otp-wrong" data-req-id="${o.id}">Wrong OTP</button>` : ''}
+                        </div>` : ''}
+                </div>`).join('')
+            : '<div class="text-muted">No OTP requested yet.</div>');
 
         if (a.provider_otp_enabled) {
             $('#procOtpCard').removeClass('d-none');
@@ -330,17 +375,29 @@ $(function () {
 
         $('#wsChatMessages').html(publicChat.length
             ? publicChat.map(n => {
+                const timeStr = (n.created_at || '').slice(11, 16) || n.created_at;
+                if (n.message_type === 'system' || n.message_type === 'otp_event') {
+                    return `<div class="wa-system-pill ${n.message_type === 'otp_event' ? 'otp' : ''}">${PF.esc(n.note)} <span class="text-muted ms-1">${PF.esc(timeStr)}</span></div>`;
+                }
                 const isMine = n.author_role !== 'field_agent';
                 const tick = isMine
                     ? (n.read_at
                         ? '<i class="bi bi-check2-all wa-tick-read" title="Read by agent"></i>'
                         : '<i class="bi bi-check2-all wa-tick-sent" title="Delivered"></i>')
                     : '';
-                const timeStr = (n.created_at || '').slice(11, 16) || n.created_at;
+                let attHtml = '';
+                if (n.document_id) {
+                    const docUrl = `${PF.apiBase}/documents/${n.document_id}`;
+                    const isImg = (n.attachment_mime || '').startsWith('image/');
+                    attHtml = isImg
+                        ? `<a href="#" class="btn-doc-preview d-block mb-1" data-url="${PF.esc(docUrl)}" data-name="${PF.esc(n.attachment_name || 'Image')}" data-img="1"><img src="${PF.esc(docUrl)}" class="img-fluid rounded" style="max-height:170px;"></a>`
+                        : `<a href="${PF.esc(docUrl)}" target="_blank" class="btn btn-sm btn-light border d-flex align-items-center gap-1 mb-1"><i class="bi bi-file-earmark-pdf text-danger"></i><span class="text-truncate" style="max-width:180px;">${PF.esc(n.attachment_name || 'Document')}</span></a>`;
+                }
                 return `
                     <div class="wa-msg-row ${isMine ? 'mine' : 'theirs'}">
                         <div class="wa-bubble ${isMine ? 'mine' : 'theirs'}">
                             ${!isMine ? `<div class="fw-semibold text-primary mb-1" style="font-size:0.72rem;">${PF.esc(n.author_name)}</div>` : ''}
+                            ${attHtml}
                             <div>${PF.esc(n.note)}</div>
                             <div class="wa-meta"><span>${PF.esc(timeStr)}</span>${tick}</div>
                         </div>
@@ -396,6 +453,7 @@ $(function () {
         const name = $(this).data('name');
         const isImg = $(this).data('img') === '1' || $(this).data('img') === 1;
         $('#docModalTitle').text(name);
+        $('#docModalDownloadBtn').attr('href', url).attr('download', name);
         if (isImg) {
             $('#docModalPdfNotice').addClass('d-none');
             $('#docModalImg').attr('src', url).removeClass('d-none');
@@ -405,6 +463,63 @@ $(function () {
             $('#docModalPdfNotice').removeClass('d-none');
         }
         docPreviewModal.show();
+    });
+
+    $(document).on('click', '.btn-final-action', function () {
+        if (!activeAppId) return;
+        const action = $(this).data('action');
+        let note = $('#wsInternalNoteInput').val().trim();
+        if (action === 'reject' && !note) {
+            note = (prompt('Enter rejection reason (required):') || '').trim();
+            if (!note) {
+                PF.toast('Rejection reason is required.', 'warning');
+                return;
+            }
+        }
+        PF.api('POST', `applications/${activeAppId}/final-action`, {
+            action,
+            note,
+            lock_version: activeLockVersion
+        }).done(res => {
+            $('#wsInternalNoteInput').val('');
+            PF.toast('Lead final action recorded.');
+            renderWorkspace(res.application);
+            loadDashboard();
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
+    });
+
+    $('#btnRequestCustomerOtp').on('click', function () {
+        if (!activeAppId) return;
+        const purpose = $('#wsOtpPurposeInput').val().trim() || 'Customer Verification OTP';
+        PF.api('POST', `applications/${activeAppId}/otp-requests`, { purpose_label: purpose })
+            .done(res => {
+                PF.toast('OTP request sent to Agent App.');
+                renderWorkspace(res.application);
+            })
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to request OTP.', 'error'));
+    });
+
+    $(document).on('click', '.btn-otp-wrong', function () {
+        if (!activeAppId) return;
+        const reqId = Number($(this).data('req-id'));
+        const reason = (prompt('Reason for Wrong OTP (optional):') || 'Incorrect OTP').trim();
+        PF.api('POST', `applications/${activeAppId}/otp-requests/${reqId}/wrong`, { reason, auto_reissue: true })
+            .done(res => {
+                PF.toast('Wrong OTP alert + retry request sent to Agent.');
+                renderWorkspace(res.application);
+            })
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
+    });
+
+    $(document).on('click', '.btn-otp-verify', function () {
+        if (!activeAppId) return;
+        const reqId = Number($(this).data('req-id'));
+        PF.api('POST', `applications/${activeAppId}/otp-requests/${reqId}/verify`, {})
+            .done(res => {
+                PF.toast('OTP marked verified.');
+                renderWorkspace(res.application);
+            })
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
     });
 
     $(document).on('click', '.btn-proc-status', function () {
@@ -428,20 +543,48 @@ $(function () {
         }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Status update failed.', 'error'));
     });
 
+    $('#wsChatAttachBtn').on('click', () => $('#wsChatFileInput').click());
+    $('#wsChatFileInput').on('change', function () {
+        const f = this.files && this.files[0];
+        if (f) {
+            $('#wsChatFileName').text(f.name);
+            $('#wsChatFilePreview').removeClass('d-none');
+        } else {
+            $('#wsChatFilePreview').addClass('d-none');
+        }
+    });
+    $('#wsChatFileClear').on('click', function () {
+        $('#wsChatFileInput').val('');
+        $('#wsChatFilePreview').addClass('d-none');
+    });
+
     $('#procNoteForm').on('submit', function (e) {
         e.preventDefault();
         if (!activeAppId) return;
         const msg = $('#procNoteInput').val().trim();
-        if (!msg) return;
-        PF.api('POST', `applications/${activeAppId}/notes`, {
-            note: msg,
-            is_internal: 0
-        })
-            .done(res => {
-                $('#procNoteInput').val('');
-                renderWorkspace(res.application);
-            })
-            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to send message.', 'error'));
+        const fileInput = document.getElementById('wsChatFileInput');
+        const file = fileInput && fileInput.files ? fileInput.files[0] : null;
+        if (!msg && !file) return;
+
+        let req;
+        if (file) {
+            const fd = new FormData();
+            fd.append('note', msg);
+            fd.append('is_internal', '0');
+            fd.append('attachment', file);
+            req = PF.api('POST', `applications/${activeAppId}/notes`, fd);
+        } else {
+            req = PF.api('POST', `applications/${activeAppId}/notes`, {
+                note: msg,
+                is_internal: 0
+            });
+        }
+        req.done(res => {
+            $('#procNoteInput').val('');
+            $('#wsChatFileInput').val('');
+            $('#wsChatFilePreview').addClass('d-none');
+            renderWorkspace(res.application);
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to send message.', 'error'));
     });
 
     $('#wsInternalNoteForm').on('submit', function (e) {

@@ -4,19 +4,100 @@ declare(strict_types=1);
 class ProcessingEngine
 {
     public const STATUSES = [
+        'New',
         'Draft',
         'Submitted',
         'Queued',
         'Assigned',
         'Processing',
+        'OTP Required',
+        'Documents Required',
+        'Processing Completed',
+        'Pending Admin Review',
+        'Approved',
+        'Rejected',
+        'On Hold',
+        // Legacy compatibility statuses
         'Verification Pending',
         'Verification Successful',
         'Verification Failed',
         'In Review',
-        'Approved',
-        'Rejected',
         'Completed',
     ];
+
+    public const MANAGER_PERMS = [
+        'can_view_leads',
+        'can_view_customer',
+        'can_view_docs',
+        'can_chat',
+        'can_request_otp',
+        'can_mark_wrong_otp',
+        'can_update_status',
+        'can_complete',
+        'can_push_admin_review',
+        'can_direct_approve',
+        'can_approve_with_credit',
+        'can_reject',
+        'can_hold',
+    ];
+
+    public static function getManagerCampaignPermissions(PDO $pdo, int $campaignId, array $user): array
+    {
+        if (($user['role_slug'] ?? '') === 'super_admin') {
+            return array_fill_keys(self::MANAGER_PERMS, true);
+        }
+        if (($user['role_slug'] ?? '') !== 'backend_manager') {
+            return array_fill_keys(self::MANAGER_PERMS, false);
+        }
+
+        $hasAnyStmt = $pdo->prepare('SELECT 1 FROM campaign_managers WHERE campaign_id = ? LIMIT 1');
+        $hasAnyStmt->execute([$campaignId]);
+        $hasExplicitManagers = $hasAnyStmt->fetchColumn() !== false;
+
+        if (!$hasExplicitManagers) {
+            // Campaign has no restricted manager assignments: default processing rights enabled,
+            // direct approval/credit reserved until explicitly granted by Super Admin.
+            $defaults = array_fill_keys(self::MANAGER_PERMS, true);
+            $defaults['can_direct_approve'] = false;
+            $defaults['can_approve_with_credit'] = false;
+            return $defaults;
+        }
+
+        $stmt = $pdo->prepare('SELECT * FROM campaign_managers WHERE campaign_id = ? AND manager_id = ? LIMIT 1');
+        $stmt->execute([$campaignId, (int) $user['id']]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            return array_fill_keys(self::MANAGER_PERMS, false);
+        }
+
+        $perms = [];
+        foreach (self::MANAGER_PERMS as $key) {
+            $perms[$key] = !empty($row[$key]);
+        }
+        return $perms;
+    }
+
+    public static function requireManagerPermission(PDO $pdo, int $campaignId, array $user, string $perm): array
+    {
+        $perms = self::getManagerCampaignPermissions($pdo, $campaignId, $user);
+        if (empty($perms[$perm])) {
+            Response::error("Permission denied: missing '{$perm}' on this campaign.", 403);
+        }
+        return $perms;
+    }
+
+    public static function addSystemChatNote(PDO $pdo, int $appId, int $actorId, string $message, string $type = 'system'): void
+    {
+        $msg = Validator::cleanString($message, 2000);
+        if ($msg === '') {
+            return;
+        }
+        $t = in_array($type, ['text', 'document', 'system', 'otp_event'], true) ? $type : 'system';
+        $pdo->prepare(
+            'INSERT INTO application_notes (application_id, user_id, is_internal, message_type, note)
+             VALUES (?, ?, 0, ?, ?)'
+        )->execute([$appId, $actorId, $t, $msg]);
+    }
 
     public static function listApplications(array $user, array $filters = []): array
     {
@@ -33,7 +114,7 @@ class ProcessingEngine
             $where .= ' AND (
                 a.assigned_manager_id = ?
                 OR NOT EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id)
-                OR EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id AND cm.manager_id = ?)
+                OR EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id AND cm.manager_id = ? AND cm.can_view_leads = 1)
             )';
             $params[] = (int) $user['id'];
             $params[] = (int) $user['id'];
@@ -109,6 +190,20 @@ class ProcessingEngine
             $r['requires_admin_approval'] = !empty($r['requires_admin_approval']);
             $r['form_data'] = json_decode((string) ($r['form_data_json'] ?? '{}'), true) ?: [];
             $r['documents'] = $docsByApp[$aid] ?? [];
+            if ($user['role_slug'] === 'backend_manager') {
+                $perms = self::getManagerCampaignPermissions($pdo, (int) $r['campaign_id'], $user);
+                $r['manager_permissions'] = $perms;
+                if (!$perms['can_view_customer']) {
+                    $r['customer_name'] = 'Restricted';
+                    $r['customer_mobile'] = '**********';
+                    $r['customer_email'] = null;
+                    $r['form_data'] = [];
+                }
+                if (!$perms['can_view_docs']) {
+                    $r['documents'] = [];
+                    $r['doc_count'] = 0;
+                }
+            }
             unset($r['form_data_json']);
         }
         return $rows;
@@ -140,6 +235,11 @@ class ProcessingEngine
             Response::error('Access denied.', 403);
         }
 
+        $perms = self::getManagerCampaignPermissions($pdo, (int) $app['campaign_id'], $user);
+        if ($user['role_slug'] === 'backend_manager' && empty($perms['can_view_leads']) && (int) ($app['assigned_manager_id'] ?? 0) !== (int) $user['id']) {
+            Response::error('Access denied: you do not have permission to view leads for this campaign.', 403);
+        }
+
         if ($markRead) {
             self::markChatNotesRead($pdo, $appId, $user);
         }
@@ -157,6 +257,14 @@ class ProcessingEngine
         $app['form_data'] = json_decode((string) $app['form_data_json'], true) ?: [];
         $app['stages'] = json_decode((string) $app['stages_json'], true) ?: [];
         $app['fields'] = FormEngine::getCampaignFields((int) $app['campaign_id']);
+        $app['manager_permissions'] = $user['role_slug'] === 'field_agent' ? null : $perms;
+
+        if ($user['role_slug'] === 'backend_manager' && empty($perms['can_view_customer'])) {
+            $app['customer_name'] = 'Restricted';
+            $app['customer_mobile'] = '**********';
+            $app['customer_email'] = null;
+            $app['form_data'] = [];
+        }
 
         // Queue position if queued
         if ($app['status'] === 'Queued') {
@@ -178,9 +286,13 @@ class ProcessingEngine
             $app['queue_position'] = null;
         }
 
-        $dStmt = $pdo->prepare('SELECT id, field_key, original_name, mime_type, file_size, created_at FROM application_documents WHERE application_id = ? ORDER BY id ASC');
-        $dStmt->execute([$appId]);
-        $app['documents'] = $dStmt->fetchAll();
+        if ($user['role_slug'] === 'backend_manager' && empty($perms['can_view_docs'])) {
+            $app['documents'] = [];
+        } else {
+            $dStmt = $pdo->prepare('SELECT id, field_key, original_name, mime_type, file_size, created_at FROM application_documents WHERE application_id = ? ORDER BY id ASC');
+            $dStmt->execute([$appId]);
+            $app['documents'] = $dStmt->fetchAll();
+        }
 
         $hStmt = $pdo->prepare(
             'SELECT h.*, u.full_name AS actor_name
@@ -210,12 +322,18 @@ class ProcessingEngine
             $n['application_id'] = (int) $n['application_id'];
             $n['user_id'] = (int) $n['user_id'];
             $n['is_internal'] = (int) $n['is_internal'];
+            $n['message_type'] = (string) ($n['message_type'] ?? 'text');
+            $n['document_id'] = $n['document_id'] !== null ? (int) $n['document_id'] : null;
             $n['read_by'] = $n['read_by'] !== null ? (int) $n['read_by'] : null;
             $syncParts[] = $n['id'] . ':' . ($n['read_at'] ?? '');
         }
         unset($n);
         $app['notes'] = $notes;
-        $app['chat_sync_token'] = sha1(implode('|', $syncParts));
+
+        $otpReqs = self::fetchOtpRequestsForApplication($pdo, $appId, $user, $perms);
+        $app['otp_requests'] = $otpReqs;
+        $otpSync = array_map(static fn(array $o): string => $o['id'] . ':' . $o['status'], $otpReqs);
+        $app['chat_sync_token'] = sha1(implode('|', $syncParts) . '#' . $app['status'] . '#' . implode(',', $otpSync));
 
         $pvStmt = $pdo->prepare('SELECT id, provider_code, provider_session_id, status, response_code, response_message, verified_at, expires_at, created_at FROM provider_verifications WHERE application_id = ? ORDER BY id DESC LIMIT 10');
         $pvStmt->execute([$appId]);
@@ -259,12 +377,24 @@ class ProcessingEngine
 
     public static function managerUpdateStatus(int $appId, array $manager, string $toStatus, string $note = '', ?int $expectedLockVersion = null): array
     {
-        $allowedManagerTargets = ['Processing', 'Verification Pending', 'In Review', 'Completed', 'Rejected', 'Queued'];
+        $allowedManagerTargets = [
+            'Processing',
+            'OTP Required',
+            'Documents Required',
+            'Processing Completed',
+            'Pending Admin Review',
+            'On Hold',
+            'Verification Pending',
+            'In Review',
+            'Completed',
+            'Rejected',
+            'Queued',
+        ];
         if (!in_array($toStatus, $allowedManagerTargets, true)) {
             Response::error('Invalid manager status transition.', 422);
         }
 
-        return Database::transaction(function (PDO $pdo) use ($appId, $manager, $toStatus, $note, $expectedLockVersion): array {
+        $res = Database::transaction(function (PDO $pdo) use ($appId, $manager, $toStatus, $note, $expectedLockVersion): array {
             $stmt = $pdo->prepare(
                 'SELECT a.*, c.lock_ttl_seconds
                  FROM applications a
@@ -280,12 +410,25 @@ class ProcessingEngine
             if ((int) $app['assigned_manager_id'] !== (int) $manager['id'] && $manager['role_slug'] !== 'super_admin') {
                 Response::error('Application is not currently assigned to you.', 403);
             }
+            $cid = (int) $app['campaign_id'];
+            self::requireManagerPermission($pdo, $cid, $manager, 'can_update_status');
+            if (in_array($toStatus, ['Processing Completed', 'Completed'], true)) {
+                self::requireManagerPermission($pdo, $cid, $manager, 'can_complete');
+            } elseif (in_array($toStatus, ['Pending Admin Review', 'In Review'], true)) {
+                self::requireManagerPermission($pdo, $cid, $manager, 'can_push_admin_review');
+            } elseif ($toStatus === 'Rejected') {
+                self::requireManagerPermission($pdo, $cid, $manager, 'can_reject');
+            } elseif ($toStatus === 'On Hold') {
+                self::requireManagerPermission($pdo, $cid, $manager, 'can_hold');
+            }
+
             if ($expectedLockVersion !== null && $expectedLockVersion > 0 && (int) ($app['lock_version'] ?? 1) !== $expectedLockVersion) {
                 Response::error('Application was modified concurrently (lock version mismatch).', 409);
             }
 
             $fromStatus = (string) $app['status'];
             $ttl = max(60, (int) ($app['lock_ttl_seconds'] ?? 300));
+            $freedCapacity = false;
 
             if ($toStatus === 'Queued') {
                 // Release back to queue
@@ -295,13 +438,17 @@ class ProcessingEngine
                          lock_expires_at = NULL, lock_version = lock_version + 1
                      WHERE id = ?'
                 )->execute([$appId]);
+                $freedCapacity = true;
             } else {
-                $completedExpr = $toStatus === 'Completed' ? ', completed_at = NOW()' : '';
-                $lockExpr = in_array($toStatus, ['Processing', 'Verification Pending'], true)
+                $isCompleted = in_array($toStatus, ['Processing Completed', 'Completed'], true);
+                $isActiveLock = in_array($toStatus, ['Processing', 'OTP Required', 'Documents Required', 'Verification Pending'], true);
+                $completedExpr = $isCompleted ? ', completed_at = NOW()' : '';
+                $lockExpr = $isActiveLock
                     ? ", lock_expires_at = DATE_ADD(NOW(), INTERVAL {$ttl} SECOND)"
                     : ', lock_expires_at = NULL';
                 $pdo->prepare("UPDATE applications SET status = ?, lock_version = lock_version + 1{$completedExpr}{$lockExpr} WHERE id = ?")
                     ->execute([$toStatus, $appId]);
+                $freedCapacity = !$isActiveLock;
             }
 
             // Refresh manager heartbeat on processing action
@@ -315,34 +462,138 @@ class ProcessingEngine
             )->execute([$appId, $fromStatus, $toStatus, (int) $manager['id'], $note !== '' ? $note : null]);
 
             if ($note !== '') {
-                $pdo->prepare('INSERT INTO application_notes (application_id, user_id, is_internal, note) VALUES (?, ?, 1, ?)')
+                $pdo->prepare('INSERT INTO application_notes (application_id, user_id, is_internal, message_type, note) VALUES (?, ?, 1, "text", ?)')
                     ->execute([$appId, (int) $manager['id'], $note]);
             }
 
-            $deepLink = 'pulseflow://application/' . $appId;
+            self::addSystemChatNote(
+                $pdo,
+                $appId,
+                (int) $manager['id'],
+                'Lead status updated to ' . $toStatus . ($note !== '' && $toStatus === 'Rejected' ? (': ' . $note) : '.')
+            );
+
+            $deepLink = 'pulseflow://application/' . $appId . '/chat';
             if ($toStatus === 'Processing') {
                 NotificationEngine::notifyUser((int) $app['agent_id'], 'processing_started', 'Processing Started: ' . $app['app_uid'], 'Your application is now being processed.', 'application', $appId, $deepLink);
+            } elseif ($toStatus === 'Documents Required') {
+                NotificationEngine::notifyUser((int) $app['agent_id'], 'documents_required', 'Documents Required: ' . $app['app_uid'], $note !== '' ? $note : 'Manager requested additional documents in chat.', 'application', $appId, $deepLink);
             } elseif ($toStatus === 'Rejected') {
                 NotificationEngine::notifyUser((int) $app['agent_id'], 'application_rejected', 'Application Rejected: ' . $app['app_uid'], $note !== '' ? $note : 'Application was rejected during processing.', 'application', $appId, $deepLink);
-            } elseif (in_array($toStatus, ['In Review', 'Completed'], true)) {
-                NotificationEngine::notifyRole('super_admin', 'application_review', 'Ready for Approval: ' . $app['app_uid'], 'Marked ' . $toStatus . ' by ' . $manager['full_name'], 'application', $appId, $deepLink);
+            } elseif ($toStatus === 'On Hold') {
+                NotificationEngine::notifyUser((int) $app['agent_id'], 'application_on_hold', 'Application On Hold: ' . $app['app_uid'], $note !== '' ? $note : 'Application placed on hold by manager.', 'application', $appId, $deepLink);
+            } elseif (in_array($toStatus, ['Pending Admin Review', 'Processing Completed', 'In Review', 'Completed'], true)) {
+                NotificationEngine::notifyRole('super_admin', 'application_review', 'Ready for Review: ' . $app['app_uid'], 'Marked ' . $toStatus . ' by ' . $manager['full_name'], 'application', $appId, $deepLink);
             }
 
             Security::auditLog((int) $manager['id'], 'application.status_' . strtolower(str_replace(' ', '_', $toStatus)), 'application', $appId);
 
-            return self::getApplicationDetail($appId, $manager);
+            return ['freed' => $freedCapacity, 'campaign_id' => $cid];
         });
+
+        if (!empty($res['freed'])) {
+            QueueEngine::autoAssignQueuedApplications((int) $res['campaign_id']);
+        }
+
+        return self::getApplicationDetail($appId, $manager);
     }
 
-    public static function addNote(int $appId, array $user, string $note, bool $isInternal = true): array
+    public static function managerFinalAction(int $appId, array $manager, string $action, string $note = '', ?int $expectedLockVersion = null): array
+    {
+        $actionMap = [
+            'push_admin_review'   => ['status' => 'Pending Admin Review', 'perm' => 'can_push_admin_review',   'credit' => false],
+            'direct_approve'      => ['status' => 'Approved',             'perm' => 'can_direct_approve',      'credit' => false],
+            'approve_with_credit' => ['status' => 'Approved',             'perm' => 'can_approve_with_credit', 'credit' => true],
+            'reject'              => ['status' => 'Rejected',             'perm' => 'can_reject',              'credit' => false],
+            'hold'                => ['status' => 'On Hold',              'perm' => 'can_hold',                'credit' => false],
+        ];
+        if (!isset($actionMap[$action])) {
+            Response::error('Invalid final manager action.', 422);
+        }
+        $cleanNote = Validator::cleanString($note, 500);
+        if ($action === 'reject' && $cleanNote === '') {
+            Response::error('A rejection reason is required.', 422);
+        }
+
+        $cfg = $actionMap[$action];
+        $cid = Database::transaction(function (PDO $pdo) use ($appId, $manager, $action, $cfg, $cleanNote, $expectedLockVersion): int {
+            $stmt = $pdo->prepare('SELECT * FROM applications WHERE id = ? LIMIT 1 FOR UPDATE');
+            $stmt->execute([$appId]);
+            $app = $stmt->fetch();
+            if (!$app) {
+                Response::error('Application not found.', 404);
+            }
+            if ((int) $app['assigned_manager_id'] !== (int) $manager['id'] && $manager['role_slug'] !== 'super_admin') {
+                Response::error('Application is not currently assigned to you.', 403);
+            }
+            if ($expectedLockVersion !== null && $expectedLockVersion > 0 && (int) ($app['lock_version'] ?? 1) !== $expectedLockVersion) {
+                Response::error('Application was modified concurrently (lock version mismatch).', 409);
+            }
+
+            $campId = (int) $app['campaign_id'];
+            self::requireManagerPermission($pdo, $campId, $manager, $cfg['perm']);
+
+            $fromStatus = (string) $app['status'];
+            $targetStatus = $cfg['status'];
+            $approvedSql = $targetStatus === 'Approved' ? ', approved_at = NOW()' : '';
+
+            $pdo->prepare("UPDATE applications SET status = ?, lock_expires_at = NULL, lock_version = lock_version + 1{$approvedSql} WHERE id = ?")
+                ->execute([$targetStatus, $appId]);
+
+            if ($cfg['credit']) {
+                WalletEngine::creditCommissionForApplication($pdo, $app, (int) $manager['id']);
+            }
+
+            $histNote = $cleanNote !== '' ? $cleanNote : ('Manager final action: ' . $action);
+            $pdo->prepare(
+                'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
+                 VALUES (?, ?, ?, ?, ?)'
+            )->execute([$appId, $fromStatus, $targetStatus, (int) $manager['id'], $histNote]);
+
+            self::addSystemChatNote(
+                $pdo,
+                $appId,
+                (int) $manager['id'],
+                $targetStatus === 'Approved'
+                    ? ($cfg['credit'] ? 'Lead Approved & Agent Balance Credited.' : 'Lead Approved by Manager.')
+                    : ($targetStatus . ($cleanNote !== '' ? (': ' . $cleanNote) : '.'))
+            );
+
+            $deepLink = 'pulseflow://application/' . $appId . '/chat';
+            if ($targetStatus === 'Pending Admin Review') {
+                NotificationEngine::notifyRole('super_admin', 'application_review', 'Pending Admin Review: ' . $app['app_uid'], 'Pushed by ' . $manager['full_name'], 'application', $appId, $deepLink);
+                NotificationEngine::notifyUser((int) $app['agent_id'], 'application_in_review', 'Pending Admin Review: ' . $app['app_uid'], 'Manager completed processing and pushed for Admin review.', 'application', $appId, $deepLink);
+            } elseif ($targetStatus === 'Approved') {
+                NotificationEngine::notifyUser((int) $app['agent_id'], 'application_approved', 'Lead Approved: ' . $app['app_uid'], $cfg['credit'] ? ('Approved & Commission credited: ' . number_format((float) $app['commission_snapshot'], 2)) : 'Approved directly by Manager.', 'application', $appId, $deepLink);
+            } elseif ($targetStatus === 'Rejected') {
+                NotificationEngine::notifyUser((int) $app['agent_id'], 'application_rejected', 'Lead Rejected: ' . $app['app_uid'], $cleanNote, 'application', $appId, $deepLink);
+            } elseif ($targetStatus === 'On Hold') {
+                NotificationEngine::notifyUser((int) $app['agent_id'], 'application_on_hold', 'Lead On Hold: ' . $app['app_uid'], $cleanNote !== '' ? $cleanNote : 'Placed on hold.', 'application', $appId, $deepLink);
+            }
+
+            Security::auditLog((int) $manager['id'], 'application.manager_' . $action, 'application', $appId, ['note' => $cleanNote]);
+
+            return $campId;
+        });
+
+        QueueEngine::autoAssignQueuedApplications($cid);
+
+        return self::getApplicationDetail($appId, $manager);
+    }
+
+    public static function addNote(int $appId, array $user, string $note, bool $isInternal = true, array $files = []): array
     {
         $clean = Validator::cleanString($note, 2000);
-        if ($clean === '') {
-            Response::error('Note text cannot be empty.', 422);
+        $uploadedFile = $files['attachment'] ?? ($files['file'] ?? null);
+        $hasFile = is_array($uploadedFile) && ($uploadedFile['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK;
+
+        if ($clean === '' && !$hasFile) {
+            Response::error('Message text or attachment file is required.', 422);
         }
+
         $pdo = Database::pdo();
         $stmt = $pdo->prepare(
-            'SELECT a.id, a.app_uid, a.agent_id, a.assigned_manager_id, a.customer_name
+            'SELECT a.id, a.app_uid, a.campaign_id, a.agent_id, a.assigned_manager_id, a.customer_name
              FROM applications a WHERE a.id = ? LIMIT 1'
         );
         $stmt->execute([$appId]);
@@ -355,10 +606,42 @@ class ProcessingEngine
                 Response::error('Access denied.', 403);
             }
             $isInternal = false;
+        } elseif ($user['role_slug'] === 'backend_manager' && !$isInternal) {
+            self::requireManagerPermission($pdo, (int) $app['campaign_id'], $user, 'can_chat');
         }
 
-        $pdo->prepare('INSERT INTO application_notes (application_id, user_id, is_internal, note) VALUES (?, ?, ?, ?)')
-            ->execute([$appId, (int) $user['id'], $isInternal ? 1 : 0, $clean]);
+        $docId = null;
+        $attName = null;
+        $attMime = null;
+        $msgType = 'text';
+        if ($hasFile) {
+            $stored = FileStorage::storeUploadedDocument($uploadedFile);
+            $dIns = $pdo->prepare(
+                'INSERT INTO application_documents (application_id, field_key, original_name, stored_path, mime_type, file_size, uploaded_by)
+                 VALUES (?, "chat_attachment", ?, ?, ?, ?, ?)'
+            );
+            $dIns->execute([
+                $appId,
+                $stored['original_name'],
+                $stored['stored_path'],
+                $stored['mime_type'],
+                $stored['file_size'],
+                (int) $user['id'],
+            ]);
+            $docId = (int) $pdo->lastInsertId();
+            $attName = $stored['original_name'];
+            $attMime = $stored['mime_type'];
+            $msgType = 'document';
+            if ($clean === '') {
+                $clean = 'Shared document: ' . $attName;
+            }
+        }
+
+        $pdo->prepare(
+            'INSERT INTO application_notes
+             (application_id, user_id, is_internal, message_type, note, document_id, attachment_name, attachment_mime)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        )->execute([$appId, (int) $user['id'], $isInternal ? 1 : 0, $msgType, $clean, $docId, $attName, $attMime]);
 
         if (!$isInternal) {
             $chatLink = 'pulseflow://application/' . $appId . '/chat';
@@ -399,6 +682,380 @@ class ProcessingEngine
         }
 
         return self::getApplicationDetail($appId, $user);
+    }
+
+    // ------------------------------------------------------------------
+    // Multi-OTP Request & Restricted Secure Interface (Prompt Section 4)
+    // ------------------------------------------------------------------
+    public static function fetchOtpRequestsForApplication(PDO $pdo, int $appId, array $user, ?array $perms = null): array
+    {
+        $stmt = $pdo->prepare(
+            'SELECT r.*, req.full_name AS requested_by_name, sub.full_name AS submitted_by_name, ver.full_name AS verified_by_name
+             FROM application_otp_requests r
+             LEFT JOIN users req ON req.id = r.requested_by
+             LEFT JOIN users sub ON sub.id = r.submitted_by
+             LEFT JOIN users ver ON ver.id = r.verified_by
+             WHERE r.application_id = ?
+             ORDER BY r.sequence_no DESC, r.id DESC'
+        );
+        $stmt->execute([$appId]);
+        $rows = $stmt->fetchAll();
+
+        $canReveal = false;
+        if ($user['role_slug'] === 'super_admin') {
+            $canReveal = true;
+        } elseif ($user['role_slug'] === 'backend_manager') {
+            $canReveal = !empty(($perms ?? [])['can_request_otp']);
+        }
+
+        $out = [];
+        foreach ($rows as $r) {
+            $otpVal = null;
+            if ($canReveal && $r['status'] === 'submitted' && !empty($r['otp_ciphertext'])) {
+                $otpVal = Security::decryptSecret((string) $r['otp_ciphertext']);
+            }
+            $out[] = [
+                'id'                => (int) $r['id'],
+                'request_uid'       => (string) $r['request_uid'],
+                'application_id'    => (int) $r['application_id'],
+                'sequence_no'       => (int) $r['sequence_no'],
+                'purpose_label'     => (string) $r['purpose_label'],
+                'status'            => (string) $r['status'],
+                'otp_masked'        => $r['otp_masked'],
+                'otp_value'         => $otpVal,
+                'wrong_reason'      => $r['wrong_reason'],
+                'requested_by_name' => $r['requested_by_name'],
+                'submitted_by_name' => $r['submitted_by_name'],
+                'verified_by_name'  => $r['verified_by_name'],
+                'submitted_at'      => $r['submitted_at'],
+                'verified_at'       => $r['verified_at'],
+                'expires_at'        => $r['expires_at'],
+                'created_at'        => $r['created_at'],
+            ];
+        }
+        return $out;
+    }
+
+    public static function listOtpRequests(int $appId, array $user): array
+    {
+        $pdo = Database::pdo();
+        $stmt = $pdo->prepare('SELECT id, campaign_id, agent_id, assigned_manager_id FROM applications WHERE id = ? LIMIT 1');
+        $stmt->execute([$appId]);
+        $app = $stmt->fetch();
+        if (!$app) {
+            Response::error('Application not found.', 404);
+        }
+        if ($user['role_slug'] === 'field_agent' && (int) $app['agent_id'] !== (int) $user['id']) {
+            Response::error('Access denied.', 403);
+        }
+        $perms = self::getManagerCampaignPermissions($pdo, (int) $app['campaign_id'], $user);
+        if ($user['role_slug'] === 'backend_manager' && empty($perms['can_request_otp'])) {
+            Response::error('Permission denied: missing can_request_otp for this campaign.', 403);
+        }
+        if ($user['role_slug'] !== 'field_agent') {
+            Security::auditLog((int) $user['id'], 'otp.restricted_panel_viewed', 'application', $appId);
+        }
+        return self::fetchOtpRequestsForApplication($pdo, $appId, $user, $perms);
+    }
+
+    public static function requestCustomerOtp(int $appId, array $manager, string $purposeLabel = 'Customer OTP', int $ttlSeconds = 300): array
+    {
+        $purpose = Validator::cleanString($purposeLabel, 120) ?: 'Customer OTP';
+        $ttl = max(60, min(900, $ttlSeconds));
+
+        return Database::transaction(function (PDO $pdo) use ($appId, $manager, $purpose, $ttl): array {
+            $stmt = $pdo->prepare(
+                'SELECT a.*, c.title AS campaign_title
+                 FROM applications a
+                 INNER JOIN campaigns c ON c.id = a.campaign_id
+                 WHERE a.id = ? LIMIT 1 FOR UPDATE'
+            );
+            $stmt->execute([$appId]);
+            $app = $stmt->fetch();
+            if (!$app) {
+                Response::error('Application not found.', 404);
+            }
+            if ((int) $app['assigned_manager_id'] !== (int) $manager['id'] && $manager['role_slug'] !== 'super_admin') {
+                Response::error('Only the assigned manager can request an OTP.', 403);
+            }
+            $perms = self::requireManagerPermission($pdo, (int) $app['campaign_id'], $manager, 'can_request_otp');
+
+            $seqStmt = $pdo->prepare('SELECT COALESCE(MAX(sequence_no), 0) + 1 FROM application_otp_requests WHERE application_id = ?');
+            $seqStmt->execute([$appId]);
+            $seq = (int) $seqStmt->fetchColumn();
+            $reqUid = 'OTP-' . strtoupper(bin2hex(random_bytes(4)));
+
+            $pdo->prepare(
+                'INSERT INTO application_otp_requests
+                 (request_uid, application_id, campaign_id, requested_by, sequence_no, purpose_label, status, expires_at)
+                 VALUES (?, ?, ?, ?, ?, ?, "pending", DATE_ADD(NOW(), INTERVAL ? SECOND))'
+            )->execute([$reqUid, $appId, (int) $app['campaign_id'], (int) $manager['id'], $seq, $purpose, $ttl]);
+            $reqId = (int) $pdo->lastInsertId();
+
+            $fromStatus = (string) $app['status'];
+            $pdo->prepare(
+                'UPDATE applications
+                 SET status = "OTP Required", verification_status = "pending",
+                     lock_expires_at = DATE_ADD(NOW(), INTERVAL 300 SECOND), lock_version = lock_version + 1
+                 WHERE id = ?'
+            )->execute([$appId]);
+
+            $pdo->prepare(
+                'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
+                 VALUES (?, ?, "OTP Required", ?, ?)'
+            )->execute([$appId, $fromStatus, (int) $manager['id'], "OTP Request #{$seq} ({$reqUid}): {$purpose}"]);
+
+            self::addSystemChatNote(
+                $pdo,
+                $appId,
+                (int) $manager['id'],
+                "OTP Request #{$seq} ({$reqUid}) sent for {$purpose}.",
+                'otp_event'
+            );
+
+            $custName = !empty($perms['can_view_customer']) ? (string) $app['customer_name'] : 'Customer';
+            NotificationEngine::notifyUser(
+                (int) $app['agent_id'],
+                'otp_requested',
+                'OTP Required: ' . $app['campaign_title'],
+                "Manager {$manager['full_name']} requested {$purpose} for {$custName} ({$reqUid}).",
+                'application',
+                $appId,
+                'pulseflow://application/' . $appId . '/otp/' . $reqId
+            );
+
+            Security::auditLog((int) $manager['id'], 'otp.requested', 'application_otp_request', $reqId, [
+                'application_id' => $appId,
+                'request_uid'    => $reqUid,
+                'sequence_no'    => $seq,
+            ]);
+
+            return self::getApplicationDetail($appId, $manager);
+        });
+    }
+
+    public static function submitCustomerOtp(int $appId, array $agent, int $reqId, string $otp): array
+    {
+        $cleanOtp = trim($otp);
+        if (!preg_match('/^[A-Za-z0-9]{4,10}$/', $cleanOtp)) {
+            Response::error('Enter a valid 4-10 character OTP.', 422);
+        }
+
+        return Database::transaction(function (PDO $pdo) use ($appId, $agent, $reqId, $cleanOtp): array {
+            $stmt = $pdo->prepare(
+                'SELECT a.*, c.title AS campaign_title
+                 FROM applications a
+                 INNER JOIN campaigns c ON c.id = a.campaign_id
+                 WHERE a.id = ? LIMIT 1 FOR UPDATE'
+            );
+            $stmt->execute([$appId]);
+            $app = $stmt->fetch();
+            if (!$app) {
+                Response::error('Application not found.', 404);
+            }
+            if ($agent['role_slug'] === 'field_agent' && (int) $app['agent_id'] !== (int) $agent['id']) {
+                Response::error('Access denied.', 403);
+            }
+
+            $rStmt = $pdo->prepare('SELECT * FROM application_otp_requests WHERE id = ? AND application_id = ? LIMIT 1 FOR UPDATE');
+            $rStmt->execute([$reqId, $appId]);
+            $req = $rStmt->fetch();
+            if (!$req) {
+                Response::error('OTP request not found.', 404);
+            }
+            if ($req['status'] !== 'pending') {
+                Response::error('This OTP request is already ' . $req['status'] . '. Wait for a fresh request if needed.', 409);
+            }
+            if (!empty($req['expires_at']) && strtotime((string) $req['expires_at']) < time()) {
+                $pdo->prepare('UPDATE application_otp_requests SET status = "expired" WHERE id = ?')->execute([$reqId]);
+                Response::error('OTP request expired. Ask manager to resend OTP request.', 410);
+            }
+
+            $cipher = Security::encryptSecret($cleanOtp);
+            $masked = str_repeat('*', max(4, strlen($cleanOtp)));
+
+            $pdo->prepare(
+                'UPDATE application_otp_requests
+                 SET status = "submitted", otp_ciphertext = ?, otp_masked = ?, submitted_by = ?, submitted_at = NOW()
+                 WHERE id = ?'
+            )->execute([$cipher, $masked, (int) $agent['id'], $reqId]);
+
+            $fromStatus = (string) $app['status'];
+            $nextStatus = $fromStatus === 'OTP Required' ? 'Processing' : $fromStatus;
+            $pdo->prepare(
+                'UPDATE applications SET status = ?, lock_version = lock_version + 1 WHERE id = ?'
+            )->execute([$nextStatus, $appId]);
+
+            if ($nextStatus !== $fromStatus) {
+                $pdo->prepare(
+                    'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
+                     VALUES (?, ?, ?, ?, ?)'
+                )->execute([$appId, $fromStatus, $nextStatus, (int) $agent['id'], 'OTP submitted by agent (' . $req['request_uid'] . ')']);
+            }
+
+            // Prompt 4.6 & 4.12: Exact chat notification without exposing raw OTP in chat history
+            $chatNotif = 'OTP received for ' . $app['campaign_title'] . ', Customer: ' . $app['customer_name'] . '.';
+            self::addSystemChatNote($pdo, $appId, (int) $agent['id'], $chatNotif, 'otp_event');
+
+            if (!empty($app['assigned_manager_id'])) {
+                NotificationEngine::notifyUser(
+                    (int) $app['assigned_manager_id'],
+                    'otp_submitted',
+                    'OTP Received: ' . $app['app_uid'],
+                    $chatNotif . ' (' . $req['request_uid'] . ')',
+                    'application',
+                    $appId,
+                    'pulseflow://queue/' . $appId
+                );
+            }
+
+            Security::auditLog((int) $agent['id'], 'otp.submitted', 'application_otp_request', $reqId, [
+                'application_id' => $appId,
+                'request_uid'    => $req['request_uid'],
+            ]);
+
+            return self::getApplicationDetail($appId, $agent);
+        });
+    }
+
+    public static function markOtpWrong(int $appId, array $manager, int $reqId, string $reason = '', bool $autoReissue = true): array
+    {
+        $cleanReason = Validator::cleanString($reason, 255) ?: 'OTP entered was incorrect or expired';
+
+        return Database::transaction(function (PDO $pdo) use ($appId, $manager, $reqId, $cleanReason, $autoReissue): array {
+            $stmt = $pdo->prepare(
+                'SELECT a.*, c.title AS campaign_title
+                 FROM applications a
+                 INNER JOIN campaigns c ON c.id = a.campaign_id
+                 WHERE a.id = ? LIMIT 1 FOR UPDATE'
+            );
+            $stmt->execute([$appId]);
+            $app = $stmt->fetch();
+            if (!$app) {
+                Response::error('Application not found.', 404);
+            }
+            if ((int) $app['assigned_manager_id'] !== (int) $manager['id'] && $manager['role_slug'] !== 'super_admin') {
+                Response::error('Only the assigned manager can mark OTP wrong.', 403);
+            }
+            self::requireManagerPermission($pdo, (int) $app['campaign_id'], $manager, 'can_mark_wrong_otp');
+
+            $rStmt = $pdo->prepare('SELECT * FROM application_otp_requests WHERE id = ? AND application_id = ? LIMIT 1 FOR UPDATE');
+            $rStmt->execute([$reqId, $appId]);
+            $req = $rStmt->fetch();
+            if (!$req) {
+                Response::error('OTP request not found.', 404);
+            }
+
+            // Scrub stored ciphertext when invalidated
+            $pdo->prepare(
+                'UPDATE application_otp_requests SET status = "wrong_otp", wrong_reason = ?, otp_ciphertext = NULL WHERE id = ?'
+            )->execute([$cleanReason, $reqId]);
+
+            $newReqId = $reqId;
+            $newReqUid = $req['request_uid'];
+            if ($autoReissue) {
+                $seqStmt = $pdo->prepare('SELECT COALESCE(MAX(sequence_no), 0) + 1 FROM application_otp_requests WHERE application_id = ?');
+                $seqStmt->execute([$appId]);
+                $seq = (int) $seqStmt->fetchColumn();
+                $newReqUid = 'OTP-' . strtoupper(bin2hex(random_bytes(4)));
+                $pdo->prepare(
+                    'INSERT INTO application_otp_requests
+                     (request_uid, application_id, campaign_id, requested_by, sequence_no, purpose_label, status, expires_at)
+                     VALUES (?, ?, ?, ?, ?, ?, "pending", DATE_ADD(NOW(), INTERVAL 300 SECOND))'
+                )->execute([$newReqUid, $appId, (int) $app['campaign_id'], (int) $manager['id'], $seq, $req['purpose_label']]);
+                $newReqId = (int) $pdo->lastInsertId();
+            }
+
+            $fromStatus = (string) $app['status'];
+            $pdo->prepare(
+                'UPDATE applications SET status = "OTP Required", verification_status = "failed", lock_version = lock_version + 1 WHERE id = ?'
+            )->execute([$appId]);
+
+            $pdo->prepare(
+                'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
+                 VALUES (?, ?, "OTP Required", ?, ?)'
+            )->execute([$appId, $fromStatus, (int) $manager['id'], "Wrong OTP flagged on {$req['request_uid']}: {$cleanReason}"]);
+
+            self::addSystemChatNote(
+                $pdo,
+                $appId,
+                (int) $manager['id'],
+                "Wrong OTP reported ({$req['request_uid']}): {$cleanReason}. Please submit a fresh OTP ({$newReqUid}).",
+                'otp_event'
+            );
+
+            NotificationEngine::notifyUser(
+                (int) $app['agent_id'],
+                'otp_wrong',
+                'Wrong OTP Warning: ' . $app['campaign_title'],
+                "Previous OTP ({$req['request_uid']}) was incorrect ({$cleanReason}). Submit fresh OTP for {$app['customer_name']}.",
+                'application',
+                $appId,
+                'pulseflow://application/' . $appId . '/otp/' . $newReqId
+            );
+
+            Security::auditLog((int) $manager['id'], 'otp.marked_wrong', 'application_otp_request', $reqId, [
+                'application_id' => $appId,
+                'reason'         => $cleanReason,
+                'reissued_id'    => $autoReissue ? $newReqId : null,
+            ]);
+
+            return self::getApplicationDetail($appId, $manager);
+        });
+    }
+
+    public static function markOtpVerified(int $appId, array $manager, int $reqId): array
+    {
+        return Database::transaction(function (PDO $pdo) use ($appId, $manager, $reqId): array {
+            $stmt = $pdo->prepare('SELECT * FROM applications WHERE id = ? LIMIT 1 FOR UPDATE');
+            $stmt->execute([$appId]);
+            $app = $stmt->fetch();
+            if (!$app) {
+                Response::error('Application not found.', 404);
+            }
+            if ((int) $app['assigned_manager_id'] !== (int) $manager['id'] && $manager['role_slug'] !== 'super_admin') {
+                Response::error('Only the assigned manager can mark OTP verified.', 403);
+            }
+            self::requireManagerPermission($pdo, (int) $app['campaign_id'], $manager, 'can_request_otp');
+
+            $rStmt = $pdo->prepare('SELECT * FROM application_otp_requests WHERE id = ? AND application_id = ? LIMIT 1 FOR UPDATE');
+            $rStmt->execute([$reqId, $appId]);
+            $req = $rStmt->fetch();
+            if (!$req) {
+                Response::error('OTP request not found.', 404);
+            }
+
+            // Scrub stored ciphertext after verification
+            $pdo->prepare(
+                'UPDATE application_otp_requests SET status = "verified", otp_ciphertext = NULL, verified_by = ?, verified_at = NOW() WHERE id = ?'
+            )->execute([(int) $manager['id'], $reqId]);
+
+            $fromStatus = (string) $app['status'];
+            $nextStatus = $fromStatus === 'OTP Required' ? 'Processing' : $fromStatus;
+            $pdo->prepare('UPDATE applications SET status = ?, verification_status = "successful", lock_version = lock_version + 1 WHERE id = ?')
+                ->execute([$nextStatus, $appId]);
+
+            $pdo->prepare(
+                'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
+                 VALUES (?, ?, ?, ?, ?)'
+            )->execute([$appId, $fromStatus, $nextStatus, (int) $manager['id'], "OTP verified ({$req['request_uid']})"]);
+
+            self::addSystemChatNote($pdo, $appId, (int) $manager['id'], "OTP verified successfully ({$req['request_uid']}).", 'otp_event');
+
+            NotificationEngine::notifyUser(
+                (int) $app['agent_id'],
+                'otp_verified',
+                'OTP Verified: ' . $app['app_uid'],
+                "OTP {$req['request_uid']} verified cleanly.",
+                'application',
+                $appId,
+                'pulseflow://application/' . $appId . '/chat'
+            );
+
+            Security::auditLog((int) $manager['id'], 'otp.verified', 'application_otp_request', $reqId, ['application_id' => $appId]);
+
+            return self::getApplicationDetail($appId, $manager);
+        });
     }
 
     public static function adminDecision(int $appId, array $admin, string $decision, string $note = ''): array

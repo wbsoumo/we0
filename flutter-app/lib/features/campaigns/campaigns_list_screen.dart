@@ -21,17 +21,28 @@ class CampaignsListScreen extends StatefulWidget {
 class _CampaignsListScreenState extends State<CampaignsListScreen> {
   String _search = '';
   String _category = 'All';
+  String _offerTab = 'all'; // 'all' | 'approved' | 'public' | 'pending'
 
   @override
   Widget build(BuildContext context) {
     final all = widget.store.campaigns;
+    final approvedCount = all.where((c) => c.canSubmitLeads).length;
+    final publicCount = all.where((c) => !c.canSubmitLeads && c.agentAccessStatus != 'pending').length;
+    final pendingCount = all.where((c) => c.agentAccessStatus == 'pending').length;
+
     final categories = ['All', ...{for (final c in all) c.category}];
     final filtered = all.where((c) {
+      final matchesTab = switch (_offerTab) {
+        'approved' => c.canSubmitLeads,
+        'public' => !c.canSubmitLeads && c.agentAccessStatus != 'pending',
+        'pending' => c.agentAccessStatus == 'pending',
+        _ => true,
+      };
       final matchesCat = _category == 'All' || c.category == _category;
       final matchesQuery = _search.isEmpty ||
           c.title.toLowerCase().contains(_search.toLowerCase()) ||
           c.category.toLowerCase().contains(_search.toLowerCase());
-      return matchesCat && matchesQuery;
+      return matchesTab && matchesCat && matchesQuery;
     }).toList();
 
     return RefreshIndicator(
@@ -39,8 +50,39 @@ class _CampaignsListScreenState extends State<CampaignsListScreen> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          const Text('Live Campaigns', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 12),
+          const Text('Campaign Offers', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ChoiceChip(
+                  label: Text('All (${all.length})'),
+                  selected: _offerTab == 'all',
+                  onSelected: (_) => setState(() => _offerTab = 'all'),
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: Text('Approved ($approvedCount)'),
+                  selected: _offerTab == 'approved',
+                  onSelected: (_) => setState(() => _offerTab = 'approved'),
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: Text('Public ($publicCount)'),
+                  selected: _offerTab == 'public',
+                  onSelected: (_) => setState(() => _offerTab = 'public'),
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: Text('Pending ($pendingCount)'),
+                  selected: _offerTab == 'pending',
+                  onSelected: (_) => setState(() => _offerTab = 'pending'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
           TextField(
             onChanged: (v) => setState(() => _search = v.trim()),
             decoration: const InputDecoration(
@@ -151,6 +193,36 @@ class _CampaignsListScreenState extends State<CampaignsListScreen> {
                           ),
                           Row(
                             children: [
+                              if (c.canSubmitLeads)
+                                Container(
+                                  margin: const EdgeInsets.only(right: 6),
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.emerald.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: const Text('Join Queue', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.emerald)),
+                                )
+                              else if (c.agentAccessStatus == 'pending')
+                                Container(
+                                  margin: const EdgeInsets.only(right: 6),
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: Colors.amber.withValues(alpha: 0.18),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: const Text('Requested', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFB45309))),
+                                )
+                              else
+                                Container(
+                                  margin: const EdgeInsets.only(right: 6),
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.blue.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: const Text('Request Offer', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.blue)),
+                                ),
                               if (c.providerOtpEnabled)
                                 Container(
                                   margin: const EdgeInsets.only(right: 6),

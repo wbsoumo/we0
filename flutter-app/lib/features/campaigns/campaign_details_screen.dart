@@ -31,6 +31,184 @@ class _CampaignDetailsScreenState extends State<CampaignDetailsScreen> {
     super.dispose();
   }
 
+  Future<void> _openJoinQueueSheet(Campaign current) async {
+    final pendingLeads = widget.store.draftApplications
+        .where((a) => a.campaignId == current.id)
+        .toList();
+
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Join Campaign Queue', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 6),
+              Text(
+                current.title,
+                style: const TextStyle(color: AppColors.textMuted, fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              GlassCard(
+                onTap: () => Navigator.of(ctx).pop('existing'),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: AppColors.blue.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(Icons.playlist_add_check_rounded, color: AppColors.blue),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Select Existing Pending Lead', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
+                          Text(
+                            pendingLeads.isEmpty
+                                ? 'No saved pending leads for this campaign'
+                                : '${pendingLeads.length} pending lead(s) ready to join queue',
+                            style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              GlassCard(
+                onTap: () => Navigator.of(ctx).pop('new'),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        gradient: AppColors.primaryGradient,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(Icons.person_add_alt_1_rounded, color: Colors.white),
+                    ),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Add New Lead', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
+                          Text(
+                            'Fill campaign customer form & upload documents',
+                            style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (!mounted || choice == null) return;
+    if (choice == 'new') {
+      widget.onStartRegistration();
+      return;
+    }
+
+    if (pendingLeads.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No existing pending leads for this campaign. Tap Add New Lead to create one.')),
+      );
+      return;
+    }
+
+    final pickedLead = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.65),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 16, 20, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('Select Pending Lead to Join Queue', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                ),
+              ),
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                  itemCount: pendingLeads.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (_, i) {
+                    final d = pendingLeads[i];
+                    return GlassCard(
+                      onTap: () => Navigator.of(ctx).pop(d.id),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(d.customerName, style: const TextStyle(fontWeight: FontWeight.w800)),
+                                Text('${d.appUid} • ${d.customerMobile}', style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
+                              ],
+                            ),
+                          ),
+                          const StatusBadge(status: 'Queued'),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (pickedLead != null && mounted) {
+      try {
+        final launched = await widget.store.launchDraftApplication(pickedLead);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${launched.appUid} joined ${current.title} queue!')),
+        );
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+          );
+        }
+      }
+    }
+  }
+
   Future<void> _applyToJoin(Campaign current) async {
     setState(() {
       _applying = true;
@@ -142,9 +320,9 @@ class _CampaignDetailsScreenState extends State<CampaignDetailsScreen> {
           const SizedBox(height: 20),
           if (campaign.canSubmitLeads)
             GradientButton(
-              label: campaign.isLive ? 'Register Customer' : 'Prepare Draft Lead (Save for Later)',
-              icon: campaign.isLive ? Icons.app_registration_rounded : Icons.bookmark_add_outlined,
-              onPressed: widget.onStartRegistration,
+              label: campaign.isLive ? 'Join Queue' : 'Prepare Draft Lead (Save for Later)',
+              icon: campaign.isLive ? Icons.group_add_rounded : Icons.bookmark_add_outlined,
+              onPressed: campaign.isLive ? () => _openJoinQueueSheet(campaign) : widget.onStartRegistration,
             )
           else if (campaign.agentAccessStatus == 'pending')
             GlassCard(

@@ -153,16 +153,22 @@ if ($basePath === '.' || $basePath === '/') {
                     <div class="col-md-3">
                         <select class="form-select form-select-sm" id="appStatusFilter">
                             <option value="">All Statuses</option>
+                            <option value="New">New</option>
                             <option value="Queued">Queued</option>
                             <option value="Assigned">Assigned</option>
                             <option value="Processing">Processing</option>
+                            <option value="OTP Required">OTP Required</option>
+                            <option value="Documents Required">Documents Required</option>
+                            <option value="Processing Completed">Processing Completed</option>
+                            <option value="Pending Admin Review">Pending Admin Review</option>
+                            <option value="Approved">Approved</option>
+                            <option value="Rejected">Rejected</option>
+                            <option value="On Hold">On Hold</option>
                             <option value="Verification Pending">Verification Pending</option>
                             <option value="Verification Successful">Verification Successful</option>
                             <option value="Verification Failed">Verification Failed</option>
                             <option value="In Review">In Review</option>
                             <option value="Completed">Completed</option>
-                            <option value="Approved">Approved</option>
-                            <option value="Rejected">Rejected</option>
                         </select>
                     </div>
                 </div>
@@ -206,7 +212,7 @@ if ($basePath === '.' || $basePath === '/') {
                 </div>
                 <div class="table-responsive">
                     <table class="table table-hover align-middle small mb-0">
-                        <thead><tr><th>Name</th><th>Mobile</th><th>Email</th><th>Submitted</th><th>Status</th><th class="text-end">Actions</th></tr></thead>
+                        <thead><tr><th>Agent ID</th><th>Name</th><th>Mobile</th><th>Email</th><th>Submitted</th><th>Status</th><th class="text-end">Actions</th></tr></thead>
                         <tbody id="agentsTableBody"></tbody>
                     </table>
                 </div>
@@ -222,7 +228,7 @@ if ($basePath === '.' || $basePath === '/') {
                 </div>
                 <div class="table-responsive">
                     <table class="table table-hover align-middle small mb-0">
-                        <thead><tr><th>Name</th><th>Mobile</th><th>Email</th><th>Processed</th><th>Status</th><th class="text-end">Actions</th></tr></thead>
+                        <thead><tr><th>Name</th><th>Mobile</th><th>Email</th><th>Active / Max</th><th>Processed</th><th>Status</th><th class="text-end">Actions</th></tr></thead>
                         <tbody id="managersTableBody"></tbody>
                     </table>
                 </div>
@@ -304,6 +310,20 @@ if ($basePath === '.' || $basePath === '/') {
                         </div>
                     </div>
                 </div>
+                <div class="col-12">
+                    <div class="glass-card p-3 p-md-4">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <h2 class="h6 fw-semibold mb-0">Platform Audit &amp; Activity Logs</h2>
+                            <button class="btn btn-sm btn-outline-primary" id="refreshAuditLogsBtn"><i class="bi bi-arrow-clockwise me-1"></i>Reload Logs</button>
+                        </div>
+                        <div class="table-responsive" style="max-height:360px;">
+                            <table class="table table-sm align-middle small mb-0">
+                                <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead>
+                                <tbody id="auditLogsBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
             </div>
         </section>
 
@@ -379,10 +399,14 @@ if ($basePath === '.' || $basePath === '/') {
                         <div class="col-md-3">
                             <label class="form-label small fw-semibold">Campaign Visibility</label>
                             <select class="form-select form-select-sm" id="campVisibility">
-                                <option value="public">Public (All Agents)</option>
-                                <option value="need_approval">Need Approval (Agents Apply)</option>
+                                <option value="public">Public (Request &amp; Approve)</option>
+                                <option value="need_approval">Need Approval</option>
                                 <option value="private">Private (Selected Agents Only)</option>
                             </select>
+                            <div class="form-check form-switch mt-1">
+                                <input class="form-check-input" type="checkbox" id="campAllowDirectPublic">
+                                <label class="form-check-label small" for="campAllowDirectPublic">Instant Open Access (Skip Request)</label>
+                            </div>
                         </div>
                         <div class="col-md-3"><label class="form-label small fw-semibold">Logo URL</label><input type="url" class="form-control form-control-sm" id="campLogoUrl"></div>
                         <div class="col-md-3">
@@ -403,13 +427,36 @@ if ($basePath === '.' || $basePath === '/') {
                             <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="campReqApproval" checked><label class="form-check-label small" for="campReqApproval">Admin Approval</label></div>
                             <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="campProviderOtp"><label class="form-check-label small" for="campProviderOtp">Provider OTP Flow</label></div>
                         </div>
-                        <div class="col-md-6">
-                            <label class="form-label small fw-semibold">Assigned Managers (empty = all managers)</label>
-                            <select class="form-select form-select-sm" id="campManagersSelect" multiple size="4"></select>
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold">Project-Specific Manager Assignments &amp; Permissions (leave all unchecked for default global manager access)</label>
+                            <div class="table-responsive border rounded bg-white" style="max-height:260px;">
+                                <table class="table table-sm table-hover align-middle small mb-0">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th>Assign</th>
+                                            <th>Manager</th>
+                                            <th>View Leads</th>
+                                            <th>Customer</th>
+                                            <th>Docs</th>
+                                            <th>Chat</th>
+                                            <th>Req OTP</th>
+                                            <th>Wrong OTP</th>
+                                            <th>Status</th>
+                                            <th>Complete</th>
+                                            <th>Push Review</th>
+                                            <th>Direct Appr</th>
+                                            <th>Appr + Credit</th>
+                                            <th>Reject</th>
+                                            <th>Hold</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="campManagersPermTable"></tbody>
+                                </table>
+                            </div>
                         </div>
-                        <div class="col-md-6">
+                        <div class="col-12">
                             <label class="form-label small fw-semibold">Approved Field Agents (for Private / Pre-approved)</label>
-                            <select class="form-select form-select-sm" id="campAgentsSelect" multiple size="4"></select>
+                            <select class="form-select form-select-sm" id="campAgentsSelect" multiple size="3"></select>
                         </div>
                     </div>
                 </div>
@@ -468,9 +515,19 @@ if ($basePath === '.' || $basePath === '/') {
                         <form id="settingsForm">
                             <div class="mb-2"><label class="form-label small fw-semibold">Platform Name</label><input class="form-control form-control-sm" id="setPlatformName"></div>
                             <div class="mb-2"><label class="form-label small fw-semibold">Currency Code</label><input class="form-control form-control-sm" id="setCurrency"></div>
-                            <div class="mb-2"><label class="form-label small fw-semibold">Default Lock TTL (sec)</label><input class="form-control form-control-sm" type="number" id="setLockTtl"></div>
-                            <div class="mb-3"><label class="form-label small fw-semibold">Min Withdrawal Amount</label><input class="form-control form-control-sm" type="number" step="0.01" id="setMinWithdrawal"></div>
-                            <button class="btn btn-gradient-primary btn-sm w-100" type="submit">Save Settings</button>
+                            <div class="row g-2 mb-2">
+                                <div class="col-6"><label class="form-label small fw-semibold">Default Lock TTL (sec)</label><input class="form-control form-control-sm" type="number" id="setLockTtl"></div>
+                                <div class="col-6"><label class="form-label small fw-semibold">Min Withdrawal</label><input class="form-control form-control-sm" type="number" step="0.01" id="setMinWithdrawal"></div>
+                            </div>
+                            <div class="row g-2 mb-2">
+                                <div class="col-6"><label class="form-label small fw-semibold">Queue Poll Interval (sec)</label><input class="form-control form-control-sm" type="number" min="3" max="15" id="setPollInterval" value="5"></div>
+                                <div class="col-6"><label class="form-label small fw-semibold">Default Max Active Leads</label><input class="form-control form-control-sm" type="number" min="1" max="100" id="setMaxActiveLeads" value="5"></div>
+                            </div>
+                            <div class="form-check form-switch mb-3">
+                                <input class="form-check-input" type="checkbox" id="setAutoAssign" checked>
+                                <label class="form-check-label small fw-semibold" for="setAutoAssign">Auto-Assign Least-Loaded Managers</label>
+                            </div>
+                            <button class="btn btn-gradient-primary btn-sm w-100" type="submit">Save Settings &amp; Queue Config</button>
                         </form>
                     </div>
                     <div class="glass-card p-3 p-md-4">
@@ -510,6 +567,8 @@ if ($basePath === '.' || $basePath === '/') {
             <div class="modal-body vstack gap-2">
                 <input type="hidden" id="usrId" value="0">
                 <div><label class="form-label small fw-semibold">Role</label><select class="form-select form-select-sm" id="usrRole"><option value="field_agent">Field Agent</option><option value="backend_manager">Backend Manager</option><option value="super_admin">Super Admin</option></select></div>
+                <div id="usrAgentCodeWrap"><label class="form-label small fw-semibold">Agent ID (auto-generated if blank)</label><input class="form-control form-control-sm mono" id="usrAgentCode" placeholder="e.g. AG1001"></div>
+                <div id="usrMaxLeadsWrap" class="d-none"><label class="form-label small fw-semibold">Max Concurrent Active Leads</label><input type="number" min="1" max="100" class="form-control form-control-sm" id="usrMaxLeads" value="5"></div>
                 <div><label class="form-label small fw-semibold">Full Name *</label><input class="form-control form-control-sm" id="usrName" required></div>
                 <div><label class="form-label small fw-semibold">Mobile *</label><input class="form-control form-control-sm" id="usrMobile" required></div>
                 <div><label class="form-label small fw-semibold">Email</label><input type="email" class="form-control form-control-sm" id="usrEmail"></div>

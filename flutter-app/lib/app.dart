@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'core/notifications/fcm_service.dart';
 import 'core/theme/app_theme.dart';
 import 'core/widgets/glass_card.dart';
+import 'data/models/application_record.dart';
 import 'data/models/campaign.dart';
 import 'features/auth/login_otp_screen.dart';
 import 'features/auth/splash_onboarding_screen.dart';
@@ -13,6 +15,7 @@ import 'features/profile/profile_settings_screen.dart';
 import 'features/queue/application_chat_screen.dart';
 import 'features/queue/application_history_screen.dart';
 import 'features/queue/live_queue_screen.dart';
+import 'features/queue/provider_otp_dialog.dart';
 import 'features/wallet/wallet_screen.dart';
 import 'state/agent_store.dart';
 
@@ -35,12 +38,14 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
   late final AgentStore _store;
   late bool _splashDone;
   int _tabIndex = 0;
+  bool _otpDialogOpen = false;
 
   @override
   void initState() {
     super.initState();
     _store = widget.storeOverride ?? AgentStore();
     _store.onDeepLinkRequested = _handleDeepLink;
+    _store.onAutoOpenChatRequested = _handleAutoOpenChat;
     _store.addListener(_onStoreChanged);
     _splashDone = widget.skipSplash;
     if (!_store.initialized) {
@@ -48,11 +53,46 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
     }
   }
 
+  void _handleAutoOpenChat(ApplicationRecord app) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final nav = _navigatorKey.currentState;
+      if (nav == null || !_store.authenticated) return;
+      nav.push(
+        MaterialPageRoute(
+          builder: (_) => ApplicationChatScreen(store: _store, application: app),
+        ),
+      );
+    });
+  }
+
   void _onStoreChanged() {
     if (_store.authenticated && _store.pendingDeepLink != null) {
       final link = _store.pendingDeepLink!;
       _store.pendingDeepLink = null;
       WidgetsBinding.instance.addPostFrameCallback((_) => _handleDeepLink(link));
+    }
+    if (_store.authenticated && _store.activeOtpPrompt != null && !_otpDialogOpen) {
+      final prompt = _store.activeOtpPrompt!;
+      _otpDialogOpen = true;
+      FcmService.instance.playAlertBell();
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        final ctx = _navigatorKey.currentContext;
+        if (ctx != null && ctx.mounted) {
+          await showDialog<ApplicationRecord>(
+            context: ctx,
+            barrierDismissible: false,
+            builder: (_) => CustomerOtpRequestDialog(
+              store: _store,
+              application: prompt['application'] as ApplicationRecord,
+              request: prompt['request'] as OtpRequestItem,
+              isWrongRetry: prompt['isWrongRetry'] == true,
+              wrongReason: prompt['wrongReason']?.toString(),
+            ),
+          );
+        }
+        _otpDialogOpen = false;
+        _store.dismissOtpPrompt();
+      });
     }
   }
 
@@ -141,6 +181,9 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
     _store.removeListener(_onStoreChanged);
     if (_store.onDeepLinkRequested == _handleDeepLink) {
       _store.onDeepLinkRequested = null;
+    }
+    if (_store.onAutoOpenChatRequested == _handleAutoOpenChat) {
+      _store.onAutoOpenChatRequested = null;
     }
     if (widget.storeOverride == null) {
       _store.dispose();

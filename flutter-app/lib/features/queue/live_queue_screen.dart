@@ -248,6 +248,7 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
               (app) => Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: _QueueCard(
+                  store: widget.store,
                   app: app,
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
@@ -408,12 +409,14 @@ class _DraftPreviewPanel extends StatelessWidget {
 }
 
 class _QueueCard extends StatelessWidget {
+  final AgentStore store;
   final ApplicationRecord app;
   final VoidCallback onTap;
   final VoidCallback onOpenDetail;
   final VoidCallback onVerifyOtp;
 
   const _QueueCard({
+    required this.store,
     required this.app,
     required this.onTap,
     required this.onOpenDetail,
@@ -424,10 +427,18 @@ class _QueueCard extends StatelessWidget {
 
   int _stepIndex(String status) {
     return switch (status) {
-      'Submitted' || 'Queued' => 0,
+      'New' || 'Submitted' || 'Queued' => 0,
       'Assigned' => 1,
       'Processing' => 2,
-      'Verification Pending' || 'Verification Successful' || 'Verification Failed' || 'In Review' => 3,
+      'OTP Required' ||
+      'Documents Required' ||
+      'Processing Completed' ||
+      'Pending Admin Review' ||
+      'Verification Pending' ||
+      'Verification Successful' ||
+      'Verification Failed' ||
+      'In Review' ||
+      'On Hold' => 3,
       'Completed' || 'Approved' => 4,
       _ => 0,
     };
@@ -510,7 +521,31 @@ class _QueueCard extends StatelessWidget {
               );
             }),
           ),
-          if (app.status == 'Verification Pending' && app.providerOtpEnabled) ...[
+          if (app.pendingOtpRequest != null) ...[
+            const SizedBox(height: 12),
+            Builder(
+              builder: (ctx) {
+                final req = app.pendingOtpRequest!;
+                final wrong = app.latestWrongOtpRequest;
+                return GradientButton(
+                  label: wrong != null ? 'Wrong OTP — Enter Fresh OTP' : 'Enter Requested OTP',
+                  icon: Icons.pin_rounded,
+                  onPressed: () {
+                    showDialog<ApplicationRecord>(
+                      context: ctx,
+                      builder: (_) => CustomerOtpRequestDialog(
+                        store: store,
+                        application: app,
+                        request: req,
+                        isWrongRetry: wrong != null,
+                        wrongReason: wrong?.wrongReason,
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+          ] else if (app.status == 'Verification Pending' && app.providerOtpEnabled) ...[
             const SizedBox(height: 12),
             GradientButton(
               label: 'Verify Provider OTP',

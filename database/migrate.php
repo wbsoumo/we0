@@ -126,7 +126,65 @@ function runDatabaseMigrations(PDO $pdo): array
         $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['004_chat_read_receipts']);
     }
 
-    return ['executed_statements' => $totalExecuted, 'version' => '004_chat_read_receipts'];
+    // Migration 005: Complete Workflow, Agent IDs, Granular Manager Permissions, Chat Attachments & Multi-OTP Requests
+    $check005 = $pdo->prepare('SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1');
+    $check005->execute(['005_complete_workflow']);
+    if ($check005->fetchColumn() === false) {
+        $m5File = __DIR__ . '/migrations/005_complete_workflow.sql';
+        if (is_file($m5File)) {
+            $m5Sql = file_get_contents($m5File);
+            if ($m5Sql !== false) {
+                $totalExecuted += executeSqlStatements($pdo, $m5Sql);
+            }
+        }
+
+        ensureColumnExists($pdo, 'users', 'agent_code', 'VARCHAR(32) NULL DEFAULT NULL AFTER `role_id`');
+        ensureIndexExists($pdo, 'users', 'uk_users_agent_code', 'UNIQUE KEY `uk_users_agent_code` (`agent_code`)');
+        ensureColumnExists($pdo, 'users', 'max_active_leads', 'INT UNSIGNED NOT NULL DEFAULT 5 AFTER `availability_status`');
+        ensureColumnExists($pdo, 'users', 'last_assigned_at', 'DATETIME NULL DEFAULT NULL AFTER `max_active_leads`');
+
+        // Backfill deterministic Agent IDs (AGxxxx) for existing field agents missing agent_code
+        $pdo->exec(
+            "UPDATE users u
+             INNER JOIN roles r ON r.id = u.role_id AND r.slug = 'field_agent'
+             SET u.agent_code = CONCAT('AG', LPAD(u.id, 4, '0'))
+             WHERE u.agent_code IS NULL OR u.agent_code = ''"
+        );
+
+        ensureColumnExists($pdo, 'campaigns', 'allow_direct_public', 'TINYINT(1) NOT NULL DEFAULT 0 AFTER `visibility`');
+
+        $permCols = [
+            'can_view_leads'          => 'TINYINT(1) NOT NULL DEFAULT 1 AFTER `can_verify_otp`',
+            'can_view_customer'       => 'TINYINT(1) NOT NULL DEFAULT 1 AFTER `can_view_leads`',
+            'can_view_docs'           => 'TINYINT(1) NOT NULL DEFAULT 1 AFTER `can_view_customer`',
+            'can_chat'                => 'TINYINT(1) NOT NULL DEFAULT 1 AFTER `can_view_docs`',
+            'can_request_otp'         => 'TINYINT(1) NOT NULL DEFAULT 1 AFTER `can_chat`',
+            'can_mark_wrong_otp'      => 'TINYINT(1) NOT NULL DEFAULT 1 AFTER `can_request_otp`',
+            'can_update_status'       => 'TINYINT(1) NOT NULL DEFAULT 1 AFTER `can_mark_wrong_otp`',
+            'can_complete'            => 'TINYINT(1) NOT NULL DEFAULT 1 AFTER `can_update_status`',
+            'can_push_admin_review'   => 'TINYINT(1) NOT NULL DEFAULT 1 AFTER `can_complete`',
+            'can_direct_approve'      => 'TINYINT(1) NOT NULL DEFAULT 0 AFTER `can_push_admin_review`',
+            'can_approve_with_credit' => 'TINYINT(1) NOT NULL DEFAULT 0 AFTER `can_direct_approve`',
+            'can_reject'              => 'TINYINT(1) NOT NULL DEFAULT 1 AFTER `can_approve_with_credit`',
+            'can_hold'                => 'TINYINT(1) NOT NULL DEFAULT 1 AFTER `can_reject`',
+        ];
+        foreach ($permCols as $col => $def) {
+            ensureColumnExists($pdo, 'campaign_managers', $col, $def);
+        }
+
+        // Convert applications.status to flexible VARCHAR(40) preserving all existing statuses
+        $pdo->exec("ALTER TABLE `applications` MODIFY COLUMN `status` VARCHAR(40) NOT NULL DEFAULT 'New'");
+
+        ensureColumnExists($pdo, 'application_notes', 'message_type', "ENUM('text','document','system','otp_event') NOT NULL DEFAULT 'text' AFTER `is_internal`");
+        ensureColumnExists($pdo, 'application_notes', 'document_id', 'BIGINT UNSIGNED NULL DEFAULT NULL AFTER `note`');
+        ensureColumnExists($pdo, 'application_notes', 'attachment_name', 'VARCHAR(255) NULL DEFAULT NULL AFTER `document_id`');
+        ensureColumnExists($pdo, 'application_notes', 'attachment_mime', 'VARCHAR(100) NULL DEFAULT NULL AFTER `attachment_name`');
+        ensureIndexExists($pdo, 'application_notes', 'idx_notes_doc', 'KEY `idx_notes_doc` (`document_id`)');
+
+        $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['005_complete_workflow']);
+    }
+
+    return ['executed_statements' => $totalExecuted, 'version' => '005_complete_workflow'];
 }
 
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {

@@ -14,8 +14,8 @@ class ReportEngine
             'active_agents'           => (int) $pdo->query('SELECT COUNT(*) FROM users u INNER JOIN roles r ON r.id = u.role_id WHERE r.slug = "field_agent" AND u.status = "active"')->fetchColumn(),
             'active_managers'         => (int) $pdo->query('SELECT COUNT(*) FROM users u INNER JOIN roles r ON r.id = u.role_id WHERE r.slug = "backend_manager" AND u.status = "active"')->fetchColumn(),
             'total_applications'      => (int) $pdo->query('SELECT COUNT(*) FROM applications')->fetchColumn(),
-            'successful_applications' => (int) $pdo->query('SELECT COUNT(*) FROM applications WHERE status IN ("Approved","Completed")')->fetchColumn(),
-            'pending_approvals'       => (int) $pdo->query('SELECT COUNT(*) FROM applications WHERE status IN ("Completed","In Review","Verification Successful")')->fetchColumn(),
+            'successful_applications' => (int) $pdo->query('SELECT COUNT(*) FROM applications WHERE status IN ("Approved","Completed","Processing Completed")')->fetchColumn(),
+            'pending_approvals'       => (int) $pdo->query('SELECT COUNT(*) FROM applications WHERE status IN ("Pending Admin Review","Processing Completed","Completed","In Review","Verification Successful")')->fetchColumn(),
             'queued_applications'     => (int) $pdo->query('SELECT COUNT(*) FROM applications WHERE status = "Queued"')->fetchColumn(),
             'pending_withdrawals'     => (int) $pdo->query('SELECT COUNT(*) FROM withdrawal_requests WHERE status = "pending"')->fetchColumn(),
             'total_commissions_paid'  => (float) $pdo->query('SELECT COALESCE(SUM(amount),0) FROM wallet_transactions WHERE tx_type="credit" AND category="commission"')->fetchColumn(),
@@ -70,10 +70,10 @@ class ReportEngine
         $pdo = Database::pdo();
         QueueEngine::releaseExpiredLocks($pdo);
 
-        $assignedStmt = $pdo->prepare('SELECT COUNT(*) FROM applications WHERE assigned_manager_id = ? AND status IN ("Assigned","Processing","Verification Pending","Verification Successful","Verification Failed")');
+        $assignedStmt = $pdo->prepare('SELECT COUNT(*) FROM applications WHERE assigned_manager_id = ? AND status IN ("Assigned","Processing","OTP Required","Documents Required","Verification Pending","Verification Successful","Verification Failed")');
         $assignedStmt->execute([$managerId]);
 
-        $completedStmt = $pdo->prepare('SELECT COUNT(*) FROM applications WHERE assigned_manager_id = ? AND status IN ("Completed","In Review","Approved")');
+        $completedStmt = $pdo->prepare('SELECT COUNT(*) FROM applications WHERE assigned_manager_id = ? AND status IN ("Processing Completed","Pending Admin Review","Completed","In Review","Approved")');
         $completedStmt->execute([$managerId]);
 
         $pendingQueueStmt = $pdo->prepare(

@@ -62,16 +62,21 @@ try {
 
         if ($authAction === 'otp' && ($segments[2] ?? '') === 'request' && $method === 'POST') {
             $in = getRequestInput();
-            $res = AuthEngine::requestAgentOtp((string) ($in['mobile'] ?? ''));
+            $identifier = (string) ($in['identifier'] ?? $in['agent_id'] ?? $in['mobile'] ?? '');
+            $res = AuthEngine::requestAgentOtp($identifier);
             Response::success($res, 'OTP sent successfully.');
         }
 
         if ($authAction === 'otp' && ($segments[2] ?? '') === 'verify' && $method === 'POST') {
             $in = getRequestInput();
+            $identifier = (string) ($in['identifier'] ?? $in['agent_id'] ?? $in['mobile'] ?? '');
             $res = AuthEngine::verifyAgentOtp(
-                (string) ($in['mobile'] ?? ''),
+                $identifier,
                 (string) ($in['otp'] ?? ''),
-                isset($in['fcm_token']) ? (string) $in['fcm_token'] : null
+                isset($in['fcm_token']) ? (string) $in['fcm_token'] : null,
+                isset($in['device_uuid']) ? (string) $in['device_uuid'] : null,
+                isset($in['platform']) ? (string) $in['platform'] : 'android',
+                isset($in['app_version']) ? (string) $in['app_version'] : null
             );
             Response::success($res, 'OTP verified.');
         }
@@ -169,6 +174,17 @@ try {
             $admin = Security::requireAuth(['super_admin']);
             $campaign = CampaignEngine::duplicateCampaign($idSeg, (int) $admin['id']);
             Response::success(['campaign' => $campaign], 'Campaign duplicated.', 201);
+        }
+
+        if ($method === 'POST' && $idSeg !== null && $subAction === 'managers') {
+            $admin = Security::requireAuth(['super_admin']);
+            $in = getRequestInput();
+            $assignments = is_array($in['manager_assignments'] ?? null) ? $in['manager_assignments'] : [];
+            Database::transaction(static function (PDO $pdo) use ($idSeg, $assignments, $admin): void {
+                CampaignEngine::syncCampaignManagers($pdo, $idSeg, $assignments);
+                Security::auditLog((int) $admin['id'], 'campaign.managers_updated', 'campaign', $idSeg);
+            });
+            Response::success(['campaign' => CampaignEngine::getCampaign($idSeg)], 'Project manager permissions updated.');
         }
 
         if ($method === 'POST' && $idSeg !== null && $subAction === 'apply') {
@@ -270,8 +286,10 @@ try {
             $analytics = in_array($user['role_slug'], ['super_admin', 'backend_manager'], true)
                 ? QueueEngine::getQueueAnalytics($campaignId)
                 : null;
-            $basePoll = (int) (env('POLL_INTERVAL_SECONDS', '3') ?: 3);
-            $adaptivePoll = $queue === [] ? max($basePoll, 10) : $basePoll;
+            $basePollStmt = Database::pdo()->prepare('SELECT setting_value FROM system_settings WHERE setting_key = "queue_poll_interval_seconds" LIMIT 1');
+            $basePollStmt->execute();
+            $basePoll = max(3, min(15, (int) ($basePollStmt->fetchColumn() ?: (env('POLL_INTERVAL_SECONDS', '5') ?: 5))));
+            $adaptivePoll = $queue === [] ? max($basePoll, 5) : $basePoll;
             $syncToken = $analytics['sync_token'] ?? hash('sha256', json_encode(array_map(
                 static fn($r) => [$r['id'], $r['status'], $r['lock_version'] ?? 1, $r['queue_position'] ?? 0],
                 $queue
@@ -346,7 +364,7 @@ try {
             Response::success(['application' => $app], 'Draft lead sent to queue.');
         }
 
-        if ($method === 'GET' && $idSeg !== null) {
+        if ($method === 'GET' && $idSeg !== null && ($segments[2] ?? '') === '') {
             $user = Security::requireAuth();
             Response::success([
                 'application' => ProcessingEngine::getApplicationDetail($idSeg, $user, !empty($_GET['mark_read'])),
@@ -375,13 +393,76 @@ try {
         if ($method === 'POST' && $idSeg !== null && $subAction === 'notes') {
             $user = Security::requireAuth();
             $in = getRequestInput();
+            $isInternal = !isset($in['is_internal'])
+                ? ($user['role_slug'] !== 'field_agent')
+                : (!empty($in['is_internal']) && !in_array((string) $in['is_internal'], ['0', 'false'], true));
             $app = ProcessingEngine::addNote(
                 $idSeg,
                 $user,
                 (string) ($in['note'] ?? ''),
-                !isset($in['is_internal']) || !empty($in['is_internal'])
+                $isInternal,
+                $_FILES
             );
-            Response::success(['application' => $app], 'Note added.');
+            Response::success(['application' => $app], 'Message sent.');
+        }
+
+        if ($method === 'POST' && $idSeg !== null && $subAction === 'final-action') {
+            $manager = Security::requireAuth(['backend_manager', 'super_admin']);
+            $in = getRequestInput();
+            $expectedVer = !empty($in['lock_version']) ? (int) $in['lock_version'] : null;
+            $app = ProcessingEngine::managerFinalAction(
+                $idSeg,
+                $manager,
+                (string) ($in['action'] ?? ''),
+                (string) ($in['note'] ?? ''),
+                $expectedVer
+            );
+            Response::success(['application' => $app], 'Final action completed.');
+        }
+
+        if ($idSeg !== null && ($segments[2] ?? '') === 'otp-requests') {
+            $reqIdSeg = isset($segments[3]) && ctype_digit($segments[3]) ? (int) $segments[3] : null;
+            $reqAction = $segments[4] ?? ($segments[3] ?? '');
+
+            if ($method === 'GET' && $reqIdSeg === null) {
+                $user = Security::requireAuth();
+                Response::success(['otp_requests' => ProcessingEngine::listOtpRequests($idSeg, $user)]);
+            }
+            if ($method === 'POST' && $reqIdSeg === null) {
+                $manager = Security::requireAuth(['backend_manager', 'super_admin']);
+                $in = getRequestInput();
+                $app = ProcessingEngine::requestCustomerOtp(
+                    $idSeg,
+                    $manager,
+                    (string) ($in['purpose_label'] ?? 'Customer OTP'),
+                    (int) ($in['ttl_seconds'] ?? 300)
+                );
+                Response::success(['application' => $app], 'OTP request dispatched to agent.');
+            }
+            if ($method === 'POST' && $reqIdSeg !== null && $reqAction === 'submit') {
+                $agent = Security::requireAuth(['field_agent', 'super_admin']);
+                $in = getRequestInput();
+                $app = ProcessingEngine::submitCustomerOtp($idSeg, $agent, $reqIdSeg, (string) ($in['otp'] ?? ''));
+                Response::success(['application' => $app], 'OTP submitted securely.');
+            }
+            if ($method === 'POST' && $reqIdSeg !== null && $reqAction === 'wrong') {
+                $manager = Security::requireAuth(['backend_manager', 'super_admin']);
+                $in = getRequestInput();
+                $autoReissue = !isset($in['auto_reissue']) || !empty($in['auto_reissue']);
+                $app = ProcessingEngine::markOtpWrong(
+                    $idSeg,
+                    $manager,
+                    $reqIdSeg,
+                    (string) ($in['reason'] ?? ''),
+                    $autoReissue
+                );
+                Response::success(['application' => $app], 'OTP marked incorrect and agent notified.');
+            }
+            if ($method === 'POST' && $reqIdSeg !== null && $reqAction === 'verify') {
+                $manager = Security::requireAuth(['backend_manager', 'super_admin']);
+                $app = ProcessingEngine::markOtpVerified($idSeg, $manager, $reqIdSeg);
+                Response::success(['application' => $app], 'OTP marked verified.');
+            }
         }
 
         if ($method === 'POST' && $idSeg !== null && $subAction === 'decision') {
@@ -419,7 +500,7 @@ try {
         $user = Security::requireAuth();
         $pdo = Database::pdo();
         $stmt = $pdo->prepare(
-            'SELECT d.*, a.agent_id
+            'SELECT d.*, a.agent_id, a.campaign_id
              FROM application_documents d
              INNER JOIN applications a ON a.id = d.application_id
              WHERE d.id = ? LIMIT 1'
@@ -431,6 +512,9 @@ try {
         }
         if ($user['role_slug'] === 'field_agent' && (int) $doc['agent_id'] !== (int) $user['id']) {
             Response::error('Access denied.', 403);
+        }
+        if ($user['role_slug'] === 'backend_manager') {
+            ProcessingEngine::requireManagerPermission($pdo, (int) $doc['campaign_id'], $user, 'can_view_docs');
         }
         FileStorage::streamDocument($doc);
     }
@@ -544,7 +628,15 @@ try {
         }
         if ($method === 'POST') {
             $in = getRequestInput();
-            $allowedKeys = ['platform_name', 'currency_symbol', 'default_lock_ttl_seconds', 'min_withdrawal_amount'];
+            $allowedKeys = [
+                'platform_name',
+                'currency_symbol',
+                'default_lock_ttl_seconds',
+                'min_withdrawal_amount',
+                'auto_assign_enabled',
+                'queue_poll_interval_seconds',
+                'default_max_active_leads',
+            ];
             $stmt = $pdo->prepare('REPLACE INTO system_settings (setting_key, setting_value) VALUES (?, ?)');
             foreach ($allowedKeys as $k) {
                 if (array_key_exists($k, $in)) {
@@ -569,6 +661,24 @@ try {
                 ],
             ], 'System settings updated.');
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Audit & Activity Logs (Super Admin)
+    // ------------------------------------------------------------------
+    if ($resource === 'audit-logs' && $method === 'GET') {
+        Security::requireAuth(['super_admin']);
+        $limit = max(10, min(300, (int) ($_GET['limit'] ?? 100)));
+        $pdo = Database::pdo();
+        $stmt = $pdo->prepare(
+            'SELECT al.*, u.full_name AS actor_name, r.slug AS actor_role
+             FROM audit_logs al
+             LEFT JOIN users u ON u.id = al.user_id
+             LEFT JOIN roles r ON r.id = u.role_id
+             ORDER BY al.id DESC LIMIT ?'
+        );
+        $stmt->execute([$limit]);
+        Response::success(['logs' => $stmt->fetchAll()]);
     }
 
     Response::error('Endpoint not found.', 404);

@@ -43,6 +43,7 @@ class CampaignEngine
         foreach ($rows as &$row) {
             $row['id'] = (int) $row['id'];
             $row['visibility'] = (string) ($row['visibility'] ?? 'public');
+            $row['allow_direct_public'] = !empty($row['allow_direct_public']);
             $row['commission_amount'] = (float) $row['commission_amount'];
             $row['priority_weight'] = (int) ($row['priority_weight'] ?? 1);
             $row['total_applications'] = (int) ($row['total_applications'] ?? 0);
@@ -62,7 +63,7 @@ class CampaignEngine
             $row['is_live'] = ($row['status'] === 'published' && $startsOk && $endsOk);
             if ($onlyLive || $user['role_slug'] === 'field_agent') {
                 $rawAcc = $row['raw_access_status'] ?? null;
-                $row['agent_access_status'] = $row['visibility'] === 'public'
+                $row['agent_access_status'] = ($row['visibility'] === 'public' && $row['allow_direct_public'])
                     ? 'approved'
                     : ($rawAcc ?: 'none');
             }
@@ -82,6 +83,7 @@ class CampaignEngine
         }
         $row['id'] = (int) $row['id'];
         $row['visibility'] = (string) ($row['visibility'] ?? 'public');
+        $row['allow_direct_public'] = !empty($row['allow_direct_public']);
         $row['commission_amount'] = (float) $row['commission_amount'];
         $row['priority_weight'] = (int) ($row['priority_weight'] ?? 1);
         $row['requires_admin_approval'] = (bool) $row['requires_admin_approval'];
@@ -99,7 +101,7 @@ class CampaignEngine
         $row['is_live'] = ($row['status'] === 'published' && $startsOk && $endsOk);
 
         if ($user !== null && $user['role_slug'] === 'field_agent') {
-            if ($row['visibility'] === 'public') {
+            if ($row['visibility'] === 'public' && $row['allow_direct_public']) {
                 $row['agent_access_status'] = 'approved';
             } else {
                 $aStmt = $pdo->prepare('SELECT status FROM campaign_agent_access WHERE campaign_id = ? AND agent_id = ? LIMIT 1');
@@ -128,13 +130,27 @@ class CampaignEngine
     {
         $pdo = Database::pdo();
         $stmt = $pdo->prepare(
-            'SELECT cm.manager_id, cm.can_process, cm.can_verify_otp, u.full_name, u.email
+            'SELECT cm.*, u.full_name, u.email, u.max_active_leads, u.availability_status
              FROM campaign_managers cm
              INNER JOIN users u ON u.id = cm.manager_id
              WHERE cm.campaign_id = ?'
         );
         $stmt->execute([$campaignId]);
-        return $stmt->fetchAll();
+        $rows = $stmt->fetchAll();
+        $boolKeys = [
+            'can_process', 'can_verify_otp', 'can_view_leads', 'can_view_customer', 'can_view_docs',
+            'can_chat', 'can_request_otp', 'can_mark_wrong_otp', 'can_update_status', 'can_complete',
+            'can_push_admin_review', 'can_direct_approve', 'can_approve_with_credit', 'can_reject', 'can_hold',
+        ];
+        foreach ($rows as &$r) {
+            $r['manager_id'] = (int) $r['manager_id'];
+            $r['campaign_id'] = (int) $r['campaign_id'];
+            $r['max_active_leads'] = (int) ($r['max_active_leads'] ?? 5);
+            foreach ($boolKeys as $bk) {
+                $r[$bk] = !empty($r[$bk]);
+            }
+        }
+        return $rows;
     }
 
     public static function saveCampaign(array $input, int $actorId): array
@@ -156,6 +172,7 @@ class CampaignEngine
         $status = in_array($rawStatus, ['draft', 'published', 'paused', 'closed'], true) ? $rawStatus : 'draft';
         $rawVis = (string) ($input['visibility'] ?? 'public');
         $visibility = in_array($rawVis, ['public', 'need_approval', 'private'], true) ? $rawVis : 'public';
+        $allowDirectPublic = !empty($input['allow_direct_public']);
         $commission = max(0.0, round((float) ($input['commission_amount'] ?? 0), 2));
         $rawDupScope = (string) ($input['duplicate_mobile_scope'] ?? 'campaign');
         $dupScope = in_array($rawDupScope, ['none', 'campaign', 'global'], true) ? $rawDupScope : 'campaign';
@@ -215,12 +232,13 @@ class CampaignEngine
         }
 
         $managerIds = is_array($input['manager_ids'] ?? null) ? array_map('intval', $input['manager_ids']) : [];
+        $managerAssignments = is_array($input['manager_assignments'] ?? null) ? $input['manager_assignments'] : [];
         $approvedAgentIds = is_array($input['approved_agent_ids'] ?? null) ? array_unique(array_filter(array_map('intval', $input['approved_agent_ids']))) : null;
 
         return Database::transaction(function (PDO $pdo) use (
-            $id, $title, $category, $description, $logoUrl, $status, $visibility, $commission, $dupScope,
+            $id, $title, $category, $description, $logoUrl, $status, $visibility, $allowDirectPublic, $commission, $dupScope,
             $requiresApproval, $providerOtp, $providerCode, $priorityWeight, $lockTtl, $startsAt, $endsAt,
-            $stages, $settings, $cleanFields, $managerIds, $approvedAgentIds, $actorId
+            $stages, $settings, $cleanFields, $managerIds, $managerAssignments, $approvedAgentIds, $actorId
         ): array {
             $oldStatus = null;
             if ($id > 0) {
@@ -233,14 +251,14 @@ class CampaignEngine
 
                 $upd = $pdo->prepare(
                     'UPDATE campaigns
-                     SET title = ?, category = ?, description = ?, logo_url = ?, status = ?, visibility = ?,
+                     SET title = ?, category = ?, description = ?, logo_url = ?, status = ?, visibility = ?, allow_direct_public = ?,
                          commission_amount = ?, duplicate_mobile_scope = ?, requires_admin_approval = ?,
                          provider_otp_enabled = ?, provider_code = ?, priority_weight = ?, lock_ttl_seconds = ?,
                          starts_at = ?, ends_at = ?, stages_json = ?, settings_json = ?
                      WHERE id = ?'
                 );
                 $upd->execute([
-                    $title, $category, $description, $logoUrl !== '' ? $logoUrl : null, $status, $visibility,
+                    $title, $category, $description, $logoUrl !== '' ? $logoUrl : null, $status, $visibility, $allowDirectPublic ? 1 : 0,
                     $commission, $dupScope, $requiresApproval ? 1 : 0, $providerOtp ? 1 : 0,
                     $providerCode !== '' ? $providerCode : null, $priorityWeight, $lockTtl, $startsAt, $endsAt,
                     json_encode(array_values($stages)), json_encode($settings), $id,
@@ -250,13 +268,13 @@ class CampaignEngine
                 $slug = Validator::slugify($title) . '-' . bin2hex(random_bytes(3));
                 $ins = $pdo->prepare(
                     'INSERT INTO campaigns
-                     (title, slug, category, description, logo_url, status, visibility, commission_amount,
+                     (title, slug, category, description, logo_url, status, visibility, allow_direct_public, commission_amount,
                       duplicate_mobile_scope, requires_admin_approval, provider_otp_enabled, provider_code,
                       priority_weight, lock_ttl_seconds, starts_at, ends_at, stages_json, settings_json, created_by)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
                 );
                 $ins->execute([
-                    $title, $slug, $category, $description, $logoUrl !== '' ? $logoUrl : null, $status, $visibility,
+                    $title, $slug, $category, $description, $logoUrl !== '' ? $logoUrl : null, $status, $visibility, $allowDirectPublic ? 1 : 0,
                     $commission, $dupScope, $requiresApproval ? 1 : 0, $providerOtp ? 1 : 0,
                     $providerCode !== '' ? $providerCode : null, $priorityWeight, $lockTtl, $startsAt, $endsAt,
                     json_encode(array_values($stages)), json_encode($settings), $actorId,
@@ -284,16 +302,8 @@ class CampaignEngine
                 ]);
             }
 
-            // Replace campaign manager scope
-            $pdo->prepare('DELETE FROM campaign_managers WHERE campaign_id = ?')->execute([$campaignId]);
-            if ($managerIds !== []) {
-                $mIns = $pdo->prepare('INSERT IGNORE INTO campaign_managers (campaign_id, manager_id) VALUES (?, ?)');
-                foreach (array_unique($managerIds) as $mId) {
-                    if ($mId > 0) {
-                        $mIns->execute([$campaignId, $mId]);
-                    }
-                }
-            }
+            // Replace campaign manager scope + granular project-specific permissions
+            self::syncCampaignManagers($pdo, $campaignId, $managerAssignments !== [] ? $managerAssignments : $managerIds);
 
             // Optional direct agent assignment / approval whitelist from Campaign Builder
             if ($approvedAgentIds !== null) {
@@ -471,7 +481,7 @@ class CampaignEngine
 
         $pdo = Database::pdo();
         $agentId = (int) $agent['id'];
-        if ($campaign['visibility'] === 'public') {
+        if ($campaign['visibility'] === 'public' && !empty($campaign['allow_direct_public'])) {
             return ['campaign_id' => $campaignId, 'agent_id' => $agentId, 'status' => 'approved'];
         }
 
@@ -587,5 +597,66 @@ class CampaignEngine
         }
 
         return ['campaign_id' => $campaignId, 'agent_id' => $agentId, 'status' => $decision];
+    }
+
+    public static function syncCampaignManagers(PDO $pdo, int $campaignId, array $assignments): void
+    {
+        $pdo->prepare('DELETE FROM campaign_managers WHERE campaign_id = ?')->execute([$campaignId]);
+        if ($assignments === []) {
+            return;
+        }
+        $ins = $pdo->prepare(
+            'INSERT INTO campaign_managers
+             (campaign_id, manager_id, can_process, can_verify_otp,
+              can_view_leads, can_view_customer, can_view_docs, can_chat,
+              can_request_otp, can_mark_wrong_otp, can_update_status, can_complete,
+              can_push_admin_review, can_direct_approve, can_approve_with_credit, can_reject, can_hold)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+              can_process = VALUES(can_process),
+              can_verify_otp = VALUES(can_verify_otp),
+              can_view_leads = VALUES(can_view_leads),
+              can_view_customer = VALUES(can_view_customer),
+              can_view_docs = VALUES(can_view_docs),
+              can_chat = VALUES(can_chat),
+              can_request_otp = VALUES(can_request_otp),
+              can_mark_wrong_otp = VALUES(can_mark_wrong_otp),
+              can_update_status = VALUES(can_update_status),
+              can_complete = VALUES(can_complete),
+              can_push_admin_review = VALUES(can_push_admin_review),
+              can_direct_approve = VALUES(can_direct_approve),
+              can_approve_with_credit = VALUES(can_approve_with_credit),
+              can_reject = VALUES(can_reject),
+              can_hold = VALUES(can_hold)'
+        );
+        $seen = [];
+        foreach ($assignments as $item) {
+            $mId = is_array($item) ? (int) ($item['manager_id'] ?? $item['id'] ?? 0) : (int) $item;
+            if ($mId <= 0 || isset($seen[$mId])) {
+                continue;
+            }
+            $seen[$mId] = true;
+            $cfg = is_array($item) ? $item : [];
+            $b = static fn(string $k, int $def): int => array_key_exists($k, $cfg) ? (!empty($cfg[$k]) ? 1 : 0) : $def;
+            $ins->execute([
+                $campaignId,
+                $mId,
+                $b('can_update_status', 1),
+                $b('can_request_otp', 1),
+                $b('can_view_leads', 1),
+                $b('can_view_customer', 1),
+                $b('can_view_docs', 1),
+                $b('can_chat', 1),
+                $b('can_request_otp', 1),
+                $b('can_mark_wrong_otp', 1),
+                $b('can_update_status', 1),
+                $b('can_complete', 1),
+                $b('can_push_admin_review', 1),
+                $b('can_direct_approve', 0),
+                $b('can_approve_with_credit', 0),
+                $b('can_reject', 1),
+                $b('can_hold', 1),
+            ]);
+        }
     }
 }

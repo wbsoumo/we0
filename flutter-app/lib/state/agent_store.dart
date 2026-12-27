@@ -31,12 +31,17 @@ class AgentStore extends ChangeNotifier {
   List<AppNotification> notifications = [];
 
   Timer? _pollTimer;
-  int pollIntervalSeconds = 4;
+  int pollIntervalSeconds = 5;
   String _lastSyncToken = '';
   String? pendingDeepLink;
   void Function(String deepLink)? onDeepLinkRequested;
+  void Function(ApplicationRecord application)? onAutoOpenChatRequested;
   Map<String, dynamic>? activeLiveBanner;
+  Map<String, dynamic>? activeOtpPrompt;
   final Set<int> _seenBannerNotifIds = {};
+  final Set<int> _promptedOtpReqIds = {};
+  final Map<int, String> _prevAppStatuses = {};
+  final Set<int> _autoOpenedAssignedAppIds = {};
 
   AgentStore({bool previewMode = false, SecureTokenStore? tokenStoreOverride})
       : apiClient = ApiClient(),
@@ -79,16 +84,58 @@ class AgentStore extends ChangeNotifier {
       applications.where((a) => a.status == 'Draft').toList();
   List<ApplicationRecord> get queuedAndActiveApplications => applications
       .where((a) => const [
+            'New',
             'Submitted',
             'Queued',
             'Assigned',
             'Processing',
+            'OTP Required',
+            'Documents Required',
+            'Processing Completed',
+            'Pending Admin Review',
+            'On Hold',
             'Verification Pending',
             'Verification Successful',
             'Verification Failed',
             'In Review',
           ].contains(a.status))
       .toList();
+
+  void dismissOtpPrompt() {
+    activeOtpPrompt = null;
+    notifyListeners();
+  }
+
+  void _inspectApplicationsForRealtimeEvents(List<ApplicationRecord> appsList) {
+    final hadBaseline = _prevAppStatuses.isNotEmpty;
+    for (final app in appsList) {
+      final prevStatus = _prevAppStatuses[app.id];
+      _prevAppStatuses[app.id] = app.status;
+
+      // Prompt 2.8: Auto-open Agent-Manager chat when lead transitions from Queued -> Assigned
+      if (hadBaseline &&
+          prevStatus != null &&
+          const ['New', 'Submitted', 'Queued'].contains(prevStatus) &&
+          const ['Assigned', 'Processing', 'OTP Required', 'Documents Required'].contains(app.status) &&
+          !_autoOpenedAssignedAppIds.contains(app.id)) {
+        _autoOpenedAssignedAppIds.add(app.id);
+        onAutoOpenChatRequested?.call(app);
+      }
+
+      // Prompt 4.2 & 4.10: Immediate OTP Request / Wrong OTP warning popup
+      final pendingOtp = app.pendingOtpRequest;
+      if (pendingOtp != null && !_promptedOtpReqIds.contains(pendingOtp.id)) {
+        _promptedOtpReqIds.add(pendingOtp.id);
+        final wrongReq = app.latestWrongOtpRequest;
+        activeOtpPrompt = {
+          'application': app,
+          'request': pendingOtp,
+          'isWrongRetry': wrongReq != null,
+          'wrongReason': wrongReq?.wrongReason,
+        };
+      }
+    }
+  }
 
   Future<void> bootstrap() async {
     final prefs = await SharedPreferences.getInstance();
@@ -105,6 +152,7 @@ class AgentStore extends ChangeNotifier {
       authenticated = true;
       user = AgentUser(
         id: prefs.getInt('user_id') ?? 101,
+        agentCode: prefs.getString('user_agent_code') ?? 'AG0101',
         fullName: prefs.getString('user_name') ?? 'Aarav Sen',
         mobile: prefs.getString('user_mobile') ?? '9876543210',
         email: prefs.getString('user_email'),
@@ -148,13 +196,13 @@ class AgentStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<String?> requestOtp(String mobile) async {
-    return repository.requestOtp(mobile);
+  Future<String?> requestOtp(String identifier) async {
+    return repository.requestOtp(identifier);
   }
 
-  Future<void> verifyOtp(String mobile, String otp) async {
+  Future<void> verifyOtp(String identifier, String otp) async {
     final fcm = await FcmService.instance.fetchToken();
-    final (token, loggedUser) = await repository.verifyOtp(mobile, otp, fcmToken: fcm);
+    final (token, loggedUser) = await repository.verifyOtp(identifier, otp, fcmToken: fcm);
     apiClient.bearerToken = token;
     user = loggedUser;
     authenticated = true;
@@ -162,6 +210,9 @@ class AgentStore extends ChangeNotifier {
     await tokenStore.writeToken(token);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('user_id', loggedUser.id);
+    if (loggedUser.agentCode != null) {
+      await prefs.setString('user_agent_code', loggedUser.agentCode!);
+    }
     await prefs.setString('user_name', loggedUser.fullName);
     await prefs.setString('user_mobile', loggedUser.mobile);
     if (loggedUser.email != null) {
@@ -226,7 +277,10 @@ class AgentStore extends ChangeNotifier {
     }
 
     if (cRes != null) campaigns = cRes;
-    if (aRes != null) applications = aRes;
+    if (aRes != null) {
+      applications = aRes;
+      _inspectApplicationsForRealtimeEvents(aRes);
+    }
     if (wRes != null) {
       walletSummary = wRes.$1;
       transactions = wRes.$2;
@@ -275,13 +329,19 @@ class AgentStore extends ChangeNotifier {
         detail,
         ...applications.sublist(idx + 1),
       ];
-      notifyListeners();
     }
+    _inspectApplicationsForRealtimeEvents([detail]);
+    notifyListeners();
     return detail;
   }
 
-  Future<ApplicationRecord> sendChatMessage(int appId, String message) async {
-    final detail = await repository.sendChatMessage(appId, message);
+  Future<ApplicationRecord> sendChatMessage(
+    int appId,
+    String message, {
+    String? filePath,
+    String? fileName,
+  }) async {
+    final detail = await repository.sendChatMessage(appId, message, filePath: filePath, fileName: fileName);
     final idx = applications.indexWhere((a) => a.id == appId);
     if (idx != -1) {
       applications = [
@@ -294,11 +354,28 @@ class AgentStore extends ChangeNotifier {
     return detail;
   }
 
+  Future<ApplicationRecord> submitOtpRequest(int appId, int reqId, String otp) async {
+    final detail = await repository.submitOtpRequest(appId, reqId, otp);
+    final idx = applications.indexWhere((a) => a.id == appId);
+    if (idx != -1) {
+      applications = [
+        ...applications.sublist(0, idx),
+        detail,
+        ...applications.sublist(idx + 1),
+      ];
+    }
+    activeOtpPrompt = null;
+    _lastSyncToken = '';
+    unawaited(refreshAll(silent: true));
+    notifyListeners();
+    return detail;
+  }
+
   Future<void> _adaptiveQueueTick() async {
     if (!authenticated || repository.previewMode) return;
     try {
       final res = await repository.fetchLiveQueue();
-      final nextSec = (res['poll_interval'] as num?)?.toInt() ?? 4;
+      final nextSec = (res['poll_interval'] as num?)?.toInt() ?? 5;
       final token = (res['sync_token'] ?? '').toString();
       if (nextSec != pollIntervalSeconds) {
         pollIntervalSeconds = nextSec.clamp(3, 15);
@@ -311,8 +388,7 @@ class AgentStore extends ChangeNotifier {
   }
 
   void _updateAdaptiveInterval() {
-    final hasActive = queuedAndActiveApplications.isNotEmpty;
-    pollIntervalSeconds = hasActive ? 3 : 10;
+    pollIntervalSeconds = 5;
   }
 
   Future<ApplicationRecord> submitApplication({

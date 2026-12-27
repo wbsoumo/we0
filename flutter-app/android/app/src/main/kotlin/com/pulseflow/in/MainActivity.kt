@@ -1,19 +1,28 @@
 package com.pulseflow.`in`
 
+import android.app.Activity
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.io.FileOutputStream
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        private const val REQ_PICK_DOC = 9411
+    }
+
     private var activePlayer: MediaPlayer? = null
     private var channel: MethodChannel? = null
     private var pendingDeepLink: String? = null
+    private var pendingDocResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,9 +91,58 @@ class MainActivity : FlutterActivity() {
                     pendingDeepLink = null
                     result.success(link)
                 }
+                "pickDocument" -> {
+                    if (pendingDocResult != null) {
+                        result.error("BUSY", "Picker already active", null)
+                    } else {
+                        pendingDocResult = result
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/*"))
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQ_PICK_DOC)
+                    }
+                }
                 else -> result.notImplemented()
             }
         }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQ_PICK_DOC) {
+            val res = pendingDocResult
+            pendingDocResult = null
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                res?.success(null)
+                return
+            }
+            val uri = data.data!!
+            try {
+                var displayName = "document_${System.currentTimeMillis()}.pdf"
+                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) {
+                            val found = c.getString(idx)
+                            if (!found.isNullOrBlank()) displayName = found
+                        }
+                    }
+                }
+                val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val outFile = File(cacheDir, "${System.currentTimeMillis()}_$safeName")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(outFile).use { output -> input.copyTo(output) }
+                }
+                res?.success(mapOf("path" to outFile.absolutePath, "name" to displayName))
+            } catch (e: Exception) {
+                res?.error("PICK_FAILED", e.message ?: "Unable to read document", null)
+            }
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     private fun playLoudBell() {

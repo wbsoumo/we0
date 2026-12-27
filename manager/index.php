@@ -113,13 +113,18 @@ if ($basePath === '.' || $basePath === '/') {
                             <option value="">All Statuses</option>
                             <option value="Assigned">Assigned</option>
                             <option value="Processing">Processing</option>
+                            <option value="OTP Required">OTP Required</option>
+                            <option value="Documents Required">Documents Required</option>
+                            <option value="Processing Completed">Processing Completed</option>
+                            <option value="Pending Admin Review">Pending Admin Review</option>
+                            <option value="Approved">Approved</option>
+                            <option value="Rejected">Rejected</option>
+                            <option value="On Hold">On Hold</option>
                             <option value="Verification Pending">Verification Pending</option>
                             <option value="Verification Successful">Verification Successful</option>
                             <option value="Verification Failed">Verification Failed</option>
                             <option value="In Review">In Review</option>
                             <option value="Completed">Completed</option>
-                            <option value="Approved">Approved</option>
-                            <option value="Rejected">Rejected</option>
                         </select>
                     </div>
                 </div>
@@ -164,12 +169,20 @@ if ($basePath === '.' || $basePath === '/') {
                         <span id="procStatusBadge"></span>
                     </div>
                 </div>
-                <div class="d-flex flex-wrap gap-2 mt-3 pt-2 border-top">
+                <div class="d-flex flex-wrap gap-2 mt-3 pt-2 border-top align-items-center">
+                    <span class="small fw-semibold text-muted me-1">Stage:</span>
                     <button type="button" class="btn btn-sm btn-outline-primary btn-proc-status" data-status="Processing">Processing</button>
-                    <button type="button" class="btn btn-sm btn-outline-warning btn-proc-status" data-status="In Review">In Review</button>
-                    <button type="button" class="btn btn-sm btn-gradient-emerald btn-proc-status" data-status="Completed">Completed</button>
-                    <button type="button" class="btn btn-sm btn-outline-danger btn-proc-status" data-status="Rejected">Rejected</button>
+                    <button type="button" class="btn btn-sm btn-outline-warning btn-proc-status" data-status="Documents Required">Docs Required</button>
+                    <button type="button" class="btn btn-sm btn-outline-success btn-proc-status" data-status="Processing Completed">Complete Processing</button>
                     <button type="button" class="btn btn-sm btn-outline-secondary btn-proc-status" data-status="Queued">Release to Queue</button>
+                </div>
+                <div class="d-flex flex-wrap gap-2 mt-2 pt-2 border-top align-items-center" id="wsFinalActionsBar">
+                    <span class="small fw-semibold text-muted me-1">Final Action:</span>
+                    <button type="button" class="btn btn-sm btn-outline-warning btn-final-action" data-action="push_admin_review" data-perm="can_push_admin_review">Push Admin Review</button>
+                    <button type="button" class="btn btn-sm btn-outline-success btn-final-action" data-action="direct_approve" data-perm="can_direct_approve">Direct Approve</button>
+                    <button type="button" class="btn btn-sm btn-gradient-emerald btn-final-action" data-action="approve_with_credit" data-perm="can_approve_with_credit">Approve + Credit Balance</button>
+                    <button type="button" class="btn btn-sm btn-outline-danger btn-final-action" data-action="reject" data-perm="can_reject">Reject</button>
+                    <button type="button" class="btn btn-sm btn-outline-dark btn-final-action" data-action="hold" data-perm="can_hold">Put On Hold</button>
                 </div>
             </div>
 
@@ -188,7 +201,20 @@ if ($basePath === '.' || $basePath === '/') {
                         <div class="row g-2" id="wsDocsSidebar"></div>
                     </div>
 
-                    <!-- Provider OTP Verification -->
+                    <!-- Restricted Manager Multi-OTP Console -->
+                    <div id="wsMultiOtpCard" class="glass-card p-3 mb-3">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <h6 class="small fw-bold mb-0"><i class="bi bi-shield-lock text-primary me-1"></i>Restricted OTP Console</h6>
+                            <span class="badge text-bg-light border" id="wsOtpCountBadge">0</span>
+                        </div>
+                        <div class="input-group input-group-sm mb-2">
+                            <input type="text" class="form-control" id="wsOtpPurposeInput" placeholder="OTP label (e.g. Aadhaar / Bank OTP)" value="Customer Verification OTP">
+                            <button type="button" class="btn btn-gradient-primary" id="btnRequestCustomerOtp">Request OTP</button>
+                        </div>
+                        <div id="wsOtpRequestsList" class="vstack gap-2 small"></div>
+                    </div>
+
+                    <!-- Legacy Provider OTP Verification (when enabled) -->
                     <div id="procOtpCard" class="glass-card p-3 mb-3 d-none">
                         <div class="d-flex justify-content-between align-items-center mb-2">
                             <h6 class="small fw-bold mb-0"><i class="bi bi-shield-check text-primary me-1"></i>Official Provider OTP</h6>
@@ -232,11 +258,18 @@ if ($basePath === '.' || $basePath === '/') {
                             <span class="badge text-bg-light border"><i class="bi bi-check2-all text-primary me-1"></i>Read Receipts On</span>
                         </div>
 
-                        <div class="wa-chat-canvas flex-grow-1 mb-3" id="wsChatMessages"></div>
+                        <div class="wa-chat-canvas flex-grow-1 mb-2" id="wsChatMessages"></div>
 
-                        <form id="procNoteForm" class="d-flex gap-2">
-                            <input class="form-control" id="procNoteInput" placeholder="Type message to field agent..." autocomplete="off" required>
-                            <button class="btn btn-gradient-emerald px-4" type="submit"><i class="bi bi-send-fill me-1"></i>Send</button>
+                        <div id="wsChatFilePreview" class="d-none small text-primary bg-light border rounded px-2 py-1 mb-2 d-flex justify-content-between align-items-center">
+                            <span id="wsChatFileName" class="text-truncate"></span>
+                            <button type="button" class="btn-close btn-sm" id="wsChatFileClear"></button>
+                        </div>
+
+                        <form id="procNoteForm" class="d-flex gap-2 align-items-center">
+                            <input type="file" id="wsChatFileInput" class="d-none" accept="image/*,application/pdf">
+                            <button type="button" class="btn btn-outline-secondary" id="wsChatAttachBtn" title="Attach Image or PDF"><i class="bi bi-paperclip"></i></button>
+                            <input class="form-control" id="procNoteInput" placeholder="Type message to field agent..." autocomplete="off">
+                            <button class="btn btn-gradient-emerald px-4" type="submit" id="wsChatSendBtn"><i class="bi bi-send-fill me-1"></i>Send</button>
                         </form>
                     </div>
                 </div>
@@ -259,6 +292,9 @@ if ($basePath === '.' || $basePath === '/') {
                     <p class="small text-muted mb-2">PDF or non-image file.</p>
                     <a id="docModalOpenLink" href="#" target="_blank" class="btn btn-sm btn-primary">Open File in New Tab</a>
                 </div>
+            </div>
+            <div class="modal-footer py-2">
+                <a id="docModalDownloadBtn" href="#" download class="btn btn-sm btn-outline-primary"><i class="bi bi-download me-1"></i>Download</a>
             </div>
         </div>
     </div>

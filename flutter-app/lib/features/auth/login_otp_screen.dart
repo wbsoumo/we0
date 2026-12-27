@@ -44,7 +44,7 @@ class _LoginOtpScreenState extends State<LoginOtpScreen> {
     try {
       if (!_otpSent) {
         final mobile = _mobileCtrl.text.trim();
-        if (mobile.length < 10) throw Exception('Enter a valid mobile number.');
+        if (mobile.length < 3) throw Exception('Enter a valid Agent ID or mobile number.');
         final hint = await widget.store.requestOtp(mobile);
         setState(() {
           _otpSent = true;
@@ -93,7 +93,7 @@ class _LoginOtpScreenState extends State<LoginOtpScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text('Agent Sign In', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-                              Text('OTP Authentication', style: TextStyle(fontSize: 13, color: AppColors.textMuted)),
+                              Text('Registered Agent ID / Mobile + OTP', style: TextStyle(fontSize: 13, color: AppColors.textMuted)),
                             ],
                           ),
                         ),
@@ -103,10 +103,12 @@ class _LoginOtpScreenState extends State<LoginOtpScreen> {
                     TextField(
                       controller: _mobileCtrl,
                       enabled: !_otpSent && !_loading,
-                      keyboardType: TextInputType.phone,
+                      keyboardType: TextInputType.text,
+                      textCapitalization: TextCapitalization.characters,
                       decoration: const InputDecoration(
-                        labelText: 'Mobile Number',
-                        prefixIcon: Icon(Icons.phone_android_rounded),
+                        labelText: 'Registered Agent ID or Mobile',
+                        hintText: 'e.g. AG0001 or 9876543210',
+                        prefixIcon: Icon(Icons.badge_outlined),
                       ),
                     ),
                     if (_otpSent) ...[

@@ -99,7 +99,8 @@ class Security
         if ($bearer !== null) {
             $tokenHash = self::hashToken($bearer);
             $stmt = $pdo->prepare(
-                'SELECT u.id, u.full_name, u.email, u.mobile, u.status, u.role_id,
+                'SELECT u.id, u.agent_code, u.full_name, u.email, u.mobile, u.status, u.role_id,
+                        u.availability_status, u.max_active_leads,
                         r.slug AS role_slug, r.name AS role_name, r.permissions_json,
                         s.id AS session_id, s.device_type
                  FROM user_sessions s
@@ -126,7 +127,8 @@ class Security
         }
 
         $stmt = $pdo->prepare(
-            'SELECT u.id, u.full_name, u.email, u.mobile, u.status, u.role_id,
+            'SELECT u.id, u.agent_code, u.full_name, u.email, u.mobile, u.status, u.role_id,
+                    u.availability_status, u.max_active_leads,
                     r.slug AS role_slug, r.name AS role_name, r.permissions_json
              FROM users u
              INNER JOIN roles r ON r.id = u.role_id
@@ -204,6 +206,35 @@ class Security
                window_expires_at = IF(window_expires_at <= NOW(), DATE_ADD(NOW(), INTERVAL ? SECOND), window_expires_at)'
         );
         $upsert->execute([$bucketKey, $windowSec, $windowSec]);
+    }
+
+    public static function encryptSecret(string $plaintext): string
+    {
+        $key = hash('sha256', self::getAppSecret(), true);
+        $iv = random_bytes(12);
+        $tag = '';
+        $cipher = openssl_encrypt($plaintext, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
+        if ($cipher === false) {
+            throw new RuntimeException('Unable to encrypt OTP payload.');
+        }
+        return base64_encode($iv . $tag . $cipher);
+    }
+
+    public static function decryptSecret(?string $encoded): ?string
+    {
+        if ($encoded === null || $encoded === '') {
+            return null;
+        }
+        $raw = base64_decode($encoded, true);
+        if ($raw === false || strlen($raw) < 29) {
+            return null;
+        }
+        $iv = substr($raw, 0, 12);
+        $tag = substr($raw, 12, 16);
+        $cipher = substr($raw, 28);
+        $key = hash('sha256', self::getAppSecret(), true);
+        $plain = openssl_decrypt($cipher, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
+        return $plain === false ? null : $plain;
     }
 
     public static function auditLog(?int $userId, string $action, ?string $entityType = null, ?int $entityId = null, array $details = []): void

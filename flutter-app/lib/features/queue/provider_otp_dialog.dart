@@ -100,3 +100,159 @@ class _ProviderOtpDialogState extends State<ProviderOtpDialog> {
     );
   }
 }
+
+class CustomerOtpRequestDialog extends StatefulWidget {
+  final AgentStore store;
+  final ApplicationRecord application;
+  final OtpRequestItem request;
+  final bool isWrongRetry;
+  final String? wrongReason;
+
+  const CustomerOtpRequestDialog({
+    super.key,
+    required this.store,
+    required this.application,
+    required this.request,
+    this.isWrongRetry = false,
+    this.wrongReason,
+  });
+
+  @override
+  State<CustomerOtpRequestDialog> createState() => _CustomerOtpRequestDialogState();
+}
+
+class _CustomerOtpRequestDialogState extends State<CustomerOtpRequestDialog> {
+  final _otpCtrl = TextEditingController();
+  bool _submitting = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _otpCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final otp = _otpCtrl.text.trim();
+    if (otp.length < 4 || otp.length > 10) {
+      setState(() => _error = 'Enter a valid 4–10 character OTP.');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      final updated = await widget.store.submitOtpRequest(
+        widget.application.id,
+        widget.request.id,
+        otp,
+      );
+      if (mounted) Navigator.of(context).pop(updated);
+    } catch (e) {
+      setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final managerLabel = widget.request.requestedByName ?? widget.application.managerName ?? 'Processing Manager';
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      title: Row(
+        children: [
+          Icon(
+            widget.isWrongRetry ? Icons.warning_amber_rounded : Icons.pin_rounded,
+            color: widget.isWrongRetry ? AppColors.rose : AppColors.blue,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              widget.isWrongRetry ? 'Wrong OTP — Re-enter OTP' : 'OTP Requested',
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (widget.isWrongRetry)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.rose.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.rose.withValues(alpha: 0.35)),
+                ),
+                child: Text(
+                  'Manager reported the previous OTP was incorrect'
+                  '${widget.wrongReason != null && widget.wrongReason!.isNotEmpty ? ': ${widget.wrongReason}' : '.'} '
+                  'Ask the customer for a fresh OTP and submit below.',
+                  style: const TextStyle(color: AppColors.rose, fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+              ),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Project: ${widget.application.campaignTitle}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                  const SizedBox(height: 3),
+                  Text('Customer: ${widget.application.customerName}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                  const SizedBox(height: 3),
+                  Text('Manager: $managerLabel', style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                  const SizedBox(height: 3),
+                  Text(
+                    'Request: #${widget.request.sequenceNo} (${widget.request.requestUid}) • ${widget.request.purposeLabel}',
+                    style: const TextStyle(color: AppColors.blue, fontSize: 11.5, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _otpCtrl,
+              keyboardType: TextInputType.number,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Enter Customer OTP',
+                prefixIcon: Icon(Icons.lock_clock_outlined),
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(_error!, style: const TextStyle(color: AppColors.rose, fontSize: 12.5)),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(),
+          child: const Text('Later'),
+        ),
+        SizedBox(
+          width: 150,
+          child: GradientButton(
+            label: 'Submit OTP',
+            loading: _submitting,
+            onPressed: _submit,
+          ),
+        ),
+      ],
+    );
+  }
+}

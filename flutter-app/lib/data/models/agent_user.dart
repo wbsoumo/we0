@@ -2,6 +2,7 @@ import '../../core/utils/json_parse.dart';
 
 class AgentUser {
   final int id;
+  final String? agentCode;
   final String fullName;
   final String mobile;
   final String? email;
@@ -10,6 +11,7 @@ class AgentUser {
 
   const AgentUser({
     required this.id,
+    this.agentCode,
     required this.fullName,
     required this.mobile,
     this.email,
@@ -20,6 +22,7 @@ class AgentUser {
   factory AgentUser.fromJson(Map<String, dynamic> json) {
     return AgentUser(
       id: parseInt(json['id']),
+      agentCode: json['agent_code']?.toString(),
       fullName: (json['full_name'] ?? '').toString(),
       mobile: (json['mobile'] ?? '').toString(),
       email: json['email']?.toString(),
@@ -31,6 +34,7 @@ class AgentUser {
   AgentUser copyWith({String? fullName, String? email}) {
     return AgentUser(
       id: id,
+      agentCode: agentCode,
       fullName: fullName ?? this.fullName,
       mobile: mobile,
       email: email ?? this.email,

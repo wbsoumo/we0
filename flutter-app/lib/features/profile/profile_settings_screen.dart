@@ -100,6 +100,8 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(user?.fullName ?? 'Agent', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+                    if (user?.agentCode != null && user!.agentCode!.isNotEmpty)
+                      Text('Agent ID: ${user.agentCode}', style: const TextStyle(color: AppColors.blue, fontWeight: FontWeight.w700, fontSize: 12.5)),
                     Text(user?.mobile ?? '', style: const TextStyle(color: AppColors.textMuted)),
                   ],
                 ),

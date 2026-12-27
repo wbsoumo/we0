@@ -49,6 +49,7 @@ class Campaign {
   final String? logoUrl;
   final String status;
   final String visibility;
+  final bool allowDirectPublic;
   final String agentAccessStatus;
   final double commissionAmount;
   final String duplicateMobileScope;
@@ -68,6 +69,7 @@ class Campaign {
     this.logoUrl,
     required this.status,
     this.visibility = 'public',
+    this.allowDirectPublic = false,
     this.agentAccessStatus = 'approved',
     required this.commissionAmount,
     required this.duplicateMobileScope,
@@ -80,7 +82,7 @@ class Campaign {
     this.fields = const [],
   });
 
-  bool get canSubmitLeads => visibility == 'public' || agentAccessStatus == 'approved';
+  bool get canSubmitLeads => (visibility == 'public' && allowDirectPublic) || agentAccessStatus == 'approved';
 
   String get brandingBadge {
     final s = (settings['branding_badge'] ?? '').toString().trim();
@@ -109,6 +111,7 @@ class Campaign {
       logoUrl: logoUrl,
       status: status,
       visibility: visibility,
+      allowDirectPublic: allowDirectPublic,
       agentAccessStatus: agentAccessStatus ?? this.agentAccessStatus,
       commissionAmount: commissionAmount,
       duplicateMobileScope: duplicateMobileScope,
@@ -124,7 +127,8 @@ class Campaign {
 
   factory Campaign.fromJson(Map<String, dynamic> json) {
     final vis = (json['visibility'] ?? 'public').toString();
-    final acc = (json['agent_access_status'] ?? (vis == 'public' ? 'approved' : 'none')).toString();
+    final directPub = parseBool(json['allow_direct_public']);
+    final acc = (json['agent_access_status'] ?? ((vis == 'public' && directPub) ? 'approved' : 'none')).toString();
     final st = (json['status'] ?? 'published').toString();
     return Campaign(
       id: parseInt(json['id']),
@@ -134,6 +138,7 @@ class Campaign {
       logoUrl: json['logo_url']?.toString(),
       status: st,
       visibility: vis,
+      allowDirectPublic: directPub,
       agentAccessStatus: acc,
       commissionAmount: parseDouble(json['commission_amount']),
       duplicateMobileScope: (json['duplicate_mobile_scope'] ?? 'campaign').toString(),

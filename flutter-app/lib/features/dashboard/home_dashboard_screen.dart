@@ -46,7 +46,9 @@ class HomeDashboardScreen extends StatelessWidget {
                     style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: -0.4),
                   ),
                   Text(
-                    store.previewMode ? 'Preview Workspace' : 'Live Sync Active',
+                    store.previewMode
+                        ? 'ID: ${store.user?.agentCode ?? 'AG0101'} • Preview Workspace'
+                        : 'ID: ${store.user?.agentCode ?? '-'} • Live Sync Active',
                     style: const TextStyle(fontSize: 12.5, color: AppColors.textMuted),
                   ),
                 ],
