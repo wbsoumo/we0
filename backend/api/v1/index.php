@@ -244,6 +244,11 @@ try {
         }
     }
 
+    if ($resource === 'agents' && $idSeg !== null && $method === 'GET' && $subAction === 'report') {
+        Security::requireAuth(['super_admin']);
+        Response::success(['report' => ReportEngine::agentDetailReport($idSeg)]);
+    }
+
     if ($resource === 'users') {
         $admin = Security::requireAuth(['super_admin']);
         if ($method === 'GET') {
@@ -351,6 +356,23 @@ try {
             }
             $app = QueueEngine::assignApplication($appId, $managerId, $admin);
             Response::success(['application' => $app], 'Application assigned to manager.');
+        }
+        if ($method === 'POST' && ($segments[1] ?? '') === 'auto-assign') {
+            $admin = Security::requireAuth(['super_admin']);
+            $in = getRequestInput();
+            $campaignId = !empty($in['campaign_id']) ? (int) $in['campaign_id'] : null;
+            $assigned = QueueEngine::autoAssignQueuedApplications($campaignId, true);
+            Security::auditLog((int) $admin['id'], 'queue.manual_auto_assign', 'queue', $campaignId, ['assigned' => $assigned]);
+            Response::success([
+                'assigned_count' => $assigned,
+                'analytics'      => QueueEngine::getQueueAnalytics($campaignId),
+            ], $assigned . ' lead(s) auto-assigned.');
+        }
+        if ($method === 'POST' && ($segments[1] ?? '') === 'release-expired') {
+            $admin = Security::requireAuth(['super_admin']);
+            $released = QueueEngine::releaseExpiredLocks();
+            Security::auditLog((int) $admin['id'], 'queue.manual_release_expired', 'queue', null, ['released' => $released]);
+            Response::success(['released_count' => $released], $released . ' expired lock(s) released.');
         }
     }
 
@@ -494,11 +516,14 @@ try {
         if ($method === 'POST' && $idSeg !== null && $subAction === 'decision') {
             $admin = Security::requireAuth(['super_admin']);
             $in = getRequestInput();
+            $creditBalance = !isset($in['credit_balance'])
+                || (!in_array((string) $in['credit_balance'], ['0', 'false'], true) && !empty($in['credit_balance']));
             $app = ProcessingEngine::adminDecision(
                 $idSeg,
                 $admin,
                 (string) ($in['decision'] ?? ''),
-                (string) ($in['note'] ?? '')
+                (string) ($in['note'] ?? ''),
+                $creditBalance
             );
             Response::success(['application' => $app], 'Application decision recorded.');
         }

@@ -56,16 +56,18 @@ if ($basePath === '.' || $basePath === '/') {
             <span class="badge text-bg-primary">Admin</span>
         </div>
         <ul class="nav nav-pills flex-column gap-1 mb-auto" id="adminNav">
-            <li><a href="#overview" class="nav-link active" data-tab="overview"><i class="bi bi-grid-1x2"></i>Dashboard</a></li>
-            <li><a href="#campaigns" class="nav-link" data-tab="campaigns"><i class="bi bi-megaphone"></i>Campaigns</a></li>
-            <li><a href="#applications" class="nav-link" data-tab="applications"><i class="bi bi-file-earmark-check"></i>Applications</a></li>
-            <li><a href="#queue" class="nav-link" data-tab="queue"><i class="bi bi-layers"></i>Live Queue</a></li>
-            <li><a href="#agents" class="nav-link" data-tab="agents"><i class="bi bi-people"></i>Agents</a></li>
-            <li><a href="#managers" class="nav-link" data-tab="managers"><i class="bi bi-person-badge"></i>Managers</a></li>
-            <li><a href="#wallet" class="nav-link" data-tab="wallet"><i class="bi bi-wallet2"></i>Wallets &amp; Payouts</a></li>
-            <li><a href="#reports" class="nav-link" data-tab="reports"><i class="bi bi-bar-chart"></i>Reports</a></li>
-            <li><a href="#notifications" class="nav-link" data-tab="notifications"><i class="bi bi-bell"></i>Notifications</a></li>
-            <li><a href="#settings" class="nav-link" data-tab="settings"><i class="bi bi-gear"></i>Settings &amp; RBAC</a></li>
+            <li><a href="#overview" class="nav-link active" data-tab="overview"><i class="bi bi-grid-1x2"></i><span>Dashboard</span></a></li>
+            <li><a href="#campaigns" class="nav-link d-flex justify-content-between align-items-center" data-tab="campaigns"><span><i class="bi bi-megaphone"></i>Campaigns</span><span class="badge text-bg-warning d-none" id="admNavCampBadge">0</span></a></li>
+            <li><a href="#applications" class="nav-link d-flex justify-content-between align-items-center" data-tab="applications"><span><i class="bi bi-file-earmark-check"></i>Applications</span><span class="badge text-bg-primary d-none" id="admNavAppsBadge">0</span></a></li>
+            <li class="d-none" id="admAppWsNavItem"><a href="#application-workspace" class="nav-link" data-tab="application-workspace"><i class="bi bi-window-sidebar"></i><span>Lead Review</span></a></li>
+            <li><a href="#queue" class="nav-link d-flex justify-content-between align-items-center" data-tab="queue"><span><i class="bi bi-layers"></i>Live Queue</span><span class="badge text-bg-info d-none" id="admNavQueueBadge">0</span></a></li>
+            <li><a href="#agents" class="nav-link" data-tab="agents"><i class="bi bi-people"></i><span>Agents</span></a></li>
+            <li class="d-none" id="admAgentWsNavItem"><a href="#agent-detail" class="nav-link" data-tab="agent-detail"><i class="bi bi-person-vcard"></i><span>Agent Profile</span></a></li>
+            <li><a href="#managers" class="nav-link" data-tab="managers"><i class="bi bi-person-badge"></i><span>Managers</span></a></li>
+            <li><a href="#wallet" class="nav-link d-flex justify-content-between align-items-center" data-tab="wallet"><span><i class="bi bi-wallet2"></i>Wallets &amp; Payouts</span><span class="badge text-bg-danger d-none" id="admNavWalletBadge">0</span></a></li>
+            <li><a href="#reports" class="nav-link" data-tab="reports"><i class="bi bi-bar-chart"></i><span>Reports</span></a></li>
+            <li><a href="#notifications" class="nav-link d-flex justify-content-between align-items-center" data-tab="notifications"><span><i class="bi bi-bell"></i>Notifications</span><span class="badge text-bg-danger d-none" id="admNavNotifBadge">0</span></a></li>
+            <li><a href="#settings" class="nav-link" data-tab="settings"><i class="bi bi-gear"></i><span>Settings &amp; RBAC</span></a></li>
         </ul>
         <div class="pt-3 border-top mt-3">
             <div class="small fw-semibold px-2 text-truncate" id="adminUserName">-</div>
@@ -117,11 +119,19 @@ if ($basePath === '.' || $basePath === '/') {
             <div class="glass-card p-3 p-md-4 mb-4">
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                     <h2 class="h6 fw-semibold mb-0">All Campaigns</h2>
-                    <button class="btn btn-sm btn-gradient-primary" id="newCampaignBtn"><i class="bi bi-plus-lg me-1"></i>New Campaign</button>
+                    <div class="d-flex flex-wrap gap-2">
+                        <input type="search" class="form-control form-control-sm" id="campSearchInput" placeholder="Search campaigns..." style="width:190px;">
+                        <select class="form-select form-select-sm" id="campSortSelect" style="width:auto;">
+                            <option value="priority">Sort: Priority</option>
+                            <option value="apps">Sort: Total Apps</option>
+                            <option value="commission">Sort: Commission</option>
+                        </select>
+                        <button class="btn btn-sm btn-gradient-primary" id="newCampaignBtn"><i class="bi bi-plus-lg me-1"></i>New Campaign</button>
+                    </div>
                 </div>
                 <div class="table-responsive">
                     <table class="table table-hover align-middle small mb-0">
-                        <thead><tr><th>Campaign</th><th>Visibility</th><th>Category</th><th>Commission</th><th>Dup Rule</th><th>Apps</th><th>Status</th><th class="text-end">Actions</th></tr></thead>
+                        <thead><tr><th>Campaign</th><th>Visibility</th><th>Category</th><th>Commission</th><th>Dup Rule</th><th>Managers</th><th>Apps</th><th>Status</th><th class="text-end">Actions</th></tr></thead>
                         <tbody id="campaignsTableBody"></tbody>
                     </table>
                 </div>
@@ -184,19 +194,29 @@ if ($basePath === '.' || $basePath === '/') {
         <!-- TAB: QUEUE -->
         <section class="admin-tab d-none" id="tab-queue">
             <div class="row g-2 mb-3" id="adminQueueAnalyticsRow"></div>
+            <div class="glass-card p-3 mb-3">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <h2 class="h6 fw-semibold mb-0">Live Manager Capacity &amp; Availability</h2>
+                    <span class="small text-muted">Least-loaded balanced routing</span>
+                </div>
+                <div class="row g-2" id="adminQueueManagersStrip"></div>
+            </div>
             <div class="glass-card p-3 p-md-4">
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                     <h2 class="h6 fw-semibold mb-0">Real-Time Processing Queue</h2>
-                    <div class="d-flex align-items-center gap-2">
+                    <div class="d-flex flex-wrap align-items-center gap-2">
                         <select class="form-select form-select-sm" id="adminQueueCampaignFilter" style="min-width:170px;">
                             <option value="">All Campaigns</option>
                         </select>
+                        <button type="button" class="btn btn-sm btn-gradient-primary" id="btnQueueAutoAssign"><i class="bi bi-magic me-1"></i>Run Auto Assign</button>
+                        <button type="button" class="btn btn-sm btn-outline-warning" id="btnQueueReleaseExpired"><i class="bi bi-unlock me-1"></i>Release Expired Locks</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btnQueueRefresh"><i class="bi bi-arrow-clockwise"></i></button>
                         <span class="badge text-bg-info" id="queueCountBadge">0 active</span>
                     </div>
                 </div>
                 <div class="table-responsive">
                     <table class="table table-hover align-middle small mb-0">
-                        <thead><tr><th>Pos</th><th>Priority</th><th>App ID</th><th>Campaign</th><th>Customer</th><th>Agent</th><th>Assigned Manager</th><th>Lock TTL</th><th>Status</th><th class="text-end">Assign</th></tr></thead>
+                        <thead><tr><th>Pos</th><th>Priority</th><th>App ID</th><th>Campaign</th><th>Customer</th><th>Agent</th><th>Assigned Manager</th><th>Lock TTL</th><th>Status</th><th class="text-end">Assign / Reassign</th></tr></thead>
                         <tbody id="queueTableBody"></tbody>
                     </table>
                 </div>
@@ -206,9 +226,12 @@ if ($basePath === '.' || $basePath === '/') {
         <!-- TAB: AGENTS -->
         <section class="admin-tab d-none" id="tab-agents">
             <div class="glass-card p-3 p-md-4">
-                <div class="d-flex justify-content-between align-items-center mb-3">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                     <h2 class="h6 fw-semibold mb-0">Field Agents</h2>
-                    <button class="btn btn-sm btn-gradient-primary btn-new-user" data-role="field_agent"><i class="bi bi-plus-lg me-1"></i>Add Agent</button>
+                    <div class="d-flex gap-2">
+                        <input type="search" class="form-control form-control-sm" id="agentSearchInput" placeholder="Search ID, name, mobile..." style="width:200px;">
+                        <button class="btn btn-sm btn-gradient-primary btn-new-user" data-role="field_agent"><i class="bi bi-plus-lg me-1"></i>Add Agent</button>
+                    </div>
                 </div>
                 <div class="table-responsive">
                     <table class="table table-hover align-middle small mb-0">
@@ -428,13 +451,22 @@ if ($basePath === '.' || $basePath === '/') {
                             <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="campProviderOtp"><label class="form-check-label small" for="campProviderOtp">Provider OTP Flow</label></div>
                         </div>
                         <div class="col-12">
-                            <label class="form-label small fw-semibold">Project-Specific Manager Assignments &amp; Permissions (leave all unchecked for default global manager access)</label>
-                            <div class="table-responsive border rounded bg-white" style="max-height:260px;">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+                                <label class="form-label small fw-semibold mb-0">Project-Specific Manager Assignments &amp; Permissions (leave all unchecked for default global access)</label>
+                                <div class="btn-group btn-group-sm">
+                                    <button type="button" class="btn btn-outline-secondary btn-global-preset" data-preset="all">All Permissions</button>
+                                    <button type="button" class="btn btn-outline-secondary btn-global-preset" data-preset="processing">Processing Only</button>
+                                    <button type="button" class="btn btn-outline-secondary btn-global-preset" data-preset="review">Review Only</button>
+                                    <button type="button" class="btn btn-outline-secondary btn-global-preset" data-preset="approval">Approval Enabled</button>
+                                </div>
+                            </div>
+                            <div class="table-responsive border rounded bg-white" style="max-height:290px;">
                                 <table class="table table-sm table-hover align-middle small mb-0">
                                     <thead class="table-light">
                                         <tr>
                                             <th>Assign</th>
                                             <th>Manager</th>
+                                            <th>Preset</th>
                                             <th>View Leads</th>
                                             <th>Customer</th>
                                             <th>Docs</th>
@@ -504,6 +536,187 @@ if ($basePath === '.' || $basePath === '/') {
                     <div id="dynamicFieldsContainer" class="vstack gap-2"></div>
                 </div>
             </form>
+        </section>
+
+<!-- TAB: FULL-PAGE ADMIN APPLICATION WORKSPACE -->
+        <section class="admin-tab d-none" id="tab-application-workspace">
+            <div class="glass-card p-3 mb-3">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div class="d-flex align-items-center gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="admWsBackBtn"><i class="bi bi-arrow-left me-1"></i>Applications</button>
+                        <div>
+                            <div class="fw-bold" id="admWsTitle">Lead Workspace</div>
+                            <div class="small text-muted" id="admWsSub">-</div>
+                        </div>
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <span class="badge text-bg-light border" id="admWsCommissionBadge">Commission: 0.00</span>
+                        <span id="admWsStatusBadge"></span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="row g-3 mb-3">
+                <!-- Left: Customer, Dynamic Fields, Uploaded Documents, Agent & Campaign Info -->
+                <div class="col-lg-5">
+                    <div class="glass-card p-3 mb-3">
+                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Customer Details</h6>
+                        <div class="p-2 rounded border bg-white mb-2">
+                            <div class="fw-bold" id="admWsCustomerName">-</div>
+                            <div class="small text-muted mono" id="admWsCustomerContact">-</div>
+                        </div>
+                        <div class="row g-2 small mb-3">
+                            <div class="col-6"><div class="p-2 rounded border bg-white"><div class="text-muted">Agent</div><div class="fw-semibold" id="admWsAgentInfo">-</div></div></div>
+                            <div class="col-6"><div class="p-2 rounded border bg-white"><div class="text-muted">Campaign / Mgr</div><div class="fw-semibold" id="admWsCampInfo">-</div></div></div>
+                        </div>
+
+                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Submitted Form Fields</h6>
+                        <div class="row g-2 mb-3" id="admWsDynamicFields"></div>
+
+                        <h6 class="small fw-bold text-uppercase text-muted mb-2"><i class="bi bi-folder2-open me-1"></i>Uploaded Documents</h6>
+                        <div class="row g-2" id="admWsDocsGrid"></div>
+                    </div>
+                </div>
+
+                <!-- Right: Complete Chat History, OTP Request History, Timeline & Internal Remarks -->
+                <div class="col-lg-7">
+                    <div class="glass-card p-3 mb-3">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <h6 class="small fw-bold text-uppercase text-muted mb-0"><i class="bi bi-whatsapp text-success me-1"></i>Agent–Manager Chat History</h6>
+                            <span class="badge text-bg-light border">Live Sync</span>
+                        </div>
+                        <div class="wa-chat-canvas mb-2" style="height:290px;" id="admWsChatCanvas"></div>
+                        <form id="admWsChatForm" class="d-flex gap-2">
+                            <input class="form-control form-control-sm" id="admWsChatInput" placeholder="Send message to Agent..." required>
+                            <button class="btn btn-sm btn-gradient-emerald px-3" type="submit"><i class="bi bi-send-fill me-1"></i>Send</button>
+                        </form>
+                    </div>
+
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <div class="glass-card p-3 h-100">
+                                <div class="d-flex justify-content-between align-items-center mb-2">
+                                    <h6 class="small fw-bold text-uppercase text-muted mb-0">OTP Request History</h6>
+                                    <span class="badge text-bg-light border" id="admWsOtpCount">0</span>
+                                </div>
+                                <div id="admWsOtpList" class="vstack gap-2 small" style="max-height:200px;overflow-y:auto;"></div>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="glass-card p-3 h-100">
+                                <h6 class="small fw-bold text-uppercase text-muted mb-2">Processing Activity &amp; Timeline</h6>
+                                <ul class="list-group list-group-flush small mb-2" id="admWsHistoryList" style="max-height:200px;overflow-y:auto;"></ul>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="glass-card p-3 mt-3">
+                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Internal Admin &amp; Manager Remarks</h6>
+                        <form id="admWsInternalForm" class="input-group input-group-sm mb-2">
+                            <input class="form-control" id="admWsInternalInput" placeholder="Add internal remark..." required>
+                            <button class="btn btn-outline-secondary" type="submit">Add Remark</button>
+                        </form>
+                        <ul class="list-group list-group-flush small" id="admWsInternalList" style="max-height:130px;overflow-y:auto;"></ul>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Bottom Admin Final Action Bar -->
+            <div class="glass-card p-3">
+                <div class="row g-2 align-items-center">
+                    <div class="col-lg-4">
+                        <input type="text" class="form-control form-control-sm" id="admWsDecisionNote" placeholder="Approval / Rejection / Correction reason or note...">
+                    </div>
+                    <div class="col-lg-8 d-flex flex-wrap justify-content-lg-end gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-success btn-adm-ws-decision" data-decision="Approved" data-credit="0">Approve (No Credit)</button>
+                        <button type="button" class="btn btn-sm btn-gradient-emerald btn-adm-ws-decision" data-decision="Approved" data-credit="1"><i class="bi bi-cash-coin me-1"></i>Approve + Credit Balance</button>
+                        <button type="button" class="btn btn-sm btn-outline-warning btn-adm-ws-decision" data-decision="Documents Required">Return for Correction</button>
+                        <button type="button" class="btn btn-sm btn-outline-primary btn-adm-ws-decision" data-decision="In Review">In Review</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary btn-adm-ws-decision" data-decision="On Hold">Put On Hold</button>
+                        <button type="button" class="btn btn-sm btn-danger btn-adm-ws-decision" data-decision="Rejected">Reject</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB: FULL-PAGE AGENT DETAILS WORKSPACE -->
+        <section class="admin-tab d-none" id="tab-agent-detail">
+            <div class="glass-card p-3 mb-3">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div class="d-flex align-items-center gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="admAgBackBtn"><i class="bi bi-arrow-left me-1"></i>All Agents</button>
+                        <div>
+                            <div class="fw-bold" id="admAgName">Agent Workspace</div>
+                            <div class="small text-muted mono" id="admAgMeta">-</div>
+                        </div>
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <span id="admAgStatusBadge"></span>
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="admAgEditBtn">Edit Profile</button>
+                        <button type="button" class="btn btn-sm btn-outline-success btn-ag-quick-status" data-status="active">Activate</button>
+                        <button type="button" class="btn btn-sm btn-outline-warning btn-ag-quick-status" data-status="inactive">Deactivate</button>
+                        <button type="button" class="btn btn-sm btn-outline-danger btn-ag-quick-status" data-status="suspended">Suspend</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="row g-3 mb-3" id="admAgKpiRow"></div>
+
+            <div class="row g-3 mb-3">
+                <div class="col-lg-6">
+                    <div class="glass-card p-3 h-100">
+                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Approved Campaigns &amp; Offer Requests</h6>
+                        <div class="table-responsive" style="max-height:240px;">
+                            <table class="table table-sm align-middle small mb-0">
+                                <thead><tr><th>Campaign</th><th>Visibility</th><th>Access</th><th class="text-end">Action</th></tr></thead>
+                                <tbody id="admAgOffersBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-lg-6">
+                    <div class="glass-card p-3 h-100">
+                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Submitted Leads</h6>
+                        <div class="table-responsive" style="max-height:240px;">
+                            <table class="table table-sm align-middle small mb-0">
+                                <thead><tr><th>App ID</th><th>Campaign</th><th>Customer</th><th>Status</th><th></th></tr></thead>
+                                <tbody id="admAgLeadsBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="row g-3">
+                <div class="col-lg-5">
+                    <div class="glass-card p-3 h-100">
+                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Transaction Ledger</h6>
+                        <div class="table-responsive" style="max-height:220px;">
+                            <table class="table table-sm align-middle small mb-0">
+                                <thead><tr><th>Ref</th><th>Type</th><th>Amount</th><th>Date</th></tr></thead>
+                                <tbody id="admAgTxBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-lg-4">
+                    <div class="glass-card p-3 h-100">
+                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Withdrawal History</h6>
+                        <div class="table-responsive" style="max-height:220px;">
+                            <table class="table table-sm align-middle small mb-0">
+                                <thead><tr><th>UID</th><th>Amount</th><th>Status</th></tr></thead>
+                                <tbody id="admAgWdrBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-lg-3">
+                    <div class="glass-card p-3 h-100">
+                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Activity History</h6>
+                        <ul class="list-group list-group-flush small" id="admAgAuditList" style="max-height:220px;overflow-y:auto;"></ul>
+                    </div>
+                </div>
+            </div>
         </section>
 
         <!-- TAB: SETTINGS & RBAC -->
@@ -589,25 +802,23 @@ if ($basePath === '.' || $basePath === '/') {
     </div>
 </div>
 
-<!-- Application Approval Modal -->
-<div class="modal fade" id="appDetailModal" tabindex="-1">
-    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+<!-- Document Lightbox Modal -->
+<div class="modal fade" id="adminDocPreviewModal" tabindex="-1">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header">
-                <div>
-                    <h5 class="modal-title fw-bold mb-0" id="appModalTitle">Application</h5>
-                    <small class="text-muted" id="appModalSub"></small>
-                </div>
+                <h6 class="modal-title fw-bold mb-0" id="admDocModalTitle">Document</h6>
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
-            <div class="modal-body" id="appModalBody"></div>
-            <div class="modal-footer flex-wrap justify-content-between gap-2">
-                <input type="text" class="form-control form-control-sm flex-grow-1" style="min-width:180px;" id="adminDecisionNote" placeholder="Decision note (optional)">
-                <div class="d-flex gap-2">
-                    <button type="button" class="btn btn-sm btn-warning" id="btnAdminReview">In Review</button>
-                    <button type="button" class="btn btn-sm btn-danger" id="btnAdminReject">Reject</button>
-                    <button type="button" class="btn btn-sm btn-gradient-emerald" id="btnAdminApprove">Approve &amp; Credit</button>
+            <div class="modal-body text-center bg-light">
+                <img id="admDocModalImg" src="" alt="Document" class="img-fluid rounded d-none" style="max-height:70vh;">
+                <div id="admDocModalPdf" class="py-4 d-none">
+                    <p class="small text-muted mb-2">PDF or non-image file.</p>
+                    <a id="admDocModalOpen" href="#" target="_blank" class="btn btn-sm btn-primary">Open File in New Tab</a>
                 </div>
+            </div>
+            <div class="modal-footer py-2">
+                <a id="admDocModalDownload" href="#" download class="btn btn-sm btn-outline-primary"><i class="bi bi-download me-1"></i>Download</a>
             </div>
         </div>
     </div>

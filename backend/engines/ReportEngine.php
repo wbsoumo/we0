@@ -80,11 +80,21 @@ class ReportEngine
         }
         unset($ms);
 
+        $kpis['pending_offer_requests'] = (int) $pdo->query('SELECT COUNT(*) FROM campaign_agent_access WHERE status = "pending"')->fetchColumn();
+        $kpis['unread_notifications'] = (int) $pdo->query('SELECT COUNT(*) FROM notifications WHERE is_read = 0 AND (role_target = "super_admin" OR user_id IN (SELECT u.id FROM users u INNER JOIN roles r ON r.id = u.role_id WHERE r.slug = "super_admin"))')->fetchColumn();
+
         return [
             'kpis'            => $kpis,
             'campaign_report' => $campaignStats,
             'agent_report'    => $agentStats,
             'manager_report'  => $managerStats,
+            'sidebar_counts'  => [
+                'pending_approvals'      => $kpis['pending_approvals'],
+                'pending_offer_requests' => $kpis['pending_offer_requests'],
+                'queued_applications'    => $kpis['queued_applications'],
+                'pending_withdrawals'    => $kpis['pending_withdrawals'],
+                'unread_notifications'   => $kpis['unread_notifications'],
+            ],
         ];
     }
 
@@ -256,17 +266,107 @@ class ReportEngine
                )'
         );
         $pendingQueueStmt->execute([$managerId]);
+        $pendingQueue = (int) $pendingQueueStmt->fetchColumn();
+
+        $unreadStmt = $pdo->prepare('SELECT COUNT(*) FROM notifications WHERE is_read = 0 AND (user_id = ? OR role_target = "backend_manager")');
+        $unreadStmt->execute([$managerId]);
+        $unreadNotifs = (int) $unreadStmt->fetchColumn();
 
         return [
             'assigned_active'     => $detail['metrics']['active_assigned'],
             'completed_total'     => $detail['metrics']['completed_total'],
-            'pending_queue'       => (int) $pendingQueueStmt->fetchColumn(),
+            'pending_queue'       => $pendingQueue,
             'live_campaigns'      => (int) $pdo->query('SELECT COUNT(*) FROM campaigns WHERE status = "published"')->fetchColumn(),
             'profile'             => $detail['profile'],
             'metrics'             => $detail['metrics'],
             'assigned_campaigns'  => $detail['assigned_campaigns'],
             'daily_trend'         => $detail['daily_trend'],
             'recent_applications' => $detail['recent_applications'],
+            'sidebar_counts'      => [
+                'pending_queue'        => $pendingQueue,
+                'assigned_active'      => $detail['metrics']['active_assigned'],
+                'unread_notifications' => $unreadNotifs,
+            ],
+        ];
+    }
+
+    public static function agentDetailReport(int $agentId): array
+    {
+        $pdo = Database::pdo();
+        $pStmt = $pdo->prepare(
+            'SELECT u.id, u.agent_code, u.full_name, u.email, u.mobile, u.status, u.last_login_at, u.created_at
+             FROM users u
+             INNER JOIN roles r ON r.id = u.role_id AND r.slug = "field_agent"
+             WHERE u.id = ? LIMIT 1'
+        );
+        $pStmt->execute([$agentId]);
+        $profile = $pStmt->fetch();
+        if (!$profile) {
+            Response::error('Field agent not found.', 404);
+        }
+        $profile['id'] = (int) $profile['id'];
+
+        $wallet = WalletEngine::getWalletSummary($agentId, $pdo);
+        $transactions = WalletEngine::listTransactions($agentId);
+        $withdrawals = WalletEngine::listWithdrawals($agentId);
+
+        $sStmt = $pdo->prepare(
+            'SELECT COUNT(*) AS total_submitted,
+                    SUM(CASE WHEN status IN ("Queued","Assigned","Processing","OTP Required","Documents Required","Pending Admin Review","Verification Pending","In Review") THEN 1 ELSE 0 END) AS in_progress,
+                    SUM(CASE WHEN status IN ("Approved","Completed") THEN 1 ELSE 0 END) AS approved_count,
+                    SUM(CASE WHEN status = "Rejected" THEN 1 ELSE 0 END) AS rejected_count,
+                    SUM(CASE WHEN status = "On Hold" THEN 1 ELSE 0 END) AS on_hold_count
+             FROM applications WHERE agent_id = ?'
+        );
+        $sStmt->execute([$agentId]);
+        $summary = $sStmt->fetch() ?: [];
+
+        $cStmt = $pdo->prepare(
+            'SELECT c.id AS campaign_id, c.title AS campaign_title, c.category, c.status AS campaign_status,
+                    c.visibility, c.allow_direct_public, c.commission_amount,
+                    caa.status AS access_status, caa.request_note, caa.admin_note, caa.reviewed_at, caa.updated_at
+             FROM campaigns c
+             LEFT JOIN campaign_agent_access caa ON caa.campaign_id = c.id AND caa.agent_id = ?
+             WHERE caa.id IS NOT NULL OR (c.visibility = "public" AND c.allow_direct_public = 1)
+             ORDER BY FIELD(COALESCE(caa.status, "approved"), "pending", "approved", "rejected"), c.id DESC'
+        );
+        $cStmt->execute([$agentId]);
+        $offerAccess = $cStmt->fetchAll();
+
+        $lStmt = $pdo->prepare(
+            'SELECT a.id, a.app_uid, a.customer_name, a.customer_mobile, a.status, a.commission_snapshot,
+                    a.created_at, a.updated_at, c.title AS campaign_title, mg.full_name AS manager_name
+             FROM applications a
+             INNER JOIN campaigns c ON c.id = a.campaign_id
+             LEFT JOIN users mg ON mg.id = a.assigned_manager_id
+             WHERE a.agent_id = ?
+             ORDER BY a.id DESC LIMIT 100'
+        );
+        $lStmt->execute([$agentId]);
+        $leads = $lStmt->fetchAll();
+
+        $aStmt = $pdo->prepare(
+            'SELECT action, entity_type, entity_id, details_json, created_at
+             FROM audit_logs WHERE user_id = ? ORDER BY id DESC LIMIT 30'
+        );
+        $aStmt->execute([$agentId]);
+        $recentAudit = $aStmt->fetchAll();
+
+        return [
+            'profile'       => $profile,
+            'summary'       => [
+                'total_submitted' => (int) ($summary['total_submitted'] ?? 0),
+                'in_progress'     => (int) ($summary['in_progress'] ?? 0),
+                'approved_count'  => (int) ($summary['approved_count'] ?? 0),
+                'rejected_count'  => (int) ($summary['rejected_count'] ?? 0),
+                'on_hold_count'   => (int) ($summary['on_hold_count'] ?? 0),
+            ],
+            'wallet'        => $wallet,
+            'transactions'  => $transactions,
+            'withdrawals'   => $withdrawals,
+            'offer_access'  => $offerAccess,
+            'applications'  => $leads,
+            'recent_audit'  => $recentAudit,
         ];
     }
 

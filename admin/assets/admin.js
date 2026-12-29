@@ -6,13 +6,17 @@ $(function () {
     let pollTimer = null;
     let pollMs = 3000;
     let lastQueueSyncToken = '';
+    let lastAdminChatSyncToken = '';
     let campaignChart = null;
     let activeAppId = 0;
+    let activeAgentDetailId = 0;
+    let activeAgentProfile = null;
     let cachedManagers = [];
     let cachedAgents = [];
+    let cachedCampaigns = [];
 
     const userModal = new bootstrap.Modal('#userModal');
-    const appModal = new bootstrap.Modal('#appDetailModal');
+    const adminDocModal = new bootstrap.Modal('#adminDocPreviewModal');
     const assignModal = new bootstrap.Modal('#assignModal');
     const mgrDetailModal = new bootstrap.Modal('#managerDetailModal');
 
@@ -71,7 +75,9 @@ $(function () {
         $(`#adminNav a[data-tab="${tab}"]`).addClass('active');
         $('.admin-tab').addClass('d-none');
         $(`#tab-${tab}`).removeClass('d-none');
-        $('#pageHeading').text($(`#adminNav a[data-tab="${tab}"]`).text().trim());
+        const $navLink = $(`#adminNav a[data-tab="${tab}"]`);
+        const navLabel = $navLink.find('span').first().text().trim() || $navLink.text().trim() || tab;
+        $('#pageHeading').text(navLabel);
         loadTabData(tab);
     }
 
@@ -95,8 +101,10 @@ $(function () {
         if (tab === 'overview' || tab === 'reports') { loadDashboard(); if (tab === 'reports') loadAuditLogs(); }
         if (tab === 'campaigns') { loadCampaigns(); loadAccessRequests(); }
         if (tab === 'applications' || tab === 'overview') loadApplications();
+        if (tab === 'application-workspace' && activeAppId > 0) refreshAdminAppWorkspace(false);
         if (tab === 'queue') loadQueue();
         if (tab === 'agents') loadUsers('field_agent', '#agentsTableBody');
+        if (tab === 'agent-detail' && activeAgentDetailId > 0) loadAgentDetail(activeAgentDetailId);
         if (tab === 'managers') loadUsers('backend_manager', '#managersTableBody');
         if (tab === 'wallet') loadWalletAndWithdrawals();
         if (tab === 'notifications') loadNotifications();
@@ -118,13 +126,27 @@ $(function () {
 
     $('#refreshAuditLogsBtn').on('click', loadAuditLogs);
 
+    function updateSidebarCounters(c) {
+        if (!c) return;
+        const setBadge = (sel, count) => {
+            const n = Number(count || 0);
+            $(sel).text(n).toggleClass('d-none', n <= 0);
+        };
+        setBadge('#admNavCampBadge', c.pending_offer_requests);
+        setBadge('#admNavAppsBadge', c.pending_approvals);
+        setBadge('#admNavQueueBadge', c.queued_applications);
+        setBadge('#admNavWalletBadge', c.pending_withdrawals);
+        setBadge('#admNavNotifBadge', c.unread_notifications);
+    }
+
     function scheduleNextPoll() {
         if (pollTimer) clearTimeout(pollTimer);
         pollTimer = setTimeout(() => {
             if (currentTab === 'queue') loadQueue(true);
+            else if (currentTab === 'application-workspace' && activeAppId > 0) refreshAdminAppWorkspace(true);
             else if (currentTab === 'overview') loadDashboard();
             scheduleNextPoll();
-        }, pollMs);
+        }, currentTab === 'application-workspace' ? 2000 : pollMs);
     }
 
     function startQueuePolling() {
@@ -137,6 +159,7 @@ $(function () {
     // ------------------------------------------------------------------
     function loadDashboard() {
         PF.api('GET', 'dashboard').done(res => {
+            updateSidebarCounters(res.sidebar_counts);
             const k = res.kpis || {};
             const cards = [
                 ['Total Campaigns', k.total_campaigns, 'bi-megaphone', 'kpi-blue'],
@@ -211,21 +234,31 @@ $(function () {
     // ------------------------------------------------------------------
     // Campaigns & Dynamic Builder
     // ------------------------------------------------------------------
-    function loadCampaigns() {
-        PF.api('GET', 'campaigns').done(res => {
-            const list = res.campaigns || [];
-            const prevF = $('#adminQueueCampaignFilter').val();
-            const qOpts = ['<option value="">All Campaigns</option>'];
-            list.forEach(c => qOpts.push(`<option value="${c.id}">${PF.esc(c.title)}</option>`));
-            $('#adminQueueCampaignFilter').html(qOpts.join('')).val(prevF);
+    function renderCampaignsTable() {
+        const q = ($('#campSearchInput').val() || '').trim().toLowerCase();
+        const sortBy = $('#campSortSelect').val() || 'priority';
+        const filtered = cachedCampaigns.filter(c =>
+            !q || c.title.toLowerCase().includes(q) || (c.category || '').toLowerCase().includes(q)
+        );
+        filtered.sort((a, b) => {
+            if (sortBy === 'apps') return Number(b.total_applications || 0) - Number(a.total_applications || 0);
+            if (sortBy === 'commission') return Number(b.commission_amount || 0) - Number(a.commission_amount || 0);
+            return Number(b.priority_weight || 1) - Number(a.priority_weight || 1);
+        });
 
-            $('#campaignsTableBody').html(list.map(c => `
+        $('#campaignsTableBody').html(filtered.map(c => {
+            const mgrs = c.assigned_managers || [];
+            const mgrSummary = mgrs.length
+                ? mgrs.map(m => `<span class="badge text-bg-light border me-1">${PF.esc(m.full_name)}</span>`).join('')
+                : '<span class="text-muted">All Managers</span>';
+            return `
                 <tr>
                     <td><div class="fw-semibold">${PF.esc(c.title)} <span class="badge text-bg-light border">P${c.priority_weight || 1}</span></div><div class="text-muted">${c.fields.length} fields</div></td>
                     <td>${PF.statusBadge(c.visibility || 'public')}${c.pending_access_count > 0 ? ` <span class="badge text-bg-danger">${c.pending_access_count} req</span>` : ''}</td>
                     <td>${PF.esc(c.category)}</td>
                     <td class="fw-semibold">${PF.money(c.commission_amount)}</td>
                     <td><span class="badge text-bg-light border">${PF.esc(c.duplicate_mobile_scope)}</span></td>
+                    <td>${mgrSummary}</td>
                     <td>${c.total_applications} (${c.queued_count} queued)</td>
                     <td>${PF.statusBadge(c.status)}</td>
                     <td class="text-end text-nowrap">
@@ -237,9 +270,23 @@ $(function () {
                             ${c.status !== 'closed' ? `<button class="btn btn-outline-danger btn-status-camp" data-id="${c.id}" data-status="closed">Close</button>` : ''}
                         </div>
                     </td>
-                </tr>`).join('') || '<tr><td colspan="8" class="text-center text-muted py-4">No campaigns yet.</td></tr>');
+                </tr>`;
+        }).join('') || '<tr><td colspan="9" class="text-center text-muted py-4">No matching campaigns.</td></tr>');
+    }
+
+    function loadCampaigns() {
+        PF.api('GET', 'campaigns').done(res => {
+            cachedCampaigns = res.campaigns || [];
+            const prevF = $('#adminQueueCampaignFilter').val();
+            const qOpts = ['<option value="">All Campaigns</option>'];
+            cachedCampaigns.forEach(c => qOpts.push(`<option value="${c.id}">${PF.esc(c.title)}</option>`));
+            $('#adminQueueCampaignFilter').html(qOpts.join('')).val(prevF);
+            renderCampaignsTable();
         });
     }
+
+    $('#campSearchInput').on('input', renderCampaignsTable);
+    $('#campSortSelect').on('change', renderCampaignsTable);
 
     function loadAccessRequests() {
         const status = $('#accessStatusFilter').val();
@@ -342,6 +389,37 @@ $(function () {
         'can_reject', 'can_hold'
     ];
 
+    const MGR_PRESETS = {
+        all: Object.fromEntries(MGR_PERM_KEYS.map(k => [k, true])),
+        processing: {
+            can_view_leads: true, can_view_customer: true, can_view_docs: true, can_chat: true,
+            can_request_otp: true, can_mark_wrong_otp: true, can_update_status: true, can_complete: true,
+            can_push_admin_review: true, can_direct_approve: false, can_approve_with_credit: false,
+            can_reject: true, can_hold: true
+        },
+        review: {
+            can_view_leads: true, can_view_customer: true, can_view_docs: true, can_chat: false,
+            can_request_otp: false, can_mark_wrong_otp: false, can_update_status: false, can_complete: false,
+            can_push_admin_review: true, can_direct_approve: false, can_approve_with_credit: false,
+            can_reject: true, can_hold: true
+        },
+        approval: {
+            can_view_leads: true, can_view_customer: true, can_view_docs: true, can_chat: true,
+            can_request_otp: true, can_mark_wrong_otp: true, can_update_status: true, can_complete: true,
+            can_push_admin_review: true, can_direct_approve: true, can_approve_with_credit: true,
+            can_reject: true, can_hold: true
+        }
+    };
+
+    function applyRowPreset($row, presetName) {
+        const cfg = MGR_PRESETS[presetName];
+        if (!cfg) return;
+        $row.find('.camp-mgr-perm').each(function () {
+            const pk = $(this).data('perm');
+            $(this).prop('checked', Boolean(cfg[pk]));
+        });
+    }
+
     function populateManagerSelect(assignedManagers) {
         const assignedMap = {};
         (assignedManagers || []).forEach(m => {
@@ -349,19 +427,14 @@ $(function () {
         });
         const $tb = $('#campManagersPermTable').empty();
         if (!cachedManagers.length) {
-            $tb.html('<tr><td colspan="15" class="text-center text-muted py-2">No active managers created yet.</td></tr>');
+            $tb.html('<tr><td colspan="16" class="text-center text-muted py-2">No active managers created yet.</td></tr>');
             return;
         }
         cachedManagers.forEach(m => {
             const mId = Number(m.id);
             const cur = assignedMap[mId] || null;
             const isAssigned = Boolean(cur);
-            const defaults = {
-                can_view_leads: true, can_view_customer: true, can_view_docs: true, can_chat: true,
-                can_request_otp: true, can_mark_wrong_otp: true, can_update_status: true, can_complete: true,
-                can_push_admin_review: true, can_direct_approve: false, can_approve_with_credit: false,
-                can_reject: true, can_hold: true
-            };
+            const defaults = MGR_PRESETS.processing;
             const permCells = MGR_PERM_KEYS.map(pk => {
                 const checked = cur ? Boolean(cur[pk]) : defaults[pk];
                 return `<td class="text-center"><input type="checkbox" class="form-check-input camp-mgr-perm" data-perm="${pk}" ${checked ? 'checked' : ''} ${isAssigned ? '' : 'disabled'}></td>`;
@@ -370,6 +443,15 @@ $(function () {
                 <tr class="camp-mgr-row" data-mgr-id="${mId}">
                     <td class="text-center"><input type="checkbox" class="form-check-input camp-mgr-assign" ${isAssigned ? 'checked' : ''}></td>
                     <td class="text-nowrap fw-semibold">${PF.esc(m.full_name)}</td>
+                    <td>
+                        <select class="form-select form-select-sm camp-mgr-preset" style="width:125px;" ${isAssigned ? '' : 'disabled'}>
+                            <option value="custom">Custom</option>
+                            <option value="all">All Perms</option>
+                            <option value="processing">Processing</option>
+                            <option value="review">Review Only</option>
+                            <option value="approval">Approval+Credit</option>
+                        </select>
+                    </td>
                     ${permCells}
                 </tr>`);
         });
@@ -377,7 +459,31 @@ $(function () {
 
     $(document).on('change', '.camp-mgr-assign', function () {
         const checked = $(this).is(':checked');
-        $(this).closest('.camp-mgr-row').find('.camp-mgr-perm').prop('disabled', !checked);
+        const $row = $(this).closest('.camp-mgr-row');
+        $row.find('.camp-mgr-perm, .camp-mgr-preset').prop('disabled', !checked);
+    });
+
+    $(document).on('change', '.camp-mgr-preset', function () {
+        const val = $(this).val();
+        if (val !== 'custom') {
+            applyRowPreset($(this).closest('.camp-mgr-row'), val);
+        }
+    });
+
+    $(document).on('change', '.camp-mgr-perm', function () {
+        $(this).closest('.camp-mgr-row').find('.camp-mgr-preset').val('custom');
+    });
+
+    $(document).on('click', '.btn-global-preset', function () {
+        const preset = $(this).data('preset');
+        $('.camp-mgr-row').each(function () {
+            const $row = $(this);
+            if ($row.find('.camp-mgr-assign').is(':checked')) {
+                $row.find('.camp-mgr-preset').val(preset);
+                applyRowPreset($row, preset);
+            }
+        });
+        PF.toast(`Applied '${preset}' preset to assigned managers.`);
     });
 
     function populateAgentSelect(selectedIds) {
@@ -563,7 +669,7 @@ $(function () {
     });
 
     // ------------------------------------------------------------------
-    // Applications & Approvals
+    // Applications, Approvals & Full-Page Lead Review Workspace
     // ------------------------------------------------------------------
     function loadApplications() {
         PF.api('GET', 'applications', {
@@ -583,7 +689,13 @@ $(function () {
                     <td class="text-end"><button class="btn btn-sm btn-outline-primary btn-view-app" data-id="${a.id}">Inspect</button></td>
                 </tr>`).join('') || '<tr><td colspan="8" class="text-center text-muted py-4">No applications found.</td></tr>');
 
-            const pending = apps.filter(a => ['Completed', 'In Review', 'Verification Successful'].includes(a.status)).slice(0, 6);
+            const pending = apps.filter(a => [
+                'Pending Admin Review',
+                'Processing Completed',
+                'Completed',
+                'In Review',
+                'Verification Successful'
+            ].includes(a.status)).slice(0, 6);
             $('#overviewPendingBody').html(pending.map(a => `
                 <tr>
                     <td class="mono">${PF.esc(a.app_uid)}</td>
@@ -597,77 +709,233 @@ $(function () {
     $('#appSearchInput').on('input', loadApplications);
     $('#appStatusFilter').on('change', loadApplications);
 
-    function renderAdminAppModal(a) {
-        $('#appModalTitle').text(`${a.app_uid} • ${a.campaign_title}`);
-        $('#appModalSub').text(`Agent: ${a.agent_name} (${a.agent_mobile}) • Commission: ${PF.money(a.commission_snapshot)}`);
-        const fieldsHtml = PF.renderDynamicFormValues(a.fields, a.form_data, a.documents, PF.apiBase + '/documents');
-        const notesHtml = (a.notes || []).map(n => `
-            <li class="list-group-item small ${Number(n.is_internal) === 0 ? 'bg-info bg-opacity-10' : ''}">
-                <div class="d-flex justify-content-between">
-                    <strong>${PF.esc(n.author_name)} <span class="badge ${Number(n.is_internal) === 0 ? 'text-bg-info' : 'text-bg-secondary'}">${Number(n.is_internal) === 0 ? 'Agent Chat' : 'Internal'}</span></strong>
-                    <span class="text-muted">${PF.esc(n.created_at)}</span>
-                </div>
+    function renderAdminAppWorkspace(a) {
+        activeAppId = Number(a.id);
+        lastAdminChatSyncToken = a.chat_sync_token || '';
+        $('#admAppWsNavItem').removeClass('d-none');
+
+        $('#admWsTitle').text(`${a.app_uid} • ${a.campaign_title}`);
+        $('#admWsSub').text(`Submitted: ${a.submitted_at || a.created_at || '-'} • Updated: ${a.updated_at || '-'}`);
+        $('#admWsCommissionBadge').text(`Commission: ${PF.money(a.commission_snapshot)}`);
+        $('#admWsStatusBadge').html(PF.statusBadge(a.status));
+
+        $('#admWsCustomerName').text(a.customer_name || '-');
+        $('#admWsCustomerContact').text(`${a.customer_mobile || '-'}${a.customer_email ? ' • ' + a.customer_email : ''}`);
+        $('#admWsAgentInfo').text(`${a.agent_name || '-'} (${a.agent_mobile || '-'})`);
+        $('#admWsCampInfo').text(`${a.campaign_title || '-'} / ${a.manager_name || 'Unassigned'}`);
+
+        const nonFileFields = (a.fields || []).filter(f => f.field_type !== 'file');
+        $('#admWsDynamicFields').html(nonFileFields.length
+            ? nonFileFields.map(f => `
+                <div class="col-12">
+                    <div class="p-2 rounded border bg-white small d-flex justify-content-between">
+                        <span class="text-muted">${PF.esc(f.label)}</span>
+                        <span class="fw-semibold text-end">${PF.esc((a.form_data || {})[f.field_key] ?? '-')}</span>
+                    </div>
+                </div>`).join('')
+            : '<div class="col-12 small text-muted">No custom text fields.</div>');
+
+        const docs = a.documents || [];
+        $('#admWsDocsGrid').html(docs.length
+            ? docs.map(d => {
+                const url = `${PF.apiBase}/documents/${d.id}`;
+                const isImg = (d.mime_type || '').startsWith('image/');
+                return `
+                    <div class="col-6">
+                        <div class="doc-preview-tile text-center">
+                            <a href="#" class="btn-adm-doc-preview text-decoration-none" data-url="${PF.esc(url)}" data-name="${PF.esc(d.original_name)}" data-img="${isImg ? '1' : '0'}">
+                                ${isImg
+                                    ? `<img src="${PF.esc(url)}" class="img-fluid rounded mb-1" style="height:78px;width:100%;object-fit:cover;">`
+                                    : `<div class="py-3 text-primary"><i class="bi bi-file-earmark-pdf fs-3"></i></div>`}
+                                <div class="small fw-semibold text-truncate text-dark">${PF.esc(d.field_key)}</div>
+                                <div class="text-muted text-truncate" style="font-size:0.7rem;">${PF.esc(d.original_name)}</div>
+                            </a>
+                        </div>
+                    </div>`;
+            }).join('')
+            : '<div class="col-12 small text-muted">No documents uploaded.</div>');
+
+        const allNotes = a.notes || [];
+        const publicChat = allNotes.filter(n => Number(n.is_internal) === 0).slice().reverse();
+        const internalNotes = allNotes.filter(n => Number(n.is_internal) === 1);
+
+        const chatEl = document.getElementById('admWsChatCanvas');
+        const wasAtBottom = chatEl ? (chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 60) : true;
+
+        $('#admWsChatCanvas').html(publicChat.length
+            ? publicChat.map(n => {
+                const timeStr = (n.created_at || '').slice(11, 16) || n.created_at;
+                if (n.message_type === 'system' || n.message_type === 'otp_event') {
+                    return `<div class="wa-system-pill ${n.message_type === 'otp_event' ? 'otp' : ''}">${PF.esc(n.note)} <span class="text-muted ms-1">${PF.esc(timeStr)}</span></div>`;
+                }
+                const isMine = n.author_role !== 'field_agent';
+                const tick = isMine
+                    ? (n.read_at
+                        ? '<i class="bi bi-check2-all wa-tick-read" title="Read"></i>'
+                        : '<i class="bi bi-check2-all wa-tick-sent" title="Delivered"></i>')
+                    : '';
+                let attHtml = '';
+                if (n.document_id) {
+                    const docUrl = `${PF.apiBase}/documents/${n.document_id}`;
+                    const isImg = (n.attachment_mime || '').startsWith('image/');
+                    attHtml = isImg
+                        ? `<a href="#" class="btn-adm-doc-preview d-block mb-1" data-url="${PF.esc(docUrl)}" data-name="${PF.esc(n.attachment_name || 'Image')}" data-img="1"><img src="${PF.esc(docUrl)}" class="img-fluid rounded" style="max-height:150px;"></a>`
+                        : `<a href="${PF.esc(docUrl)}" target="_blank" class="btn btn-sm btn-light border d-flex align-items-center gap-1 mb-1"><i class="bi bi-file-earmark-pdf text-danger"></i><span class="text-truncate" style="max-width:170px;">${PF.esc(n.attachment_name || 'Document')}</span></a>`;
+                }
+                return `
+                    <div class="wa-msg-row ${isMine ? 'mine' : 'theirs'}">
+                        <div class="wa-bubble ${isMine ? 'mine' : 'theirs'}">
+                            <div class="fw-semibold ${isMine ? 'text-success' : 'text-primary'} mb-1" style="font-size:0.72rem;">${PF.esc(n.author_name)} (${PF.esc(n.author_role)})</div>
+                            ${attHtml}
+                            <div>${PF.esc(n.note)}</div>
+                            <div class="wa-meta"><span>${PF.esc(timeStr)}</span>${tick}</div>
+                        </div>
+                    </div>`;
+            }).join('')
+            : '<div class="text-center text-muted small my-auto py-4">No agent–manager chat messages yet.</div>');
+
+        if (chatEl && wasAtBottom) {
+            chatEl.scrollTop = chatEl.scrollHeight;
+        }
+
+        const otpReqs = a.otp_requests || [];
+        $('#admWsOtpCount').text(otpReqs.length);
+        $('#admWsOtpList').html(otpReqs.length
+            ? otpReqs.map(o => `
+                <div class="p-2 rounded border bg-white">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span class="mono fw-bold">#${o.sequence_no} ${PF.esc(o.request_uid)}</span>
+                        ${PF.statusBadge(o.status)}
+                    </div>
+                    <div class="text-muted">${PF.esc(o.purpose_label)} • Req: ${PF.esc(o.requested_by_name || '-')}</div>
+                    ${o.otp_value ? `<div class="mono fw-semibold text-success">OTP: ${PF.esc(o.otp_value)}</div>` : (o.otp_masked ? `<div class="mono text-muted">OTP: ${PF.esc(o.otp_masked)}</div>` : '')}
+                    ${o.wrong_reason ? `<div class="text-danger">Wrong reason: ${PF.esc(o.wrong_reason)}</div>` : ''}
+                </div>`).join('')
+            : '<div class="text-muted">No OTP requests logged.</div>');
+
+        $('#admWsHistoryList').html((a.history || []).map(h => `
+            <li class="list-group-item px-0">
+                <div><strong>${h.from_status ? PF.esc(h.from_status) + ' → ' : ''}${PF.esc(h.to_status)}</strong> <span class="text-muted">${PF.esc(h.actor_name || 'System')}</span></div>
+                <div class="text-muted">${PF.esc(h.note || '')} • ${PF.esc(h.created_at)}</div>
+            </li>`).join('') || '<li class="list-group-item px-0 text-muted">No history.</li>');
+
+        $('#admWsInternalList').html(internalNotes.map(n => `
+            <li class="list-group-item px-0">
+                <div class="d-flex justify-content-between"><strong>${PF.esc(n.author_name)}</strong><span class="text-muted">${PF.esc(n.created_at)}</span></div>
                 <div>${PF.esc(n.note)}</div>
-            </li>`).join('') || '<li class="list-group-item text-muted small">No messages yet.</li>';
-        const histHtml = (a.history || []).map(h => `
-            <li class="list-group-item d-flex justify-content-between small">
-                <span><strong>${PF.esc(h.to_status)}</strong> — ${PF.esc(h.note || '')}</span>
-                <span class="text-muted">${PF.esc(h.created_at)}</span>
-            </li>`).join('');
-        $('#appModalBody').html(`
-            <div class="d-flex justify-content-between align-items-center mb-3">
-                <div><strong>${PF.esc(a.customer_name)}</strong> • ${PF.esc(a.customer_mobile)}</div>
-                <div>${PF.statusBadge(a.status)}</div>
-            </div>
-            <div class="row g-2 mb-3">${fieldsHtml}</div>
-            <h6 class="small fw-bold text-uppercase text-muted mt-3">Agent Chat &amp; Notes</h6>
-            <form id="adminAppChatForm" class="input-group input-group-sm mb-2">
-                <input class="form-control" id="adminChatInput" placeholder="Message field agent..." required>
-                <button class="btn btn-primary" type="submit">Send</button>
-            </form>
-            <ul class="list-group list-group-flush mb-3" style="max-height:170px;overflow-y:auto;">${notesHtml}</ul>
-            <h6 class="small fw-bold text-uppercase text-muted">Status Timeline</h6>
-            <ul class="list-group list-group-flush">${histHtml}</ul>
-        `);
+            </li>`).join('') || '<li class="list-group-item px-0 text-muted">No internal remarks.</li>');
     }
 
-    $(document).on('submit', '#adminAppChatForm', function (e) {
+    function refreshAdminAppWorkspace(fromPoll = false) {
+        if (!activeAppId) return;
+        PF.api('GET', 'applications/' + activeAppId).done(res => {
+            const a = res.application;
+            if (!a) return;
+            if (fromPoll && a.chat_sync_token && a.chat_sync_token === lastAdminChatSyncToken) {
+                return;
+            }
+            renderAdminAppWorkspace(a);
+        });
+    }
+
+    function openAdminAppWorkspace(id) {
+        activeAppId = Number(id);
+        lastAdminChatSyncToken = '';
+        $('#admAppWsNavItem').removeClass('d-none');
+        $('#admWsDecisionNote').val('');
+        switchTab('application-workspace');
+    }
+
+    $(document).on('click', '.btn-view-app', function () {
+        openAdminAppWorkspace($(this).data('id'));
+    });
+
+    $('#admWsBackBtn').on('click', () => switchTab('applications'));
+
+    $(document).on('click', '.btn-adm-doc-preview', function (e) {
+        e.preventDefault();
+        const url = $(this).data('url');
+        const name = $(this).data('name');
+        const isImg = $(this).data('img') === '1' || $(this).data('img') === 1;
+        $('#admDocModalTitle').text(name);
+        $('#admDocModalDownload').attr('href', url).attr('download', name);
+        if (isImg) {
+            $('#admDocModalPdf').addClass('d-none');
+            $('#admDocModalImg').attr('src', url).removeClass('d-none');
+        } else {
+            $('#admDocModalImg').addClass('d-none');
+            $('#admDocModalOpen').attr('href', url);
+            $('#admDocModalPdf').removeClass('d-none');
+        }
+        adminDocModal.show();
+    });
+
+    $('#admWsChatForm').on('submit', function (e) {
         e.preventDefault();
         if (!activeAppId) return;
-        const msg = $('#adminChatInput').val().trim();
+        const msg = $('#admWsChatInput').val().trim();
         if (!msg) return;
         PF.api('POST', `applications/${activeAppId}/notes`, { note: msg, is_internal: 0 })
-            .done(res => renderAdminAppModal(res.application))
+            .done(res => {
+                $('#admWsChatInput').val('');
+                renderAdminAppWorkspace(res.application);
+            })
             .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to send message.', 'error'));
     });
 
-    $(document).on('click', '.btn-view-app', function () {
-        activeAppId = Number($(this).data('id'));
-        PF.api('GET', 'applications/' + activeAppId).done(res => {
-            renderAdminAppModal(res.application);
-            $('#adminDecisionNote').val('');
-            appModal.show();
-        });
+    $('#admWsInternalForm').on('submit', function (e) {
+        e.preventDefault();
+        if (!activeAppId) return;
+        const msg = $('#admWsInternalInput').val().trim();
+        if (!msg) return;
+        PF.api('POST', `applications/${activeAppId}/notes`, { note: msg, is_internal: 1 })
+            .done(res => {
+                $('#admWsInternalInput').val('');
+                renderAdminAppWorkspace(res.application);
+            })
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to save remark.', 'error'));
     });
 
-    function submitDecision(decision) {
+    $(document).on('click', '.btn-adm-ws-decision', function () {
         if (!activeAppId) return;
+        const decision = $(this).data('decision');
+        const creditAttr = $(this).attr('data-credit');
+        const creditBalance = creditAttr !== '0';
+        let note = $('#admWsDecisionNote').val().trim();
+
+        if (decision === 'Rejected' && !note) {
+            note = (prompt('Enter rejection reason (required):') || '').trim();
+            if (!note) {
+                PF.toast('Rejection reason is required.', 'warning');
+                return;
+            }
+        } else if (['On Hold', 'Documents Required'].includes(decision) && !note) {
+            const p = prompt(`Add note for "${decision}" (optional):`);
+            if (p === null) return;
+            note = p.trim();
+        }
+
+        if (decision === 'Approved' && creditBalance) {
+            if (!confirm('Approve this lead and credit campaign commission to agent wallet?')) return;
+        } else if (decision === 'Rejected') {
+            if (!confirm(`Confirm rejecting this lead? Reason: ${note}`)) return;
+        }
+
         PF.api('POST', `applications/${activeAppId}/decision`, {
             decision,
-            note: $('#adminDecisionNote').val().trim()
-        }).done(() => {
-            appModal.hide();
-            PF.toast(`Application marked ${decision}.`);
-            loadAll();
-        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
-    }
-
-    $('#btnAdminApprove').on('click', () => submitDecision('Approved'));
-    $('#btnAdminReject').on('click', () => submitDecision('Rejected'));
-    $('#btnAdminReview').on('click', () => submitDecision('In Review'));
+            note,
+            credit_balance: decision === 'Approved' ? creditBalance : false
+        }).done(res => {
+            $('#admWsDecisionNote').val('');
+            PF.toast(`Application marked ${decision}${decision === 'Approved' && creditBalance ? ' & credited' : ''}.`);
+            if (res.application) renderAdminAppWorkspace(res.application);
+            loadDashboard();
+            loadApplications();
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Decision action failed.', 'error'));
+    });
 
     // ------------------------------------------------------------------
-    // Queue & Manual Assignment
+    // Queue, Auto-Assign & Manual Assignment
     // ------------------------------------------------------------------
     function loadQueue(fromPoll = false) {
         const campaignId = $('#adminQueueCampaignFilter').val();
@@ -680,7 +948,8 @@ $(function () {
 
             const a = res.analytics;
             if (a && a.counts) {
-                const liveMgrs = (a.managers || []).filter(m => Number(m.is_live) === 1).length;
+                const mgrs = a.managers || [];
+                const liveMgrs = mgrs.filter(m => Number(m.is_live) === 1).length;
                 const qCards = [
                     ['Queued', a.counts.queued, 'text-info'],
                     ['Assigned', a.counts.assigned, 'text-primary'],
@@ -696,6 +965,23 @@ $(function () {
                             <div class="h6 fw-bold mb-0 ${cls}">${val ?? 0}</div>
                         </div>
                     </div>`).join(''));
+
+                $('#adminQueueManagersStrip').html(mgrs.map(m => {
+                    const live = Number(m.is_live) === 1;
+                    return `
+                        <div class="col-6 col-md-4 col-xl-3">
+                            <div class="p-2 rounded border bg-white d-flex justify-content-between align-items-center small">
+                                <div class="text-truncate me-2">
+                                    <span class="d-inline-block rounded-circle me-1 ${live ? 'bg-success' : 'bg-secondary'}" style="width:8px;height:8px;"></span>
+                                    <span class="fw-semibold">${PF.esc(m.full_name)}</span>
+                                </div>
+                                <div class="d-flex align-items-center gap-1 flex-shrink-0">
+                                    ${PF.statusBadge(m.availability_status || 'offline')}
+                                    <span class="badge text-bg-light border mono">${m.active_locks ?? 0}/${m.max_active_leads ?? 5}</span>
+                                </div>
+                            </div>
+                        </div>`;
+                }).join('') || '<div class="col-12 small text-muted">No active backend managers configured.</div>');
             }
 
             const q = res.queue || [];
@@ -704,19 +990,44 @@ $(function () {
                 <tr>
                     <td class="fw-bold">#${item.queue_position || '-'}</td>
                     <td><span class="badge text-bg-light border">P${item.priority || 1}</span></td>
-                    <td class="mono">${PF.esc(item.app_uid)}</td>
+                    <td class="mono fw-semibold"><a href="#" class="text-decoration-none btn-view-app" data-id="${item.id}">${PF.esc(item.app_uid)}</a></td>
                     <td>${PF.esc(item.campaign_title)}</td>
                     <td>${PF.esc(item.customer_name)}</td>
                     <td>${PF.esc(item.agent_name)}</td>
                     <td>${PF.esc(item.manager_name || 'Unassigned')}${item.manager_availability ? ' ' + PF.statusBadge(item.manager_availability) : ''}</td>
                     <td>${item.lock_remaining_sec > 0 ? item.lock_remaining_sec + 's' : '-'}</td>
                     <td>${PF.statusBadge(item.status)}</td>
-                    <td class="text-end"><button class="btn btn-sm btn-outline-primary btn-open-assign" data-id="${item.id}" data-uid="${PF.esc(item.app_uid)}">Assign</button></td>
+                    <td class="text-end"><button class="btn btn-sm btn-outline-primary btn-open-assign" data-id="${item.id}" data-uid="${PF.esc(item.app_uid)}">${item.assigned_manager_id ? 'Reassign' : 'Assign'}</button></td>
                 </tr>`).join('') || '<tr><td colspan="10" class="text-center text-muted py-4">Queue is empty.</td></tr>');
         });
     }
 
     $('#adminQueueCampaignFilter').on('change', () => { lastQueueSyncToken = ''; loadQueue(false); });
+
+    $('#btnQueueAutoAssign').on('click', function () {
+        const cid = $('#adminQueueCampaignFilter').val();
+        PF.api('POST', 'queue/auto-assign', cid ? { campaign_id: Number(cid) } : {})
+            .done(res => {
+                PF.toast(`Auto-assigned ${res.assigned_count || 0} queued lead(s).`);
+                lastQueueSyncToken = '';
+                loadQueue(false);
+                loadDashboard();
+            })
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Auto-assign failed.', 'error'));
+    });
+
+    $('#btnQueueReleaseExpired').on('click', function () {
+        PF.api('POST', 'queue/release-expired', {})
+            .done(res => {
+                PF.toast(`Released ${res.released_count || 0} expired lock(s).`);
+                lastQueueSyncToken = '';
+                loadQueue(false);
+                loadDashboard();
+            })
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to release expired locks.', 'error'));
+    });
+
+    $('#btnQueueRefresh').on('click', () => { lastQueueSyncToken = ''; loadQueue(false); });
 
     $(document).on('click', '.btn-open-assign', function () {
         const appId = Number($(this).data('id'));
@@ -752,24 +1063,40 @@ $(function () {
     });
 
     // ------------------------------------------------------------------
-    // Users (Agents & Managers)
+    // Users (Agents & Managers) & Agent Details Workspace
     // ------------------------------------------------------------------
+    function renderAgentsTable() {
+        const q = ($('#agentSearchInput').val() || '').trim().toLowerCase();
+        const filtered = cachedAgents.filter(u =>
+            !q ||
+            (u.agent_code || '').toLowerCase().includes(q) ||
+            (u.full_name || '').toLowerCase().includes(q) ||
+            (u.mobile || '').toLowerCase().includes(q) ||
+            (u.email || '').toLowerCase().includes(q)
+        );
+        $('#agentsTableBody').html(filtered.map(u => `
+            <tr>
+                <td class="mono fw-bold text-primary">${PF.esc(u.agent_code || ('AG' + String(u.id).padStart(4, '0')))}</td>
+                <td class="fw-semibold">${PF.esc(u.full_name)}</td>
+                <td class="mono">${PF.esc(u.mobile)}</td>
+                <td>${PF.esc(u.email || '-')}</td>
+                <td>${u.submitted_apps}</td>
+                <td>${PF.statusBadge(u.status)}</td>
+                <td class="text-end text-nowrap">
+                    <button class="btn btn-sm btn-outline-info btn-view-agent" data-id="${u.id}">Details</button>
+                    <button class="btn btn-sm btn-outline-primary btn-edit-user" data-user='${PF.esc(JSON.stringify(u))}'>Edit</button>
+                </td>
+            </tr>`).join('') || '<tr><td colspan="7" class="text-center text-muted py-4">No agents found.</td></tr>');
+    }
+
+    $('#agentSearchInput').on('input', renderAgentsTable);
+
     function loadUsers(role, targetSelector) {
         PF.api('GET', 'users', { role }).done(res => {
             const list = res.users || [];
             if (role === 'field_agent') {
-                $(targetSelector).html(list.map(u => `
-                    <tr>
-                        <td class="mono fw-bold text-primary">${PF.esc(u.agent_code || ('AG' + String(u.id).padStart(4, '0')))}</td>
-                        <td class="fw-semibold">${PF.esc(u.full_name)}</td>
-                        <td class="mono">${PF.esc(u.mobile)}</td>
-                        <td>${PF.esc(u.email || '-')}</td>
-                        <td>${u.submitted_apps}</td>
-                        <td>${PF.statusBadge(u.status)}</td>
-                        <td class="text-end">
-                            <button class="btn btn-sm btn-outline-primary btn-edit-user" data-user='${PF.esc(JSON.stringify(u))}'>Edit</button>
-                        </td>
-                    </tr>`).join('') || '<tr><td colspan="7" class="text-center text-muted py-4">No agents found.</td></tr>');
+                cachedAgents = list;
+                renderAgentsTable();
             } else {
                 $(targetSelector).html(list.map(u => `
                     <tr>
@@ -788,6 +1115,140 @@ $(function () {
             }
         });
     }
+
+    function renderAgentDetail(rep) {
+        const p = rep.profile || {};
+        const s = rep.summary || {};
+        const w = rep.wallet || {};
+        activeAgentDetailId = Number(p.id || 0);
+        activeAgentProfile = p;
+        $('#admAgentWsNavItem').removeClass('d-none');
+
+        $('#admAgName').text(`${p.full_name || 'Agent'} (${p.agent_code || 'AG' + String(p.id || 0).padStart(4, '0')})`);
+        $('#admAgMeta').text(`${p.mobile || '-'} • ${p.email || 'No email'} • Last Login: ${p.last_login_at || 'Never'}`);
+        $('#admAgStatusBadge').html(PF.statusBadge(p.status || 'active'));
+
+        const kpis = [
+            ['Available Balance', PF.money(w.available_balance || 0), 'text-success'],
+            ['Total Earned', PF.money(w.total_credits || 0), 'text-primary'],
+            ['Submitted Leads', s.total_submitted ?? 0, 'text-dark'],
+            ['Approved Leads', s.approved_count ?? 0, 'text-success'],
+            ['Rejected / Hold', `${s.rejected_count ?? 0} / ${s.on_hold_count ?? 0}`, 'text-danger'],
+            ['Pending Queue/Rev', s.pending_count ?? 0, 'text-warning']
+        ];
+        $('#admAgKpiRow').html(kpis.map(([lbl, val, cls]) => `
+            <div class="col-6 col-md-4 col-xl-2">
+                <div class="glass-card p-2 text-center">
+                    <div class="small text-muted">${PF.esc(lbl)}</div>
+                    <div class="h6 fw-bold mb-0 ${cls}">${PF.esc(val)}</div>
+                </div>
+            </div>`).join(''));
+
+        $('#admAgOffersBody').html((rep.offer_access || []).map(o => `
+            <tr>
+                <td class="fw-semibold">${PF.esc(o.campaign_title)}</td>
+                <td>${PF.statusBadge(o.visibility || 'public')}</td>
+                <td>${PF.statusBadge(o.access_status)}</td>
+                <td class="text-end text-nowrap">
+                    ${o.access_status !== 'approved' ? `<button class="btn btn-xs btn-sm btn-outline-success btn-ag-offer-act" data-cid="${o.campaign_id}" data-aid="${p.id}" data-dec="approved">Approve</button>` : ''}
+                    ${o.access_status !== 'rejected' ? `<button class="btn btn-xs btn-sm btn-outline-danger btn-ag-offer-act" data-cid="${o.campaign_id}" data-aid="${p.id}" data-dec="rejected">Reject</button>` : ''}
+                </td>
+            </tr>`).join('') || '<tr><td colspan="4" class="text-center text-muted py-2">No campaign offer entries yet.</td></tr>');
+
+        $('#admAgLeadsBody').html((rep.applications || []).map(a => `
+            <tr>
+                <td class="mono fw-semibold">${PF.esc(a.app_uid)}</td>
+                <td>${PF.esc(a.campaign_title)}</td>
+                <td>${PF.esc(a.customer_name)}</td>
+                <td>${PF.statusBadge(a.status)}</td>
+                <td class="text-end"><button class="btn btn-xs btn-sm btn-outline-primary btn-view-app" data-id="${a.id}">Inspect</button></td>
+            </tr>`).join('') || '<tr><td colspan="5" class="text-center text-muted py-2">No leads submitted.</td></tr>');
+
+        $('#admAgTxBody').html((rep.transactions || []).map(t => `
+            <tr>
+                <td class="mono">${PF.esc(t.reference_id)}</td>
+                <td><span class="badge ${t.tx_type === 'credit' ? 'text-bg-success' : 'text-bg-danger'}">${PF.esc(t.tx_type)}</span></td>
+                <td class="fw-semibold">${PF.money(t.amount)}</td>
+                <td class="text-muted">${PF.esc(t.created_at)}</td>
+            </tr>`).join('') || '<tr><td colspan="4" class="text-center text-muted py-2">No transactions.</td></tr>');
+
+        $('#admAgWdrBody').html((rep.withdrawals || []).map(x => `
+            <tr>
+                <td class="mono">${PF.esc(x.request_uid)}</td>
+                <td class="fw-semibold">${PF.money(x.amount)}</td>
+                <td>${PF.statusBadge(x.status)}</td>
+            </tr>`).join('') || '<tr><td colspan="3" class="text-center text-muted py-2">No withdrawals.</td></tr>');
+
+        $('#admAgAuditList').html((rep.audit_logs || []).map(l => `
+            <li class="list-group-item px-0 d-flex justify-content-between">
+                <span class="mono fw-semibold">${PF.esc(l.action)}</span>
+                <span class="text-muted">${PF.esc(l.created_at)}</span>
+            </li>`).join('') || '<li class="list-group-item px-0 text-muted">No recent activity.</li>');
+    }
+
+    function loadAgentDetail(agentId) {
+        activeAgentDetailId = Number(agentId);
+        PF.api('GET', `agents/${activeAgentDetailId}/report`).done(res => {
+            renderAgentDetail(res.report);
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Unable to load agent profile.', 'error'));
+    }
+
+    $(document).on('click', '.btn-view-agent', function () {
+        activeAgentDetailId = Number($(this).data('id'));
+        $('#admAgentWsNavItem').removeClass('d-none');
+        switchTab('agent-detail');
+    });
+
+    $('#admAgBackBtn').on('click', () => switchTab('agents'));
+
+    $('#admAgEditBtn').on('click', function () {
+        if (!activeAgentProfile) return;
+        const u = activeAgentProfile;
+        $('#usrId').val(u.id);
+        $('#usrRole').val('field_agent');
+        $('#usrAgentCode').val(u.agent_code || '');
+        $('#usrName').val(u.full_name || '');
+        $('#usrMobile').val(u.mobile || '');
+        $('#usrEmail').val(u.email || '');
+        $('#usrPassword').val('');
+        $('#usrStatus').val(u.status || 'active');
+        syncUserRoleFields();
+        $('#userModalTitle').text('Edit Agent');
+        userModal.show();
+    });
+
+    $(document).on('click', '.btn-ag-quick-status', function () {
+        if (!activeAgentProfile) return;
+        const nextStatus = $(this).data('status');
+        if (!confirm(`Change agent status to "${nextStatus}"?`)) return;
+        const u = activeAgentProfile;
+        PF.api('POST', 'users', {
+            id: Number(u.id),
+            role: 'field_agent',
+            agent_code: u.agent_code || '',
+            full_name: u.full_name,
+            mobile: u.mobile,
+            email: u.email || '',
+            status: nextStatus
+        }).done(() => {
+            PF.toast(`Agent status updated to ${nextStatus}.`);
+            loadAgentDetail(u.id);
+            loadUsers('field_agent', '#agentsTableBody');
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to update status.', 'error'));
+    });
+
+    $(document).on('click', '.btn-ag-offer-act', function () {
+        const cid = $(this).data('cid');
+        const aid = $(this).data('aid');
+        const dec = $(this).data('dec');
+        PF.api('POST', `campaigns/${cid}/access`, { agent_id: aid, decision: dec })
+            .done(() => {
+                PF.toast(`Offer request ${dec}.`);
+                loadAgentDetail(aid);
+                loadDashboard();
+            })
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
+    });
 
     function renderManagerDetailModal(rep) {
         const p = rep.profile || {};
@@ -1049,7 +1510,10 @@ $(function () {
     });
 
     $('#markNotifsReadBtn').on('click', () => {
-        PF.api('POST', 'notifications/read-all', {}).done(() => loadNotifications());
+        PF.api('POST', 'notifications/read-all', {}).done(() => {
+            loadNotifications();
+            loadDashboard();
+        });
     });
 
     function renderFcmStatus(fcm) {

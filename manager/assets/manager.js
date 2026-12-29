@@ -60,7 +60,8 @@ $(function () {
         $(`#managerNav a[data-tab="${tab}"]`).addClass('active');
         $('.mgr-tab').addClass('d-none');
         $(`#tab-${tab}`).removeClass('d-none');
-        $('#pageHeading').text($(`#managerNav a[data-tab="${tab}"]`).text().trim() || 'Workspace');
+        $('#managerKpiRow').toggleClass('d-none', tab !== 'dashboard');
+        $('#pageHeading').text($(`#managerNav a[data-tab="${tab}"]`).find('span').first().text().trim() || $(`#managerNav a[data-tab="${tab}"]`).text().trim() || 'Workspace');
         $('#managerSidebar').removeClass('open');
         if (tab === 'workspace') {
             pollMs = 2000;
@@ -127,10 +128,23 @@ $(function () {
         scheduleNextPoll();
     }
 
+    function updateMgrSidebarCounters(c, activeAssigned, maxLeads) {
+        $('#mgrLoadBadge').text(`Load: ${activeAssigned ?? 0}/${maxLeads ?? 5}`);
+        if (!c) return;
+        const setBadge = (sel, count) => {
+            const n = Number(count || 0);
+            $(sel).text(n).toggleClass('d-none', n <= 0);
+        };
+        setBadge('#mgrNavQueueBadge', c.pending_queue);
+        setBadge('#mgrNavMineBadge', c.assigned_active);
+        setBadge('#mgrNavNotifBadge', c.unread_notifications);
+    }
+
     function loadDashboard() {
         PF.api('GET', 'dashboard').done(res => {
             const m = res.metrics || {};
             const p = res.profile || {};
+            updateMgrSidebarCounters(res.sidebar_counts, res.assigned_active, p.max_active_leads);
             const cards = [
                 ['Assigned Active', `${res.assigned_active ?? 0} / ${p.max_active_leads ?? 5}`, 'bi-briefcase', 'kpi-blue'],
                 ['Pending Queue', res.pending_queue, 'bi-layers', 'kpi-amber'],
@@ -551,7 +565,22 @@ $(function () {
                 PF.toast('Rejection reason is required.', 'warning');
                 return;
             }
+        } else if (action === 'hold' && !note) {
+            const p = prompt('Enter reason for putting On Hold (optional):');
+            if (p === null) return;
+            note = p.trim();
         }
+
+        if (action === 'approve_with_credit' && !confirm('Approve this lead AND credit campaign commission to the agent wallet?')) {
+            return;
+        }
+        if (action === 'direct_approve' && !confirm('Directly approve this lead without wallet credit?')) {
+            return;
+        }
+        if (action === 'reject' && !confirm(`Confirm rejecting this lead? Reason: ${note}`)) {
+            return;
+        }
+
         PF.api('POST', `applications/${activeAppId}/final-action`, {
             action,
             note,
@@ -713,7 +742,10 @@ $(function () {
         });
     }
 
-    $('#mgrMarkReadBtn').on('click', () => PF.api('POST', 'notifications/read-all', {}).done(loadNotifications));
+    $('#mgrMarkReadBtn').on('click', () => PF.api('POST', 'notifications/read-all', {}).done(() => {
+        loadNotifications();
+        loadDashboard();
+    }));
 
     checkAuth();
 });

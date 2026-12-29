@@ -50,12 +50,12 @@ if ($basePath === '.' || $basePath === '/') {
             <span class="badge text-bg-secondary">Manager</span>
         </div>
         <ul class="nav nav-pills flex-column gap-1 mb-auto" id="managerNav">
-            <li><a href="#dashboard" class="nav-link active" data-tab="dashboard"><i class="bi bi-speedometer2"></i>Dashboard</a></li>
-            <li><a href="#queue" class="nav-link" data-tab="queue"><i class="bi bi-layers"></i>Live Queue</a></li>
-            <li><a href="#mine" class="nav-link" data-tab="mine"><i class="bi bi-briefcase"></i>My Applications</a></li>
-            <li class="d-none" id="mgrWorkspaceNavItem"><a href="#workspace" class="nav-link" data-tab="workspace"><i class="bi bi-chat-square-text"></i>Active Workspace</a></li>
-            <li><a href="#campaigns" class="nav-link" data-tab="campaigns"><i class="bi bi-megaphone"></i>Live Campaigns</a></li>
-            <li><a href="#notifications" class="nav-link" data-tab="notifications"><i class="bi bi-bell"></i>Notifications</a></li>
+            <li><a href="#dashboard" class="nav-link active" data-tab="dashboard"><i class="bi bi-speedometer2"></i><span>Dashboard</span></a></li>
+            <li><a href="#queue" class="nav-link d-flex justify-content-between align-items-center" data-tab="queue"><span><i class="bi bi-layers"></i>Live Queue</span><span class="badge text-bg-warning d-none" id="mgrNavQueueBadge">0</span></a></li>
+            <li><a href="#mine" class="nav-link d-flex justify-content-between align-items-center" data-tab="mine"><span><i class="bi bi-briefcase"></i>My Applications</span><span class="badge text-bg-primary d-none" id="mgrNavMineBadge">0</span></a></li>
+            <li class="d-none" id="mgrWorkspaceNavItem"><a href="#workspace" class="nav-link" data-tab="workspace"><i class="bi bi-chat-square-text"></i><span>Active Workspace</span></a></li>
+            <li><a href="#campaigns" class="nav-link" data-tab="campaigns"><i class="bi bi-megaphone"></i><span>Live Campaigns</span></a></li>
+            <li><a href="#notifications" class="nav-link d-flex justify-content-between align-items-center" data-tab="notifications"><span><i class="bi bi-bell"></i>Notifications</span><span class="badge text-bg-danger d-none" id="mgrNavNotifBadge">0</span></a></li>
         </ul>
         <div class="pt-3 border-top mt-3">
             <div class="small fw-semibold px-2 text-truncate" id="managerUserName">-</div>
@@ -64,12 +64,13 @@ if ($basePath === '.' || $basePath === '/') {
     </aside>
 
     <div class="flex-grow-1 p-3 p-lg-4" style="min-width:0;">
-        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
             <div class="d-flex align-items-center gap-2">
                 <button class="btn btn-sm btn-outline-secondary d-lg-none" id="mobileSidebarBtn"><i class="bi bi-list"></i></button>
                 <h1 class="h4 fw-bold mb-0" id="pageHeading">Dashboard</h1>
             </div>
             <div class="d-flex align-items-center gap-2">
+                <span class="badge text-bg-light border mono" id="mgrLoadBadge">Load: 0/5</span>
                 <select class="form-select form-select-sm" id="managerAvailabilitySelect" style="width:auto;">
                     <option value="online">Online</option>
                     <option value="busy">Busy</option>

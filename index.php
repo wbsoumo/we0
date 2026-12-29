@@ -5,6 +5,10 @@ require_once __DIR__ . '/backend/config/env.php';
 require_once __DIR__ . '/backend/core/Security.php';
 
 $installed = is_file(__DIR__ . '/install/.installed') || is_file(ENV_FILE_PATH);
+$apkRelPath = '/build-output/pulseflow-agent-release.apk';
+$apkAbsPath = __DIR__ . $apkRelPath;
+$apkExists = is_file($apkAbsPath);
+$apkSizeMb = $apkExists ? number_format(filesize($apkAbsPath) / (1024 * 1024), 1) : null;
 $basePath = rtrim(str_replace('\\', '/', dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/index.php'))), '/');
 if ($basePath === '.' || $basePath === '/') {
     $basePath = '';
@@ -74,7 +78,15 @@ if ($basePath === '.' || $basePath === '/') {
                         <li class="mb-1"><i class="bi bi-check2 text-success me-1"></i>Camera Docs &amp; Wallet</li>
                     </ul>
                 </div>
-                <span class="btn btn-gradient-emerald w-100 disabled opacity-75">Flutter APK (<code>/flutter-app</code>)</span>
+                <?php if ($apkExists): ?>
+                    <a href="<?= Security::e($basePath . $apkRelPath) ?>" download="pulseflow-agent-release.apk" class="btn btn-gradient-emerald w-100">
+                        <i class="bi bi-android2 me-1"></i>Download Agent APK (<?= Security::e($apkSizeMb) ?> MB)
+                    </a>
+                <?php else: ?>
+                    <button type="button" class="btn btn-gradient-emerald w-100 disabled opacity-75" disabled>
+                        <i class="bi bi-android2 me-1"></i>APK Not Built Yet
+                    </button>
+                <?php endif; ?>
             </div>
         </div>
     </div>

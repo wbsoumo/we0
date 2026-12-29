@@ -352,14 +352,16 @@ class QueueEngine
      * Least-loaded automated lead distribution respecting manager availability,
      * project-level permissions, and max active lead workload limits.
      */
-    public static function autoAssignQueuedApplications(?int $onlyCampaignId = null): int
+    public static function autoAssignQueuedApplications(?int $onlyCampaignId = null, bool $force = false): int
     {
         $pdo = Database::pdo();
-        $enabledStmt = $pdo->prepare('SELECT setting_value FROM system_settings WHERE setting_key = "auto_assign_enabled" LIMIT 1');
-        $enabledStmt->execute();
-        $autoVal = $enabledStmt->fetchColumn();
-        if ($autoVal !== false && trim((string) $autoVal) === '0') {
-            return 0;
+        if (!$force) {
+            $enabledStmt = $pdo->prepare('SELECT setting_value FROM system_settings WHERE setting_key = "auto_assign_enabled" LIMIT 1');
+            $enabledStmt->execute();
+            $autoVal = $enabledStmt->fetchColumn();
+            if ($autoVal !== false && trim((string) $autoVal) === '0') {
+                return 0;
+            }
         }
 
         $maxStmt = $pdo->prepare('SELECT setting_value FROM system_settings WHERE setting_key = "default_max_active_leads" LIMIT 1');
@@ -493,6 +495,29 @@ class QueueEngine
 
         return Database::transaction(function (PDO $pdo) use ($manager, $managerId, $appId, $campaignId, $expectedVersion): array {
             self::releaseExpiredLocks($pdo);
+
+            // Enforce manager active workload limit before allowing manual claim
+            if ($manager['role_slug'] === 'backend_manager') {
+                $defMaxStmt = $pdo->prepare('SELECT setting_value FROM system_settings WHERE setting_key = "default_max_active_leads" LIMIT 1');
+                $defMaxStmt->execute();
+                $defMax = max(1, (int) ($defMaxStmt->fetchColumn() ?: 5));
+
+                $mCapStmt = $pdo->prepare(
+                    'SELECT u.status, u.availability_status, COALESCE(u.max_active_leads, ?) AS max_limit,
+                            (SELECT COUNT(*) FROM applications a2
+                             WHERE a2.assigned_manager_id = u.id
+                               AND a2.status IN ("Assigned","Processing","OTP Required","Documents Required","Verification Pending")) AS active_leads
+                     FROM users u WHERE u.id = ? LIMIT 1 FOR UPDATE'
+                );
+                $mCapStmt->execute([$defMax, $managerId]);
+                $mCap = $mCapStmt->fetch();
+                if ($mCap && (int) $mCap['active_leads'] >= (int) $mCap['max_limit']) {
+                    Response::error(
+                        'Maximum active workload limit reached (' . $mCap['active_leads'] . ' / ' . $mCap['max_limit'] . '). Complete active leads before claiming more.',
+                        409
+                    );
+                }
+            }
 
             $where = ' WHERE a.status = "Queued" AND a.assigned_manager_id IS NULL';
             $params = [];

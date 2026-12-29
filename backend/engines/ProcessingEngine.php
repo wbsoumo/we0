@@ -427,6 +427,12 @@ class ProcessingEngine
             }
 
             $fromStatus = (string) $app['status'];
+            if (in_array($fromStatus, ['Approved', 'Rejected', 'Draft'], true) && $manager['role_slug'] !== 'super_admin') {
+                Response::error("Lead is already finalized ({$fromStatus}) and cannot be transitioned.", 409);
+            }
+            if ($toStatus === 'Rejected' && trim($note) === '') {
+                Response::error('A rejection reason is required.', 422);
+            }
             $ttl = max(60, (int) ($app['lock_ttl_seconds'] ?? 300));
             $freedCapacity = false;
 
@@ -534,6 +540,9 @@ class ProcessingEngine
             self::requireManagerPermission($pdo, $campId, $manager, $cfg['perm']);
 
             $fromStatus = (string) $app['status'];
+            if (in_array($fromStatus, ['Approved', 'Rejected', 'Draft'], true) && $manager['role_slug'] !== 'super_admin') {
+                Response::error("Lead is already finalized ({$fromStatus}) and cannot accept final action '{$action}'.", 409);
+            }
             $targetStatus = $cfg['status'];
             $approvedSql = $targetStatus === 'Approved' ? ', approved_at = NOW()' : '';
 
@@ -1058,13 +1067,18 @@ class ProcessingEngine
         });
     }
 
-    public static function adminDecision(int $appId, array $admin, string $decision, string $note = ''): array
+    public static function adminDecision(int $appId, array $admin, string $decision, string $note = '', bool $creditBalance = true): array
     {
-        if (!in_array($decision, ['Approved', 'Rejected', 'In Review'], true)) {
+        $allowed = ['Approved', 'Rejected', 'On Hold', 'Documents Required', 'In Review', 'Pending Admin Review'];
+        if (!in_array($decision, $allowed, true)) {
             Response::error('Invalid admin decision.', 422);
         }
+        $cleanNote = Validator::cleanString($note, 500);
+        if ($decision === 'Rejected' && $cleanNote === '') {
+            Response::error('A rejection reason is required.', 422);
+        }
 
-        return Database::transaction(function (PDO $pdo) use ($appId, $admin, $decision, $note): array {
+        $cid = Database::transaction(function (PDO $pdo) use ($appId, $admin, $decision, $cleanNote, $creditBalance): int {
             $stmt = $pdo->prepare('SELECT * FROM applications WHERE id = ? LIMIT 1 FOR UPDATE');
             $stmt->execute([$appId]);
             $app = $stmt->fetch();
@@ -1073,16 +1087,32 @@ class ProcessingEngine
             }
 
             $fromStatus = (string) $app['status'];
-            $deepLink = 'pulseflow://application/' . $appId;
+            if ($fromStatus === 'Draft') {
+                Response::error('Draft leads must be submitted to the queue before Admin decision.', 409);
+            }
+
+            $deepLink = 'pulseflow://application/' . $appId . '/chat';
             if ($decision === 'Approved') {
                 $pdo->prepare('UPDATE applications SET status = "Approved", approved_at = NOW(), lock_expires_at = NULL, lock_version = lock_version + 1 WHERE id = ?')
                     ->execute([$appId]);
-                WalletEngine::creditCommissionForApplication($pdo, $app, (int) $admin['id']);
+                if ($creditBalance) {
+                    WalletEngine::creditCommissionForApplication($pdo, $app, (int) $admin['id']);
+                }
+                self::addSystemChatNote(
+                    $pdo,
+                    $appId,
+                    (int) $admin['id'],
+                    $creditBalance
+                        ? 'Admin approved lead and credited agent balance.'
+                        : 'Admin approved lead (no wallet credit).'
+                );
                 NotificationEngine::notifyUser(
                     (int) $app['agent_id'],
                     'application_approved',
                     'Application Approved: ' . $app['app_uid'],
-                    'Commission credited: ' . number_format((float) $app['commission_snapshot'], 2),
+                    $creditBalance
+                        ? ('Commission credited: ' . number_format((float) $app['commission_snapshot'], 2))
+                        : 'Approved by Admin.',
                     'application',
                     $appId,
                     $deepLink
@@ -1090,11 +1120,23 @@ class ProcessingEngine
             } else {
                 $pdo->prepare('UPDATE applications SET status = ?, lock_expires_at = NULL, lock_version = lock_version + 1 WHERE id = ?')
                     ->execute([$decision, $appId]);
+                self::addSystemChatNote(
+                    $pdo,
+                    $appId,
+                    (int) $admin['id'],
+                    'Admin set status to ' . $decision . ($cleanNote !== '' ? (': ' . $cleanNote) : '.')
+                );
+                $evType = match ($decision) {
+                    'Rejected' => 'application_rejected',
+                    'On Hold' => 'application_on_hold',
+                    'Documents Required' => 'documents_required',
+                    default => 'application_in_review',
+                };
                 NotificationEngine::notifyUser(
                     (int) $app['agent_id'],
-                    $decision === 'Rejected' ? 'application_rejected' : 'application_in_review',
+                    $evType,
                     'Application ' . $decision . ': ' . $app['app_uid'],
-                    $note !== '' ? $note : ('Status updated to ' . $decision . ' by Admin.'),
+                    $cleanNote !== '' ? $cleanNote : ('Status updated to ' . $decision . ' by Admin.'),
                     'application',
                     $appId,
                     $deepLink
@@ -1104,12 +1146,22 @@ class ProcessingEngine
             $pdo->prepare(
                 'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
                  VALUES (?, ?, ?, ?, ?)'
-            )->execute([$appId, $fromStatus, $decision, (int) $admin['id'], $note !== '' ? $note : null]);
+            )->execute([$appId, $fromStatus, $decision, (int) $admin['id'], $cleanNote !== '' ? $cleanNote : null]);
 
-            Security::auditLog((int) $admin['id'], 'application.admin_' . strtolower(str_replace(' ', '_', $decision)), 'application', $appId);
+            Security::auditLog(
+                (int) $admin['id'],
+                'application.admin_' . strtolower(str_replace(' ', '_', $decision)),
+                'application',
+                $appId,
+                ['credit_balance' => $creditBalance, 'note' => $cleanNote]
+            );
 
-            return self::getApplicationDetail($appId, $admin);
+            return (int) $app['campaign_id'];
         });
+
+        QueueEngine::autoAssignQueuedApplications($cid);
+
+        return self::getApplicationDetail($appId, $admin);
     }
 
     /**
