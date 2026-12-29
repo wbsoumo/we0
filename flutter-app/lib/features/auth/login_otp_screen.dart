@@ -15,25 +15,16 @@ class LoginOtpScreen extends StatefulWidget {
 class _LoginOtpScreenState extends State<LoginOtpScreen> {
   final _mobileCtrl = TextEditingController();
   final _otpCtrl = TextEditingController();
-  late final TextEditingController _urlCtrl;
 
   bool _otpSent = false;
   bool _loading = false;
-  bool _showConfig = false;
   String? _otpHint;
   String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _urlCtrl = TextEditingController(text: widget.store.baseUrl);
-  }
 
   @override
   void dispose() {
     _mobileCtrl.dispose();
     _otpCtrl.dispose();
-    _urlCtrl.dispose();
     super.dispose();
   }
 
@@ -77,7 +68,6 @@ class _LoginOtpScreenState extends State<LoginOtpScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final preview = widget.store.previewMode;
     final notice = widget.store.sessionNotice;
 
     return GlassScaffold(
@@ -189,7 +179,7 @@ class _LoginOtpScreenState extends State<LoginOtpScreen> {
                               ),
                             ),
                             child: Text(
-                              'Preview / Sandbox OTP: $_otpHint',
+                              'Verification OTP: $_otpHint',
                               style: AppTypography.tabular.copyWith(
                                 color: AppColors.blue,
                                 fontWeight: FontWeight.w700,
@@ -236,74 +226,6 @@ class _LoginOtpScreenState extends State<LoginOtpScreen> {
                               child: const Text('Change Number'),
                             ),
                           ),
-                        const Divider(height: 26),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              preview ? 'Preview Mode' : 'Live Backend API',
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            Switch(
-                              value: preview,
-                              onChanged: (val) {
-                                AppHaptics.tap();
-                                widget.store.updateBackendConfig(
-                                  usePreview: val,
-                                  url: _urlCtrl.text,
-                                );
-                              },
-                            ),
-                          ],
-                        ),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton.icon(
-                            onPressed: () {
-                              AppHaptics.tap();
-                              setState(() => _showConfig = !_showConfig);
-                            },
-                            icon: const Icon(Icons.dns_rounded, size: 17),
-                            label: Text(
-                              _showConfig
-                                  ? 'Hide API Endpoint'
-                                  : 'API Endpoint',
-                            ),
-                            style: TextButton.styleFrom(
-                              padding: EdgeInsets.zero,
-                            ),
-                          ),
-                        ),
-                        if (_showConfig) ...[
-                          const SizedBox(height: 6),
-                          TextField(
-                            controller: _urlCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'Backend API Base URL',
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          OutlinedButton(
-                            onPressed: () async {
-                              await widget.store.updateBackendConfig(
-                                usePreview: widget.store.previewMode,
-                                url: _urlCtrl.text,
-                              );
-                              _urlCtrl.text = widget.store.baseUrl;
-                              if (context.mounted) {
-                                AppToast.show(
-                                  context,
-                                  'API endpoint set to ${widget.store.baseUrl}',
-                                  isSuccess: true,
-                                );
-                              }
-                            },
-                            child: const Text('Save Endpoint'),
-                          ),
-                        ],
                       ],
                     ),
                   ),

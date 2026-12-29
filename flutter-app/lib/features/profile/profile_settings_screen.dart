@@ -18,7 +18,6 @@ class ProfileSettingsScreen extends StatefulWidget {
 class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   late final TextEditingController _nameCtrl;
   late final TextEditingController _emailCtrl;
-  late final TextEditingController _urlCtrl;
   bool _saving = false;
   bool _overlayGranted = true;
 
@@ -27,7 +26,6 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     super.initState();
     _nameCtrl = TextEditingController(text: widget.store.user?.fullName ?? '');
     _emailCtrl = TextEditingController(text: widget.store.user?.email ?? '');
-    _urlCtrl = TextEditingController(text: widget.store.baseUrl);
     _checkOverlay();
   }
 
@@ -40,7 +38,6 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   void dispose() {
     _nameCtrl.dispose();
     _emailCtrl.dispose();
-    _urlCtrl.dispose();
     super.dispose();
   }
 
@@ -61,24 +58,6 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
       }
     } finally {
       if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  Future<void> _saveBackend() async {
-    await widget.store.updateBackendConfig(
-      usePreview: widget.store.previewMode,
-      url: _urlCtrl.text,
-    );
-    _urlCtrl.text = widget.store.baseUrl;
-    if (!widget.store.previewMode) {
-      await widget.store.refreshAll();
-    }
-    if (mounted) {
-      AppToast.show(
-        context,
-        'Endpoint set to ${widget.store.baseUrl}',
-        isSuccess: true,
-      );
     }
   }
 
@@ -236,82 +215,21 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                 'Allows Uber-style bottom campaign pop-ups above the navbar even when app is closed.',
                 style: TextStyle(color: AppColors.textMuted, fontSize: 12),
               ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  if (!_overlayGranted) ...[
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: () async {
-                          await FcmService.instance.requestOverlayPermission();
-                          await Future.delayed(const Duration(seconds: 1));
-                          await _checkOverlay();
-                        },
-                        icon: const Icon(Icons.layers_rounded, size: 17),
-                        label: const Text('Enable Appear on Top'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () async {
-                        await FcmService.instance.testBackgroundOverlay(
-                          deepLink: widget.store.campaigns.isNotEmpty
-                              ? 'pulseflow://campaign/${widget.store.campaigns.first.id}/form'
-                              : 'pulseflow://campaign/1/form',
-                        );
-                      },
-                      icon: const Icon(
-                        Icons.notifications_active_rounded,
-                        size: 17,
-                      ),
-                      label: const Text('Test Pop-Up & Bell'),
-                    ),
+              if (!_overlayGranted) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: () async {
+                      await FcmService.instance.requestOverlayPermission();
+                      await Future.delayed(const Duration(seconds: 1));
+                      await _checkOverlay();
+                    },
+                    icon: const Icon(Icons.layers_rounded, size: 17),
+                    label: const Text('Enable Appear on Top'),
                   ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        GlassCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Backend Integration',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
-              ),
-              const SizedBox(height: 8),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  widget.store.previewMode
-                      ? 'Preview Mode (Sample Data)'
-                      : 'Live Backend Mode',
                 ),
-                value: widget.store.previewMode,
-                onChanged: (v) async {
-                  await widget.store.updateBackendConfig(
-                    usePreview: v,
-                    url: _urlCtrl.text,
-                  );
-                  await widget.store.refreshAll();
-                },
-              ),
-              TextField(
-                controller: _urlCtrl,
-                decoration: const InputDecoration(labelText: 'API Base URL'),
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton(
-                  onPressed: _saveBackend,
-                  child: const Text('Apply Endpoint'),
-                ),
-              ),
+              ],
             ],
           ),
         ),

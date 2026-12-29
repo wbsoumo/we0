@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/app_feedback.dart';
 import '../../core/widgets/glass_card.dart';
@@ -166,8 +167,7 @@ class ApplicationDetailScreen extends StatelessWidget {
   });
 
   void _previewDoc(BuildContext context, ApplicationDocument doc) {
-    final cleanBase = store.apiClient.baseUrl.replaceAll(RegExp(r'/+$'), '');
-    final docUrl = '$cleanBase/documents/${doc.id}';
+    final docUrl = '${ApiClient.baseUrl}/documents/${doc.id}';
     final token = store.apiClient.bearerToken;
     final isImg = doc.mimeType.startsWith('image/');
 
@@ -202,7 +202,7 @@ class ApplicationDetailScreen extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 8),
-              if (isImg && !store.previewMode && token != null)
+              if (isImg && token != null)
                 ClipRRect(
                   borderRadius: BorderRadius.circular(12),
                   child: ConstrainedBox(
@@ -212,7 +212,10 @@ class ApplicationDetailScreen extends StatelessWidget {
                     child: InteractiveViewer(
                       child: Image.network(
                         docUrl,
-                        headers: {'Authorization': 'Bearer $token'},
+                        headers: {
+                          'Authorization': 'Bearer $token',
+                          'X-Auth-Token': token,
+                        },
                         fit: BoxFit.contain,
                         errorBuilder: (_, _, _) => const Padding(
                           padding: EdgeInsets.all(24),
@@ -240,9 +243,7 @@ class ApplicationDetailScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        store.previewMode
-                            ? 'Document preview unavailable in Preview Mode'
-                            : '${doc.mimeType} • ${(doc.fileSize / 1024).toStringAsFixed(1)} KB',
+                        '${doc.mimeType} • ${(doc.fileSize / 1024).toStringAsFixed(1)} KB',
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           fontSize: 12.5,

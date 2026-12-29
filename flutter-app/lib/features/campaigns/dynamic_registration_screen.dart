@@ -139,11 +139,6 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
       final filePaths = <String, String>{
         for (final entry in _pickedFiles.entries) entry.key: entry.value.path,
       };
-      final previewDocs = <String, Map<String, String>>{
-        if (widget.store.previewMode)
-          for (final entry in _pickedFiles.entries)
-            entry.key: {'name': entry.value.name, 'data': 'preview'},
-      };
 
       final record = await widget.store.submitApplication(
         campaign: widget.campaign,
@@ -155,7 +150,6 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
         formData: formData,
         saveAsDraft: saveAsDraft,
         filePaths: filePaths,
-        documentsBase64: previewDocs,
       );
 
       if (mounted) {

@@ -87,6 +87,10 @@ class Security
         if (preg_match('/Bearer\s+(\S+)/i', (string) $header, $m)) {
             return $m[1];
         }
+        $alt = trim((string) ($_SERVER['HTTP_X_AUTH_TOKEN'] ?? ''));
+        if ($alt !== '') {
+            return $alt;
+        }
         return null;
     }
 
@@ -102,16 +106,21 @@ class Security
                 'SELECT u.id, u.agent_code, u.full_name, u.email, u.mobile, u.status, u.role_id,
                         u.availability_status, u.max_active_leads, u.daily_target, u.monthly_target,
                         r.slug AS role_slug, r.name AS role_name, r.permissions_json,
-                        s.id AS session_id, s.device_type
+                        s.id AS session_id, s.device_type, s.expires_at
                  FROM user_sessions s
                  INNER JOIN users u ON u.id = s.user_id
                  INNER JOIN roles r ON r.id = u.role_id
-                 WHERE s.token_hash = ? AND s.expires_at > NOW()
+                 WHERE s.token_hash = ? AND (s.device_type = "android" OR s.expires_at > NOW())
                  LIMIT 1'
             );
             $stmt->execute([$tokenHash]);
             $user = $stmt->fetch();
             if ($user && $user['status'] === 'active') {
+                // Keep mobile agent sessions persistent until explicit Sign Out
+                if ($user['device_type'] === 'android' && strtotime((string) $user['expires_at']) < (time() + 86400 * 180)) {
+                    $pdo->prepare('UPDATE user_sessions SET expires_at = DATE_ADD(NOW(), INTERVAL 3650 DAY) WHERE id = ?')
+                        ->execute([(int) $user['session_id']]);
+                }
                 $user['permissions'] = json_decode((string) $user['permissions_json'], true) ?: [];
                 $user['auth_via'] = 'bearer';
                 return $user;

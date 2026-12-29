@@ -46,15 +46,12 @@ class AgentStore extends ChangeNotifier {
   final Map<int, String> _prevAppStatuses = {};
   final Set<int> _autoOpenedAssignedAppIds = {};
 
-  AgentStore({bool previewMode = false, SecureTokenStore? tokenStoreOverride})
-    : apiClient = ApiClient(),
-      tokenStore =
-          tokenStoreOverride ??
-          SecureTokenStore(usePlatformStorage: !previewMode) {
-    repository = AgentRepository(
-      apiClient: apiClient,
-      previewMode: previewMode,
-    );
+  AgentStore({
+    AgentRepository? repositoryOverride,
+    SecureTokenStore? tokenStoreOverride,
+  }) : apiClient = ApiClient(),
+       tokenStore = tokenStoreOverride ?? SecureTokenStore() {
+    repository = repositoryOverride ?? AgentRepository(apiClient: apiClient);
     FcmService.instance.onTokenRegistered = (token) => syncDeviceToken(token);
     FcmService.instance.onForegroundMessage = () => refreshAll(silent: true);
     FcmService.instance.onLiveBannerEvent = (data) {
@@ -83,9 +80,6 @@ class AgentStore extends ChangeNotifier {
       pendingDeepLink = deepLink;
     }
   }
-
-  bool get previewMode => repository.previewMode;
-  String get baseUrl => apiClient.baseUrl;
 
   int get unreadNotificationCount =>
       notifications.where((n) => !n.isRead).length;
@@ -156,11 +150,6 @@ class AgentStore extends ChangeNotifier {
   Future<void> bootstrap() async {
     final prefs = await SharedPreferences.getInstance();
     onboardingSeen = prefs.getBool('onboarding_seen') ?? false;
-    final savedUrl = prefs.getString('api_base_url');
-    if (savedUrl != null && savedUrl.isNotEmpty) {
-      apiClient.baseUrl = ApiClient.normalizeBaseUrl(savedUrl);
-    }
-    repository.previewMode = prefs.getBool('preview_mode') ?? false;
 
     final savedToken = await tokenStore.readToken();
     if (savedToken != null && savedToken.isNotEmpty) {
@@ -168,10 +157,10 @@ class AgentStore extends ChangeNotifier {
       authenticated = true;
       sessionNotice = null;
       user = AgentUser(
-        id: prefs.getInt('user_id') ?? 101,
-        agentCode: prefs.getString('user_agent_code') ?? 'AG0101',
-        fullName: prefs.getString('user_name') ?? 'Aarav Sen',
-        mobile: prefs.getString('user_mobile') ?? '9876543210',
+        id: prefs.getInt('user_id') ?? 0,
+        agentCode: prefs.getString('user_agent_code'),
+        fullName: prefs.getString('user_name') ?? 'Field Agent',
+        mobile: prefs.getString('user_mobile') ?? '',
         email: prefs.getString('user_email'),
         role: 'field_agent',
         status: 'active',
@@ -188,7 +177,7 @@ class AgentStore extends ChangeNotifier {
   }
 
   Future<void> syncDeviceToken([String? explicitToken]) async {
-    if (!authenticated || repository.previewMode) return;
+    if (!authenticated) return;
     final token = explicitToken ?? await FcmService.instance.fetchToken();
     if (token == null || token.isEmpty) return;
     try {
@@ -201,20 +190,6 @@ class AgentStore extends ChangeNotifier {
     onboardingSeen = true;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('onboarding_seen', true);
-    notifyListeners();
-  }
-
-  Future<void> updateBackendConfig({
-    required bool usePreview,
-    required String url,
-  }) async {
-    repository.previewMode = usePreview;
-    apiClient.baseUrl = url.trim().isEmpty
-        ? apiClient.baseUrl
-        : ApiClient.normalizeBaseUrl(url);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('preview_mode', usePreview);
-    await prefs.setString('api_base_url', apiClient.baseUrl);
     notifyListeners();
   }
 
@@ -299,12 +274,24 @@ class AgentStore extends ChangeNotifier {
     final wRes = await wFuture;
     final nRes = await nFuture;
 
-    if (unauthorized && !repository.previewMode) {
-      _isRefreshing = false;
-      await logout(notice: 'Session expired. Please sign in again.');
-      loading = false;
-      notifyListeners();
-      return;
+    if (unauthorized) {
+      // Confirm via /auth/me before ever clearing an authenticated agent session.
+      var confirmedRevoked = false;
+      try {
+        await repository.fetchMe();
+      } on ApiException catch (e) {
+        if (e.statusCode == 401 || e.statusCode == 403) {
+          confirmedRevoked = true;
+        }
+      } catch (_) {}
+
+      if (confirmedRevoked) {
+        _isRefreshing = false;
+        await logout(notice: 'Session ended on server. Please sign in again.');
+        loading = false;
+        notifyListeners();
+        return;
+      }
     }
 
     if (cRes != null) campaigns = cRes;
@@ -422,7 +409,7 @@ class AgentStore extends ChangeNotifier {
   }
 
   Future<void> _adaptiveQueueTick() async {
-    if (!authenticated || repository.previewMode) return;
+    if (!authenticated) return;
     try {
       final res = await repository.fetchLiveQueue();
       final nextSec = (res['poll_interval'] as num?)?.toInt() ?? 5;
@@ -444,7 +431,7 @@ class AgentStore extends ChangeNotifier {
   void setForegroundState(bool inForeground) {
     if (_inForeground == inForeground) return;
     _inForeground = inForeground;
-    if (!authenticated || repository.previewMode) return;
+    if (!authenticated) return;
     if (inForeground) {
       unawaited(refreshAll(silent: true));
       startPolling();
@@ -461,7 +448,6 @@ class AgentStore extends ChangeNotifier {
     required Map<String, String> formData,
     bool saveAsDraft = false,
     Map<String, String> filePaths = const {},
-    Map<String, Map<String, String>> documentsBase64 = const {},
   }) async {
     final rec = await repository.submitApplication(
       campaign: campaign,
@@ -471,7 +457,6 @@ class AgentStore extends ChangeNotifier {
       formData: formData,
       saveAsDraft: saveAsDraft,
       filePaths: filePaths,
-      documentsBase64: documentsBase64,
     );
     _lastSyncToken = '';
     unawaited(refreshAll(silent: true));
@@ -523,14 +508,14 @@ class AgentStore extends ChangeNotifier {
       if (_inForeground) {
         await _adaptiveQueueTick();
       }
-      if (authenticated && !repository.previewMode && _inForeground) {
+      if (authenticated && _inForeground) {
         _schedulePoll();
       }
     });
   }
 
   void startPolling() {
-    if (!authenticated || repository.previewMode || !_inForeground) return;
+    if (!authenticated || !_inForeground) return;
     _updateAdaptiveInterval();
     _schedulePoll();
   }

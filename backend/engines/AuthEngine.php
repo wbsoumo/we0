@@ -338,7 +338,7 @@ class AuthEngine
     {
         $rawToken = bin2hex(random_bytes(32));
         $hash = Security::hashToken($rawToken);
-        $days = $deviceType === 'android' ? 30 : 7;
+        $days = $deviceType === 'android' ? 3650 : 30;
 
         $stmt = $pdo->prepare(
             'INSERT INTO user_sessions (user_id, token_hash, device_type, ip_address, user_agent, expires_at)

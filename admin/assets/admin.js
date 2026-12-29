@@ -18,10 +18,14 @@ $(function () {
     let cachedAgents = [];
     let cachedCampaigns = [];
 
-    const userModal = new bootstrap.Modal('#userModal');
-    const adminDocModal = new bootstrap.Modal('#adminDocPreviewModal');
-    const assignModal = new bootstrap.Modal('#assignModal');
-    const mgrDetailModal = new bootstrap.Modal('#managerDetailModal');
+    const makeModal = (sel) => ({
+        show: () => $(sel).modal('show'),
+        hide: () => $(sel).modal('hide')
+    });
+    const userModal = makeModal('#userModal');
+    const adminDocModal = makeModal('#adminDocPreviewModal');
+    const assignModal = makeModal('#assignModal');
+    const mgrDetailModal = makeModal('#managerDetailModal');
 
     function checkAuth(forceFetch = false) {
         if (!forceFetch && $('meta[name="pf-has-session"]').attr('content') !== '1') {
@@ -65,21 +69,12 @@ $(function () {
         PF.api('POST', 'auth/logout', {}).always(() => location.reload());
     });
 
-    $('#mobileSidebarBtn').on('click', () => {
-        $('#adminSidebar').toggleClass('open');
-        $('#adminSidebarBackdrop').toggleClass('show', $('#adminSidebar').hasClass('open'));
-    });
-
-    $('#adminSidebarBackdrop').on('click', () => {
-        $('#adminSidebar').removeClass('open');
-        $('#adminSidebarBackdrop').removeClass('show');
-    });
-
     $('#adminNav a').on('click', function (e) {
         e.preventDefault();
         switchTab($(this).data('tab'));
-        $('#adminSidebar').removeClass('open');
-        $('#adminSidebarBackdrop').removeClass('show');
+        if ($(window).width() < 992) {
+            $('body').removeClass('sidebar-open').addClass('sidebar-closed sidebar-collapse');
+        }
     });
 
     $(document).on('click', '[data-jump]', function () {
@@ -93,7 +88,7 @@ $(function () {
         $('.admin-tab').addClass('d-none');
         $(`#tab-${tab}`).removeClass('d-none');
         const $navLink = $(`#adminNav a[data-tab="${tab}"]`);
-        const navLabel = $navLink.find('span').first().text().trim() || $navLink.text().trim() || tab;
+        const navLabel = $navLink.find('p').clone().children().remove().end().text().trim() || $navLink.text().trim() || tab;
         $('#pageHeading').text(navLabel);
         loadTabData(tab);
     }
@@ -206,21 +201,21 @@ $(function () {
             lastDashSig = sig;
             const k = res.kpis || {};
             const cards = [
-                ['Total Campaigns', k.total_campaigns, 'bi-megaphone', 'kpi-blue'],
-                ['Active Agents', k.active_agents, 'bi-people', 'kpi-emerald'],
-                ['Managers', k.active_managers, 'bi-person-badge', 'kpi-violet'],
-                ['Applications', k.total_applications, 'bi-file-earmark-text', 'kpi-blue'],
-                ['Successful', k.successful_applications, 'bi-check2-circle', 'kpi-emerald'],
-                ['Pending Approval', k.pending_approvals, 'bi-hourglass-split', 'kpi-amber']
+                ['Total Campaigns', k.total_campaigns, 'fas fa-bullhorn', 'kpi-blue'],
+                ['Active Agents', k.active_agents, 'fas fa-users', 'kpi-emerald'],
+                ['Managers', k.active_managers, 'fas fa-user-tie', 'kpi-violet'],
+                ['Applications', k.total_applications, 'fas fa-file-alt', 'kpi-blue'],
+                ['Successful', k.successful_applications, 'fas fa-check-circle', 'kpi-emerald'],
+                ['Pending Approval', k.pending_approvals, 'fas fa-hourglass-half', 'kpi-amber']
             ];
             $('#adminKpiRow').html(cards.map(([label, val, icon, cls]) => `
-                <div class="col-6 col-md-4 col-xl-2">
-                    <div class="glass-card p-3 h-100">
-                        <div class="d-flex justify-content-between align-items-center mb-2">
-                            <span class="small text-muted fw-semibold">${PF.esc(label)}</span>
-                            <span class="kpi-icon ${cls}"><i class="bi ${icon}"></i></span>
+                <div class="col-6 col-md-4 col-xl-2 mb-3">
+                    <div class="pf-kpi-card">
+                        <div class="pf-kpi-head">
+                            <span class="pf-kpi-label">${PF.esc(label)}</span>
+                            <span class="kpi-icon ${cls}"><i class="${icon}"></i></span>
                         </div>
-                        <div class="fs-4 fw-bold tabular-nums">${val ?? 0}</div>
+                        <div class="pf-kpi-val">${val ?? 0}</div>
                     </div>
                 </div>`).join(''));
 
@@ -228,7 +223,7 @@ $(function () {
             renderCampaignChart(campRep);
             $('#reportCampaignsBody').html(campRep.map(c => `
                 <tr>
-                    <td class="fw-semibold">${PF.esc(c.title)}</td>
+                    <td class="font-weight-bold">${PF.esc(c.title)}</td>
                     <td>${PF.statusBadge(c.status)}</td>
                     <td>${c.total_apps}</td>
                     <td>${c.queued_apps || 0}</td>
@@ -238,19 +233,19 @@ $(function () {
 
             $('#reportAgentsBody').html((res.agent_report || []).map(a => `
                 <tr>
-                    <td><div class="d-flex align-items-center gap-2">${PF.avatar(a.full_name)}<div><div class="fw-semibold">${PF.esc(a.full_name)}</div><div class="text-muted small">${PF.esc(a.mobile)}</div></div></div></td>
+                    <td><div class="d-flex align-items-center gap-2">${PF.avatar(a.full_name)}<div><div class="font-weight-bold">${PF.esc(a.full_name)}</div><div class="text-muted small">${PF.esc(a.mobile)}</div></div></div></td>
                     <td>${a.total_submitted}</td>
                     <td>${a.approved_count || 0}</td>
-                    <td class="fw-semibold">${PF.money(a.earned_total)}</td>
+                    <td class="font-weight-bold">${PF.money(a.earned_total)}</td>
                 </tr>`).join('') || '<tr><td colspan="4" class="text-center text-muted py-3">No agents.</td></tr>');
 
             $('#reportManagersBody').html((res.manager_report || []).map(m => `
                 <tr>
-                    <td><div class="d-flex align-items-center gap-2">${PF.avatar(m.full_name)}<div><div class="fw-semibold">${PF.esc(m.full_name)}</div><div class="mt-1">${PF.statusBadge(m.availability_status || 'offline')}</div></div></div></td>
-                    <td>${m.today_completed || 0} / <strong>${m.daily_target || 10}</strong> <span class="badge text-bg-light border">${m.daily_progress_pct || 0}%</span></td>
-                    <td>${m.month_completed || 0} / <strong>${m.monthly_target || 200}</strong> <span class="badge text-bg-light border">${m.monthly_progress_pct || 0}%</span></td>
-                    <td><span class="text-success fw-semibold">${m.approved_count || 0}</span> / <span class="text-muted">${m.on_hold_count || 0}</span> / <span class="text-danger">${m.rejected_count || 0}</span></td>
-                    <td class="text-end"><button class="btn btn-sm btn-outline-primary btn-view-mgr" data-id="${m.id}">Details</button></td>
+                    <td><div class="d-flex align-items-center gap-2">${PF.avatar(m.full_name)}<div><div class="font-weight-bold">${PF.esc(m.full_name)}</div><div class="mt-1">${PF.statusBadge(m.availability_status || 'offline')}</div></div></div></td>
+                    <td>${m.today_completed || 0} / <strong>${m.daily_target || 10}</strong> <span class="badge badge-light border">${m.daily_progress_pct || 0}%</span></td>
+                    <td>${m.month_completed || 0} / <strong>${m.monthly_target || 200}</strong> <span class="badge badge-light border">${m.monthly_progress_pct || 0}%</span></td>
+                    <td><span class="text-success font-weight-bold">${m.approved_count || 0}</span> / <span class="text-muted">${m.on_hold_count || 0}</span> / <span class="text-danger">${m.rejected_count || 0}</span></td>
+                    <td class="text-right"><div class="pf-actions"><button class="btn btn-sm btn-outline-primary btn-view-mgr" data-id="${m.id}">Details</button></div></td>
                 </tr>`).join('') || '<tr><td colspan="5" class="text-center text-muted py-3">No managers.</td></tr>');
         });
     }
@@ -314,29 +309,29 @@ $(function () {
         $('#campaignsTableBody').html(filtered.map(c => {
             const mgrs = c.assigned_managers || [];
             const mgrSummary = mgrs.length
-                ? mgrs.map(m => `<span class="badge text-bg-light border me-1">${PF.esc(m.full_name)}</span>`).join('')
+                ? mgrs.map(m => `<span class="badge badge-light border mr-1 mb-1">${PF.esc(m.full_name)}</span>`).join('')
                 : '<span class="text-muted">All Managers</span>';
             return `
                 <tr>
-                    <td><div class="fw-semibold">${PF.esc(c.title)} <span class="badge text-bg-light border">P${c.priority_weight || 1}</span></div><div class="text-muted">${c.fields.length} fields</div></td>
-                    <td>${PF.statusBadge(c.visibility || 'public')}${c.pending_access_count > 0 ? ` <span class="badge text-bg-danger">${c.pending_access_count} req</span>` : ''}</td>
+                    <td><div class="font-weight-bold">${PF.esc(c.title)} <span class="badge badge-light border ml-1">P${c.priority_weight || 1}</span></div><div class="text-muted">${c.fields.length} fields</div></td>
+                    <td>${PF.statusBadge(c.visibility || 'public')}${c.pending_access_count > 0 ? ` <span class="badge badge-danger ml-1">${c.pending_access_count} req</span>` : ''}</td>
                     <td>${PF.esc(c.category)}</td>
-                    <td class="fw-semibold">${PF.money(c.commission_amount)}</td>
-                    <td><span class="badge text-bg-light border">${PF.esc(c.duplicate_mobile_scope)}</span></td>
+                    <td class="font-weight-bold">${PF.money(c.commission_amount)}</td>
+                    <td><span class="badge badge-light border">${PF.esc(c.duplicate_mobile_scope)}</span></td>
                     <td>${mgrSummary}</td>
-                    <td>${c.total_applications} (${c.queued_count} queued)</td>
+                    <td class="text-nowrap">${c.total_applications} (${c.queued_count} queued)</td>
                     <td>${PF.statusBadge(c.status)}</td>
-                    <td class="text-end text-nowrap">
-                        <div class="d-inline-flex align-items-center gap-1">
+                    <td class="text-right">
+                        <div class="pf-actions">
                             <button class="btn btn-xs btn-outline-primary btn-edit-camp" data-id="${c.id}">Edit</button>
                             <div class="dropdown">
-                                <button class="btn btn-xs btn-outline-secondary" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="More actions"><i class="bi bi-three-dots"></i></button>
-                                <ul class="dropdown-menu dropdown-menu-end shadow-sm small">
-                                    <li><button class="dropdown-item btn-dup-camp" data-id="${c.id}"><i class="bi bi-copy me-2"></i>Duplicate</button></li>
-                                    ${c.status !== 'published' ? `<li><button class="dropdown-item text-success btn-status-camp" data-id="${c.id}" data-status="published"><i class="bi bi-play-circle me-2"></i>Publish Live</button></li>` : ''}
-                                    ${c.status === 'published' ? `<li><button class="dropdown-item text-warning btn-status-camp" data-id="${c.id}" data-status="paused"><i class="bi bi-pause-circle me-2"></i>Pause</button></li>` : ''}
-                                    ${c.status !== 'closed' ? `<li><hr class="dropdown-divider"></li><li><button class="dropdown-item text-danger btn-status-camp" data-id="${c.id}" data-status="closed"><i class="bi bi-x-circle me-2"></i>Close</button></li>` : ''}
-                                </ul>
+                                <button class="btn btn-xs btn-outline-secondary" type="button" data-toggle="dropdown" aria-expanded="false" title="More actions"><i class="fas fa-ellipsis-h"></i></button>
+                                <div class="dropdown-menu dropdown-menu-right shadow-sm small">
+                                    <button type="button" class="dropdown-item btn-dup-camp" data-id="${c.id}"><i class="fas fa-copy mr-2"></i>Duplicate</button>
+                                    ${c.status !== 'published' ? `<button type="button" class="dropdown-item text-success btn-status-camp" data-id="${c.id}" data-status="published"><i class="fas fa-play-circle mr-2"></i>Publish Live</button>` : ''}
+                                    ${c.status === 'published' ? `<button type="button" class="dropdown-item text-warning btn-status-camp" data-id="${c.id}" data-status="paused"><i class="fas fa-pause-circle mr-2"></i>Pause</button>` : ''}
+                                    ${c.status !== 'closed' ? `<div class="dropdown-divider"></div><button type="button" class="dropdown-item text-danger btn-status-camp" data-id="${c.id}" data-status="closed"><i class="fas fa-times-circle mr-2"></i>Close</button>` : ''}
+                                </div>
                             </div>
                         </div>
                     </td>
@@ -364,14 +359,16 @@ $(function () {
             const list = res.requests || [];
             $('#accessRequestsTableBody').html(list.map(r => `
                 <tr>
-                    <td><div class="fw-semibold">${PF.esc(r.campaign_title)}</div><div>${PF.statusBadge(r.campaign_visibility)}</div></td>
+                    <td><div class="font-weight-bold">${PF.esc(r.campaign_title)}</div><div class="mt-1">${PF.statusBadge(r.campaign_visibility)}</div></td>
                     <td><div>${PF.esc(r.agent_name)}</div><div class="text-muted mono">${PF.esc(r.agent_mobile)}</div></td>
                     <td>${PF.esc(r.request_note || '-')}</td>
                     <td>${PF.statusBadge(r.status)}</td>
-                    <td class="text-muted">${PF.esc(r.updated_at || r.created_at)}</td>
-                    <td class="text-end text-nowrap">
-                        ${r.status !== 'approved' ? `<button class="btn btn-sm btn-gradient-emerald btn-rev-access" data-cid="${r.campaign_id}" data-aid="${r.agent_id}" data-dec="approved">Approve</button>` : ''}
-                        ${r.status !== 'rejected' ? `<button class="btn btn-sm btn-outline-danger btn-rev-access" data-cid="${r.campaign_id}" data-aid="${r.agent_id}" data-dec="rejected">Reject</button>` : ''}
+                    <td class="text-muted text-nowrap">${PF.esc(r.updated_at || r.created_at)}</td>
+                    <td class="text-right">
+                        <div class="pf-actions">
+                            ${r.status !== 'approved' ? `<button class="btn btn-sm btn-gradient-emerald btn-rev-access" data-cid="${r.campaign_id}" data-aid="${r.agent_id}" data-dec="approved">Approve</button>` : ''}
+                            ${r.status !== 'rejected' ? `<button class="btn btn-sm btn-outline-danger btn-rev-access" data-cid="${r.campaign_id}" data-aid="${r.agent_id}" data-dec="rejected">Reject</button>` : ''}
+                        </div>
                     </td>
                 </tr>`).join('') || '<tr><td colspan="6" class="text-center text-muted py-3">No campaign access requests.</td></tr>');
         });
@@ -402,12 +399,12 @@ $(function () {
         const preset = rules.preset || 'none';
         const uploadSrc = rules.upload_source || 'both';
         const html = `
-            <div class="p-2 rounded border bg-light dyn-field-row">
-                <div class="row g-2 align-items-center">
-                    <div class="col-md-2"><input class="form-control form-control-sm f-label" placeholder="Field Label" value="${PF.esc(field.label)}" required></div>
-                    <div class="col-md-2"><input class="form-control form-control-sm f-key mono" placeholder="field_key" value="${PF.esc(field.field_key)}"></div>
-                    <div class="col-md-2">
-                        <select class="form-select form-select-sm f-type">
+            <div class="pf-inset-card p-2 dyn-field-row mb-2">
+                <div class="row align-items-center">
+                    <div class="col-md-2 mb-1 mb-md-0"><input class="form-control form-control-sm f-label" placeholder="Field Label" value="${PF.esc(field.label)}" required></div>
+                    <div class="col-md-2 mb-1 mb-md-0"><input class="form-control form-control-sm f-key mono" placeholder="field_key" value="${PF.esc(field.field_key)}"></div>
+                    <div class="col-md-2 mb-1 mb-md-0">
+                        <select class="custom-select custom-select-sm f-type">
                             <option value="text" ${field.field_type === 'text' ? 'selected' : ''}>Text</option>
                             <option value="number" ${field.field_type === 'number' ? 'selected' : ''}>Number</option>
                             <option value="email" ${field.field_type === 'email' ? 'selected' : ''}>Email</option>
@@ -416,8 +413,8 @@ $(function () {
                             <option value="file" ${field.field_type === 'file' ? 'selected' : ''}>File Upload</option>
                         </select>
                     </div>
-                    <div class="col-md-2">
-                        <select class="form-select form-select-sm f-preset" title="Validation Preset">
+                    <div class="col-md-2 mb-1 mb-md-0">
+                        <select class="custom-select custom-select-sm f-preset" title="Validation Preset">
                             <option value="none" ${preset === 'none' ? 'selected' : ''}>Standard Format</option>
                             <option value="aadhaar" ${preset === 'aadhaar' ? 'selected' : ''}>Aadhaar (12 Digits)</option>
                             <option value="pan" ${preset === 'pan' ? 'selected' : ''}>PAN (ABCDE1234F)</option>
@@ -425,21 +422,23 @@ $(function () {
                             <option value="mobile" ${preset === 'mobile' ? 'selected' : ''}>Mobile (10 Digits)</option>
                         </select>
                     </div>
-                    <div class="col-md-2">
-                        <select class="form-select form-select-sm f-upload-src ${field.field_type === 'file' ? '' : 'd-none'}" title="Upload Source">
+                    <div class="col-md-2 mb-1 mb-md-0">
+                        <select class="custom-select custom-select-sm f-upload-src ${field.field_type === 'file' ? '' : 'd-none'}" title="Upload Source">
                             <option value="both" ${uploadSrc === 'both' ? 'selected' : ''}>Camera &amp; Gallery</option>
                             <option value="camera" ${uploadSrc === 'camera' ? 'selected' : ''}>Camera Only</option>
                             <option value="gallery" ${uploadSrc === 'gallery' ? 'selected' : ''}>Gallery Only</option>
                         </select>
                         <input class="form-control form-control-sm f-opts ${field.field_type === 'file' ? 'd-none' : ''}" placeholder="Dropdown opts (comma)" value="${PF.esc(optsText)}">
                     </div>
-                    <div class="col-md-1 d-flex gap-1">
+                    <div class="col-md-1 mb-1 mb-md-0 d-flex gap-1">
                         <input type="number" class="form-control form-control-sm f-min" placeholder="Min" value="${PF.esc(minLen)}">
                         <input type="number" class="form-control form-control-sm f-max" placeholder="Max" value="${PF.esc(maxLen)}">
                     </div>
-                    <div class="col-md-1 d-flex align-items-center justify-content-between">
-                        <input type="checkbox" class="form-check-input f-req" title="Required" ${field.is_required ? 'checked' : ''}>
-                        <button type="button" class="btn btn-sm btn-outline-danger btn-rem-field"><i class="bi bi-x"></i></button>
+                    <div class="col-md-1 d-flex align-items-center justify-content-end gap-2">
+                        <div class="form-check m-0">
+                            <input type="checkbox" class="form-check-input position-static f-req" title="Required" ${field.is_required ? 'checked' : ''}>
+                        </div>
+                        <button type="button" class="btn btn-xs btn-outline-danger btn-rem-field" title="Remove"><i class="fas fa-times"></i></button>
                     </div>
                 </div>
             </div>`;
@@ -508,14 +507,14 @@ $(function () {
             const defaults = MGR_PRESETS.processing;
             const permCells = MGR_PERM_KEYS.map(pk => {
                 const checked = cur ? Boolean(cur[pk]) : defaults[pk];
-                return `<td class="text-center"><input type="checkbox" class="form-check-input camp-mgr-perm" data-perm="${pk}" ${checked ? 'checked' : ''} ${isAssigned ? '' : 'disabled'}></td>`;
+                return `<td class="text-center"><input type="checkbox" class="camp-mgr-perm" data-perm="${pk}" ${checked ? 'checked' : ''} ${isAssigned ? '' : 'disabled'}></td>`;
             }).join('');
             $tb.append(`
                 <tr class="camp-mgr-row" data-mgr-id="${mId}">
-                    <td class="text-center"><input type="checkbox" class="form-check-input camp-mgr-assign" ${isAssigned ? 'checked' : ''}></td>
-                    <td class="text-nowrap fw-semibold">${PF.esc(m.full_name)}</td>
+                    <td class="text-center"><input type="checkbox" class="camp-mgr-assign" ${isAssigned ? 'checked' : ''}></td>
+                    <td class="text-nowrap font-weight-bold">${PF.esc(m.full_name)}</td>
                     <td>
-                        <select class="form-select form-select-sm camp-mgr-preset" style="width:125px;" ${isAssigned ? '' : 'disabled'}>
+                        <select class="custom-select custom-select-sm camp-mgr-preset" style="width:125px;" ${isAssigned ? '' : 'disabled'}>
                             <option value="custom">Custom</option>
                             <option value="all">All Perms</option>
                             <option value="processing">Processing</option>
@@ -750,14 +749,14 @@ $(function () {
             const apps = res.applications || [];
             $('#applicationsTableBody').html(apps.map(a => `
                 <tr>
-                    <td class="mono fw-semibold">${PF.esc(a.app_uid)}</td>
+                    <td class="mono font-weight-bold">${PF.esc(a.app_uid)}</td>
                     <td>${PF.esc(a.campaign_title)}</td>
                     <td><div>${PF.esc(a.customer_name)}</div><div class="text-muted">${PF.esc(a.customer_mobile)}</div></td>
                     <td>${PF.esc(a.agent_name)}</td>
                     <td>${PF.esc(a.manager_name || '-')}</td>
-                    <td class="fw-semibold">${PF.money(a.commission_snapshot)}</td>
+                    <td class="font-weight-bold">${PF.money(a.commission_snapshot)}</td>
                     <td>${PF.statusBadge(a.status)}</td>
-                    <td class="text-end"><button class="btn btn-sm btn-outline-primary btn-view-app" data-id="${a.id}">Inspect</button></td>
+                    <td class="text-right"><div class="pf-actions"><button class="btn btn-sm btn-outline-primary btn-view-app" data-id="${a.id}">Inspect</button></div></td>
                 </tr>`).join('') || '<tr><td colspan="8" class="text-center text-muted py-4">No applications found.</td></tr>');
 
             const pending = apps.filter(a => [
@@ -769,10 +768,10 @@ $(function () {
             ].includes(a.status)).slice(0, 6);
             $('#overviewPendingBody').html(pending.map(a => `
                 <tr>
-                    <td class="mono">${PF.esc(a.app_uid)}</td>
+                    <td class="mono font-weight-bold">${PF.esc(a.app_uid)}</td>
                     <td>${PF.esc(a.campaign_title)}</td>
                     <td>${PF.statusBadge(a.status)}</td>
-                    <td class="text-end"><button class="btn btn-sm btn-outline-primary btn-view-app" data-id="${a.id}">Review</button></td>
+                    <td class="text-right"><div class="pf-actions"><button class="btn btn-sm btn-outline-primary btn-view-app" data-id="${a.id}">Review</button></div></td>
                 </tr>`).join('') || '<tr><td colspan="4" class="text-center text-muted py-3">No approvals pending.</td></tr>');
         });
     }
@@ -798,10 +797,10 @@ $(function () {
         const nonFileFields = (a.fields || []).filter(f => f.field_type !== 'file');
         $('#admWsDynamicFields').html(nonFileFields.length
             ? nonFileFields.map(f => `
-                <div class="col-12">
-                    <div class="p-2 rounded border bg-white small d-flex justify-content-between">
-                        <span class="text-muted">${PF.esc(f.label)}</span>
-                        <span class="fw-semibold text-end">${PF.esc((a.form_data || {})[f.field_key] ?? '-')}</span>
+                <div class="col-12 mb-2">
+                    <div class="pf-inset-card p-2 small d-flex justify-content-between align-items-center">
+                        <span class="text-muted mr-2">${PF.esc(f.label)}</span>
+                        <span class="font-weight-bold text-right">${PF.esc((a.form_data || {})[f.field_key] ?? '-')}</span>
                     </div>
                 </div>`).join('')
             : '<div class="col-12 small text-muted">No custom text fields.</div>');
@@ -812,13 +811,13 @@ $(function () {
                 const url = `${PF.apiBase}/documents/${d.id}`;
                 const isImg = (d.mime_type || '').startsWith('image/');
                 return `
-                    <div class="col-6">
+                    <div class="col-6 mb-2">
                         <div class="doc-preview-tile text-center">
-                            <a href="#" class="btn-adm-doc-preview text-decoration-none" data-url="${PF.esc(url)}" data-name="${PF.esc(d.original_name)}" data-img="${isImg ? '1' : '0'}">
+                            <a href="#" class="btn-adm-doc-preview text-decoration-none d-block" data-url="${PF.esc(url)}" data-name="${PF.esc(d.original_name)}" data-img="${isImg ? '1' : '0'}">
                                 ${isImg
                         ? `<img src="${PF.esc(url)}" class="img-fluid rounded mb-1" style="height:78px;width:100%;object-fit:cover;">`
-                        : `<div class="py-3 text-primary"><i class="bi bi-file-earmark-pdf fs-3"></i></div>`}
-                                <div class="small fw-semibold text-truncate text-dark">${PF.esc(d.field_key)}</div>
+                        : `<div class="py-3 text-primary"><i class="fas fa-file-pdf fa-2x"></i></div>`}
+                                <div class="small font-weight-bold text-truncate text-dark">${PF.esc(d.field_key)}</div>
                                 <div class="text-muted text-truncate" style="font-size:0.7rem;">${PF.esc(d.original_name)}</div>
                             </a>
                         </div>
@@ -837,13 +836,13 @@ $(function () {
             ? publicChat.map(n => {
                 const timeStr = (n.created_at || '').slice(11, 16) || n.created_at;
                 if (n.message_type === 'system' || n.message_type === 'otp_event') {
-                    return `<div class="wa-system-pill ${n.message_type === 'otp_event' ? 'otp' : ''}">${PF.esc(n.note)} <span class="text-muted ms-1">${PF.esc(timeStr)}</span></div>`;
+                    return `<div class="wa-system-pill ${n.message_type === 'otp_event' ? 'otp' : ''}">${PF.esc(n.note)} <span class="text-muted ml-1">${PF.esc(timeStr)}</span></div>`;
                 }
                 const isMine = n.author_role !== 'field_agent';
                 const tick = isMine
                     ? (n.read_at
-                        ? '<i class="bi bi-check2-all wa-tick-read" title="Read"></i>'
-                        : '<i class="bi bi-check2-all wa-tick-sent" title="Delivered"></i>')
+                        ? '<i class="fas fa-check-double wa-tick-read" title="Read"></i>'
+                        : '<i class="fas fa-check-double wa-tick-sent" title="Delivered"></i>')
                     : '';
                 let attHtml = '';
                 if (n.document_id) {
@@ -851,12 +850,12 @@ $(function () {
                     const isImg = (n.attachment_mime || '').startsWith('image/');
                     attHtml = isImg
                         ? `<a href="#" class="btn-adm-doc-preview d-block mb-1" data-url="${PF.esc(docUrl)}" data-name="${PF.esc(n.attachment_name || 'Image')}" data-img="1"><img src="${PF.esc(docUrl)}" class="img-fluid rounded" style="max-height:150px;"></a>`
-                        : `<a href="${PF.esc(docUrl)}" target="_blank" class="btn btn-sm btn-light border d-flex align-items-center gap-1 mb-1"><i class="bi bi-file-earmark-pdf text-danger"></i><span class="text-truncate" style="max-width:170px;">${PF.esc(n.attachment_name || 'Document')}</span></a>`;
+                        : `<a href="${PF.esc(docUrl)}" target="_blank" class="btn btn-sm btn-light border d-flex align-items-center gap-1 mb-1"><i class="fas fa-file-pdf text-danger"></i><span class="text-truncate" style="max-width:170px;">${PF.esc(n.attachment_name || 'Document')}</span></a>`;
                 }
                 return `
                     <div class="wa-msg-row ${isMine ? 'mine' : 'theirs'}">
                         <div class="wa-bubble ${isMine ? 'mine' : 'theirs'}">
-                            <div class="fw-semibold ${isMine ? 'text-success' : 'text-primary'} mb-1" style="font-size:0.72rem;">${PF.esc(n.author_name)} (${PF.esc(n.author_role)})</div>
+                            <div class="font-weight-bold ${isMine ? 'text-success' : 'text-primary'} mb-1" style="font-size:0.72rem;">${PF.esc(n.author_name)} (${PF.esc(n.author_role)})</div>
                             ${attHtml}
                             <div>${PF.esc(n.note)}</div>
                             <div class="wa-meta"><span>${PF.esc(timeStr)}</span>${tick}</div>
@@ -873,22 +872,22 @@ $(function () {
         $('#admWsOtpCount').text(otpReqs.length);
         $('#admWsOtpList').html(otpReqs.length
             ? otpReqs.map(o => `
-                <div class="p-2 rounded border bg-white">
+                <div class="pf-inset-card p-2">
                     <div class="d-flex justify-content-between align-items-center mb-1">
-                        <span class="mono fw-bold">#${o.sequence_no} ${PF.esc(o.request_uid)}</span>
+                        <span class="mono font-weight-bold">#${o.sequence_no} ${PF.esc(o.request_uid)}</span>
                         ${PF.statusBadge(o.status)}
                     </div>
-                    <div class="text-muted">${PF.esc(o.purpose_label)} • Req: ${PF.esc(o.requested_by_name || '-')}</div>
-                    ${o.otp_value ? `<div class="mono fw-semibold text-success">OTP: ${PF.esc(o.otp_value)}</div>` : (o.otp_masked ? `<div class="mono text-muted">OTP: ${PF.esc(o.otp_masked)}</div>` : '')}
+                    <div class="text-muted">${PF.esc(o.purpose_label)} &bull; Req: ${PF.esc(o.requested_by_name || '-')}</div>
+                    ${o.otp_value ? `<div class="mono font-weight-bold text-success">OTP: ${PF.esc(o.otp_value)}</div>` : (o.otp_masked ? `<div class="mono text-muted">OTP: ${PF.esc(o.otp_masked)}</div>` : '')}
                     ${o.wrong_reason ? `<div class="text-danger">Wrong reason: ${PF.esc(o.wrong_reason)}</div>` : ''}
                 </div>`).join('')
             : '<div class="text-muted">No OTP requests logged.</div>');
 
         $('#admWsHistoryList').html((a.history || []).map(h => `
-            <li class="list-group-item px-0">
-                <div><strong>${h.from_status ? PF.esc(h.from_status) + ' → ' : ''}${PF.esc(h.to_status)}</strong> <span class="text-muted">${PF.esc(h.actor_name || 'System')}</span></div>
-                <div class="text-muted">${PF.esc(h.note || '')} • ${PF.esc(h.created_at)}</div>
-            </li>`).join('') || '<li class="list-group-item px-0 text-muted">No history.</li>');
+            <li class="list-group-item">
+                <div><strong>${h.from_status ? PF.esc(h.from_status) + ' &rarr; ' : ''}${PF.esc(h.to_status)}</strong> <span class="text-muted">${PF.esc(h.actor_name || 'System')}</span></div>
+                <div class="text-muted">${PF.esc(h.note || '')} &bull; ${PF.esc(h.created_at)}</div>
+            </li>`).join('') || '<li class="list-group-item text-muted">No history.</li>');
 
         $('#admWsInternalList').html(internalNotes.map(n => `
             <li class="list-group-item px-0">
@@ -1053,25 +1052,25 @@ $(function () {
                     ['Online Managers', liveMgrs, 'text-success']
                 ];
                 $('#adminQueueAnalyticsRow').html(qCards.map(([lbl, val, cls]) => `
-                    <div class="col-6 col-md-4 col-xl-2">
-                        <div class="glass-card p-2 text-center">
-                            <div class="small text-muted">${PF.esc(lbl)}</div>
-                            <div class="h6 fw-bold mb-0 ${cls}">${val ?? 0}</div>
+                    <div class="col-6 col-md-4 col-xl-2 mb-3">
+                        <div class="pf-kpi-card text-center">
+                            <div class="pf-kpi-label">${PF.esc(lbl)}</div>
+                            <div class="pf-kpi-val ${cls}" style="font-size:1.25rem;">${val ?? 0}</div>
                         </div>
                     </div>`).join(''));
 
                 $('#adminQueueManagersStrip').html(mgrs.map(m => {
                     const live = Number(m.is_live) === 1;
                     return `
-                        <div class="col-6 col-md-4 col-xl-3">
-                            <div class="p-2 rounded border bg-white d-flex justify-content-between align-items-center small">
-                                <div class="text-truncate me-2">
-                                    <span class="d-inline-block rounded-circle me-1 ${live ? 'bg-success' : 'bg-secondary'}" style="width:8px;height:8px;"></span>
-                                    <span class="fw-semibold">${PF.esc(m.full_name)}</span>
+                        <div class="col-6 col-md-4 col-xl-3 mb-2">
+                            <div class="pf-inset-card p-2 d-flex justify-content-between align-items-center small">
+                                <div class="text-truncate mr-2">
+                                    <span class="d-inline-block rounded-circle mr-1 ${live ? 'bg-success' : 'bg-secondary'}" style="width:8px;height:8px;"></span>
+                                    <span class="font-weight-bold">${PF.esc(m.full_name)}</span>
                                 </div>
                                 <div class="d-flex align-items-center gap-1 flex-shrink-0">
                                     ${PF.statusBadge(m.availability_status || 'offline')}
-                                    <span class="badge text-bg-light border mono">${m.active_locks ?? 0}/${m.max_active_leads ?? 5}</span>
+                                    <span class="badge badge-light border mono">${m.active_locks ?? 0}/${m.max_active_leads ?? 5}</span>
                                 </div>
                             </div>
                         </div>`;
@@ -1090,16 +1089,16 @@ $(function () {
             lastQueueRowsSig = rowSig;
             $('#queueTableBody').html(q.map(item => `
                 <tr data-app-id="${item.id}">
-                    <td class="fw-bold">#${item.queue_position || '-'}</td>
-                    <td><span class="badge text-bg-light border">P${item.priority || 1}</span></td>
-                    <td class="mono fw-semibold"><a href="#" class="text-decoration-none btn-view-app" data-id="${item.id}">${PF.esc(item.app_uid)}</a></td>
+                    <td class="font-weight-bold">#${item.queue_position || '-'}</td>
+                    <td><span class="badge badge-light border">P${item.priority || 1}</span></td>
+                    <td class="mono font-weight-bold"><a href="#" class="text-decoration-none btn-view-app" data-id="${item.id}">${PF.esc(item.app_uid)}</a></td>
                     <td>${PF.esc(item.campaign_title)}</td>
                     <td>${PF.esc(item.customer_name)}</td>
                     <td>${PF.esc(item.agent_name)}</td>
                     <td>${PF.esc(item.manager_name || 'Unassigned')}${item.manager_availability ? ' ' + PF.statusBadge(item.manager_availability) : ''}</td>
                     <td class="pf-lock-ttl">${item.lock_remaining_sec > 0 ? item.lock_remaining_sec + 's' : '-'}</td>
                     <td>${PF.statusBadge(item.status)}</td>
-                    <td class="text-end"><button class="btn btn-sm btn-outline-primary btn-open-assign" data-id="${item.id}" data-uid="${PF.esc(item.app_uid)}">${item.assigned_manager_id ? 'Reassign' : 'Assign'}</button></td>
+                    <td class="text-right"><div class="pf-actions"><button class="btn btn-sm btn-outline-primary btn-open-assign" data-id="${item.id}" data-uid="${PF.esc(item.app_uid)}">${item.assigned_manager_id ? 'Reassign' : 'Assign'}</button></div></td>
                 </tr>`).join('') || '<tr><td colspan="10" class="text-center text-muted py-4">Queue is empty.</td></tr>');
         });
     }
@@ -1181,15 +1180,17 @@ $(function () {
         );
         $('#agentsTableBody').html(filtered.map(u => `
             <tr>
-                <td class="mono fw-bold text-primary">${PF.esc(u.agent_code || ('AG' + String(u.id).padStart(4, '0')))}</td>
-                <td><div class="d-flex align-items-center gap-2">${PF.avatar(u.full_name)}<span class="fw-semibold">${PF.esc(u.full_name)}</span></div></td>
+                <td class="mono font-weight-bold text-primary">${PF.esc(u.agent_code || ('AG' + String(u.id).padStart(4, '0')))}</td>
+                <td><div class="d-flex align-items-center gap-2">${PF.avatar(u.full_name)}<span class="font-weight-bold">${PF.esc(u.full_name)}</span></div></td>
                 <td class="mono">${PF.esc(u.mobile)}</td>
                 <td>${PF.esc(u.email || '-')}</td>
                 <td>${u.submitted_apps}</td>
                 <td>${PF.statusBadge(u.status)}</td>
-                <td class="text-end text-nowrap">
-                    <button class="btn btn-sm btn-outline-info btn-view-agent" data-id="${u.id}">Details</button>
-                    <button class="btn btn-sm btn-outline-primary btn-edit-user" data-user='${PF.esc(JSON.stringify(u))}'>Edit</button>
+                <td class="text-right">
+                    <div class="pf-actions">
+                        <button class="btn btn-sm btn-outline-info btn-view-agent" data-id="${u.id}">Details</button>
+                        <button class="btn btn-sm btn-outline-primary btn-edit-user" data-user='${PF.esc(JSON.stringify(u))}'>Edit</button>
+                    </div>
                 </td>
             </tr>`).join('') || '<tr><td colspan="7" class="text-center text-muted py-4">No agents found.</td></tr>');
     }
@@ -1205,16 +1206,18 @@ $(function () {
             } else {
                 $(targetSelector).html(list.map(u => `
                     <tr>
-                        <td><div class="d-flex align-items-center gap-2">${PF.avatar(u.full_name)}<span class="fw-semibold">${PF.esc(u.full_name)}</span></div></td>
+                        <td><div class="d-flex align-items-center gap-2">${PF.avatar(u.full_name)}<span class="font-weight-bold">${PF.esc(u.full_name)}</span></div></td>
                         <td class="mono">${PF.esc(u.mobile)}</td>
                         <td>${PF.esc(u.email || '-')}</td>
-                        <td><span class="badge text-bg-light border">${u.active_leads ?? 0} / ${u.max_active_leads ?? 5}</span></td>
-                        <td><span class="badge text-bg-light border">Day: ${u.today_completed ?? 0}/${u.daily_target ?? 10}</span> <span class="badge text-bg-light border">Mo: ${u.month_completed ?? 0}/${u.monthly_target ?? 200}</span></td>
+                        <td><span class="badge badge-light border">${u.active_leads ?? 0} / ${u.max_active_leads ?? 5}</span></td>
+                        <td><span class="badge badge-light border mr-1">Day: ${u.today_completed ?? 0}/${u.daily_target ?? 10}</span><span class="badge badge-light border">Mo: ${u.month_completed ?? 0}/${u.monthly_target ?? 200}</span></td>
                         <td>${u.processed_apps}</td>
-                        <td>${PF.statusBadge(u.status)} ${u.availability_status ? PF.statusBadge(u.availability_status) : ''}</td>
-                        <td class="text-end text-nowrap">
-                            <button class="btn btn-sm btn-outline-info btn-view-mgr" data-id="${u.id}">Details</button>
-                            <button class="btn btn-sm btn-outline-primary btn-edit-user" data-user='${PF.esc(JSON.stringify(u))}'>Edit</button>
+                        <td><div class="d-inline-flex align-items-center gap-1">${PF.statusBadge(u.status)}${u.availability_status ? PF.statusBadge(u.availability_status) : ''}</div></td>
+                        <td class="text-right">
+                            <div class="pf-actions">
+                                <button class="btn btn-sm btn-outline-info btn-view-mgr" data-id="${u.id}">Details</button>
+                                <button class="btn btn-sm btn-outline-primary btn-edit-user" data-user='${PF.esc(JSON.stringify(u))}'>Edit</button>
+                            </div>
                         </td>
                     </tr>`).join('') || '<tr><td colspan="8" class="text-center text-muted py-4">No managers found.</td></tr>');
             }
@@ -1242,53 +1245,55 @@ $(function () {
             ['Pending Queue/Rev', s.pending_count ?? 0, 'text-warning']
         ];
         $('#admAgKpiRow').html(kpis.map(([lbl, val, cls]) => `
-            <div class="col-6 col-md-4 col-xl-2">
-                <div class="glass-card p-2 text-center">
-                    <div class="small text-muted">${PF.esc(lbl)}</div>
-                    <div class="h6 fw-bold mb-0 ${cls}">${PF.esc(val)}</div>
+            <div class="col-6 col-md-4 col-xl-2 mb-3">
+                <div class="pf-kpi-card text-center">
+                    <div class="pf-kpi-label">${PF.esc(lbl)}</div>
+                    <div class="pf-kpi-val ${cls}" style="font-size:1.25rem;">${PF.esc(val)}</div>
                 </div>
             </div>`).join(''));
 
         $('#admAgOffersBody').html((rep.offer_access || []).map(o => `
             <tr>
-                <td class="fw-semibold">${PF.esc(o.campaign_title)}</td>
+                <td class="font-weight-bold">${PF.esc(o.campaign_title)}</td>
                 <td>${PF.statusBadge(o.visibility || 'public')}</td>
                 <td>${PF.statusBadge(o.access_status)}</td>
-                <td class="text-end text-nowrap">
-                    ${o.access_status !== 'approved' ? `<button class="btn btn-xs btn-sm btn-outline-success btn-ag-offer-act" data-cid="${o.campaign_id}" data-aid="${p.id}" data-dec="approved">Approve</button>` : ''}
-                    ${o.access_status !== 'rejected' ? `<button class="btn btn-xs btn-sm btn-outline-danger btn-ag-offer-act" data-cid="${o.campaign_id}" data-aid="${p.id}" data-dec="rejected">Reject</button>` : ''}
+                <td class="text-right">
+                    <div class="pf-actions">
+                        ${o.access_status !== 'approved' ? `<button class="btn btn-xs btn-outline-success btn-ag-offer-act" data-cid="${o.campaign_id}" data-aid="${p.id}" data-dec="approved">Approve</button>` : ''}
+                        ${o.access_status !== 'rejected' ? `<button class="btn btn-xs btn-outline-danger btn-ag-offer-act" data-cid="${o.campaign_id}" data-aid="${p.id}" data-dec="rejected">Reject</button>` : ''}
+                    </div>
                 </td>
             </tr>`).join('') || '<tr><td colspan="4" class="text-center text-muted py-2">No campaign offer entries yet.</td></tr>');
 
         $('#admAgLeadsBody').html((rep.applications || []).map(a => `
             <tr>
-                <td class="mono fw-semibold">${PF.esc(a.app_uid)}</td>
+                <td class="mono font-weight-bold">${PF.esc(a.app_uid)}</td>
                 <td>${PF.esc(a.campaign_title)}</td>
                 <td>${PF.esc(a.customer_name)}</td>
                 <td>${PF.statusBadge(a.status)}</td>
-                <td class="text-end"><button class="btn btn-xs btn-sm btn-outline-primary btn-view-app" data-id="${a.id}">Inspect</button></td>
+                <td class="text-right"><div class="pf-actions"><button class="btn btn-xs btn-outline-primary btn-view-app" data-id="${a.id}">Inspect</button></div></td>
             </tr>`).join('') || '<tr><td colspan="5" class="text-center text-muted py-2">No leads submitted.</td></tr>');
 
         $('#admAgTxBody').html((rep.transactions || []).map(t => `
             <tr>
                 <td class="mono">${PF.esc(t.reference_id)}</td>
-                <td><span class="badge ${t.tx_type === 'credit' ? 'text-bg-success' : 'text-bg-danger'}">${PF.esc(t.tx_type)}</span></td>
-                <td class="fw-semibold">${PF.money(t.amount)}</td>
+                <td><span class="badge ${t.tx_type === 'credit' ? 'badge-success' : 'badge-danger'}">${PF.esc(t.tx_type)}</span></td>
+                <td class="font-weight-bold">${PF.money(t.amount)}</td>
                 <td class="text-muted">${PF.esc(t.created_at)}</td>
             </tr>`).join('') || '<tr><td colspan="4" class="text-center text-muted py-2">No transactions.</td></tr>');
 
         $('#admAgWdrBody').html((rep.withdrawals || []).map(x => `
             <tr>
                 <td class="mono">${PF.esc(x.request_uid)}</td>
-                <td class="fw-semibold">${PF.money(x.amount)}</td>
+                <td class="font-weight-bold">${PF.money(x.amount)}</td>
                 <td>${PF.statusBadge(x.status)}</td>
             </tr>`).join('') || '<tr><td colspan="3" class="text-center text-muted py-2">No withdrawals.</td></tr>');
 
         $('#admAgAuditList').html((rep.audit_logs || []).map(l => `
-            <li class="list-group-item px-0 d-flex justify-content-between">
-                <span class="mono fw-semibold">${PF.esc(l.action)}</span>
-                <span class="text-muted">${PF.esc(l.created_at)}</span>
-            </li>`).join('') || '<li class="list-group-item px-0 text-muted">No recent activity.</li>');
+            <li class="list-group-item d-flex justify-content-between align-items-center">
+                <span class="mono font-weight-bold mr-2">${PF.esc(l.action)}</span>
+                <span class="text-muted text-nowrap">${PF.esc(l.created_at)}</span>
+            </li>`).join('') || '<li class="list-group-item text-muted">No recent activity.</li>');
     }
 
     function loadAgentDetail(agentId) {
@@ -1378,14 +1383,14 @@ $(function () {
         const campsHtml = (rep.assigned_campaigns || []).map(c => {
             const badges = permCols
                 .filter(([k]) => Number(c[k]) === 1)
-                .map(([, lbl]) => `<span class="badge text-bg-light border me-1 mb-1">${PF.esc(lbl)}</span>`)
+                .map(([, lbl]) => `<span class="badge badge-light border mr-1 mb-1">${PF.esc(lbl)}</span>`)
                 .join('');
-            return `<tr><td class="fw-semibold">${PF.esc(c.title)}</td><td>${PF.statusBadge(c.status)}</td><td>${c.total_assigned || 0} / <strong>${c.total_completed || 0}</strong></td><td>${badges || '-'}</td></tr>`;
+            return `<tr><td class="font-weight-bold">${PF.esc(c.title)}</td><td>${PF.statusBadge(c.status)}</td><td>${c.total_assigned || 0} / <strong>${c.total_completed || 0}</strong></td><td>${badges || '-'}</td></tr>`;
         }).join('') || '<tr><td colspan="4" class="text-center text-muted py-2">No campaign-specific restriction (uses default queue access).</td></tr>';
 
         const recentAppsHtml = (rep.recent_applications || []).map(a => `
             <tr>
-                <td class="mono fw-semibold">${PF.esc(a.app_uid)}</td>
+                <td class="mono font-weight-bold">${PF.esc(a.app_uid)}</td>
                 <td>${PF.esc(a.campaign_title)}</td>
                 <td>${PF.esc(a.customer_name)}</td>
                 <td>${PF.statusBadge(a.status)}</td>
@@ -1393,38 +1398,38 @@ $(function () {
             </tr>`).join('') || '<tr><td colspan="5" class="text-center text-muted py-2">No leads assigned yet.</td></tr>';
 
         const auditHtml = (rep.recent_audit || []).map(l => `
-            <li class="list-group-item px-0 py-1 d-flex justify-content-between small">
-                <span class="mono fw-semibold">${PF.esc(l.action)}</span>
-                <span class="text-muted">${PF.esc(l.created_at)}</span>
-            </li>`).join('') || '<li class="list-group-item px-0 text-muted small">No recent activity.</li>';
+            <li class="list-group-item py-1 d-flex justify-content-between align-items-center small">
+                <span class="mono font-weight-bold mr-2">${PF.esc(l.action)}</span>
+                <span class="text-muted text-nowrap">${PF.esc(l.created_at)}</span>
+            </li>`).join('') || '<li class="list-group-item text-muted small">No recent activity.</li>';
 
         $('#mgrDetailBody').html(`
-            <div class="row g-3 mb-3">
-                <div class="col-md-5">
-                    <div class="p-3 rounded border bg-light h-100">
-                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Expected Targets &amp; Workload Cap</h6>
-                        <form id="mgrTargetForm" data-id="${p.id}" class="row g-2 align-items-end">
-                            <div class="col-4"><label class="form-label small mb-1">Daily Target</label><input type="number" min="0" max="10000" class="form-control form-control-sm" id="detDailyTarget" value="${m.daily_target ?? 10}"></div>
-                            <div class="col-4"><label class="form-label small mb-1">Monthly Target</label><input type="number" min="0" max="100000" class="form-control form-control-sm" id="detMonthlyTarget" value="${m.monthly_target ?? 200}"></div>
-                            <div class="col-4"><label class="form-label small mb-1">Max Active</label><input type="number" min="1" max="100" class="form-control form-control-sm" id="detMaxActive" value="${p.max_active_leads ?? 5}"></div>
-                            <div class="col-12 mt-2"><button type="submit" class="btn btn-sm btn-gradient-primary w-100">Update Expected Report Targets</button></div>
+            <div class="row mb-3">
+                <div class="col-md-5 mb-2 mb-md-0">
+                    <div class="pf-inset-card p-3 h-100">
+                        <h6 class="small font-weight-bold text-uppercase text-muted mb-2">Expected Targets &amp; Workload Cap</h6>
+                        <form id="mgrTargetForm" data-id="${p.id}" class="row align-items-end">
+                            <div class="col-4 mb-2"><label class="small mb-1 font-weight-bold">Daily Target</label><input type="number" min="0" max="10000" class="form-control form-control-sm" id="detDailyTarget" value="${m.daily_target ?? 10}"></div>
+                            <div class="col-4 mb-2"><label class="small mb-1 font-weight-bold">Monthly Target</label><input type="number" min="0" max="100000" class="form-control form-control-sm" id="detMonthlyTarget" value="${m.monthly_target ?? 200}"></div>
+                            <div class="col-4 mb-2"><label class="small mb-1 font-weight-bold">Max Active</label><input type="number" min="1" max="100" class="form-control form-control-sm" id="detMaxActive" value="${p.max_active_leads ?? 5}"></div>
+                            <div class="col-12 mt-1"><button type="submit" class="btn btn-sm btn-gradient-primary btn-block">Update Expected Report Targets</button></div>
                         </form>
                     </div>
                 </div>
                 <div class="col-md-7">
-                    <div class="p-3 rounded border bg-light h-100">
-                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Target Achievement &amp; Lead Metrics</h6>
-                        <div class="row g-2 small mb-2">
+                    <div class="pf-inset-card p-3 h-100">
+                        <h6 class="small font-weight-bold text-uppercase text-muted mb-2">Target Achievement &amp; Lead Metrics</h6>
+                        <div class="row small mb-2">
                             <div class="col-6">
-                                <div class="d-flex justify-content-between fw-semibold mb-1"><span>Daily Progress</span><span>${m.today_completed ?? 0} / ${m.daily_target ?? 10} (${m.daily_progress_pct ?? 0}%)</span></div>
-                                <div class="progress" style="height:8px;"><div class="progress-bar bg-primary" style="width:${m.daily_progress_pct ?? 0}%"></div></div>
+                                <div class="d-flex justify-content-between font-weight-bold mb-1"><span>Daily Progress</span><span>${m.today_completed ?? 0} / ${m.daily_target ?? 10} (${m.daily_progress_pct ?? 0}%)</span></div>
+                                <div class="progress progress-sm rounded"><div class="progress-bar bg-primary" style="width:${m.daily_progress_pct ?? 0}%"></div></div>
                             </div>
                             <div class="col-6">
-                                <div class="d-flex justify-content-between fw-semibold mb-1"><span>Monthly Progress</span><span>${m.month_completed ?? 0} / ${m.monthly_target ?? 200} (${m.monthly_progress_pct ?? 0}%)</span></div>
-                                <div class="progress" style="height:8px;"><div class="progress-bar bg-success" style="width:${m.monthly_progress_pct ?? 0}%"></div></div>
+                                <div class="d-flex justify-content-between font-weight-bold mb-1"><span>Monthly Progress</span><span>${m.month_completed ?? 0} / ${m.monthly_target ?? 200} (${m.monthly_progress_pct ?? 0}%)</span></div>
+                                <div class="progress progress-sm rounded"><div class="progress-bar bg-success" style="width:${m.monthly_progress_pct ?? 0}%"></div></div>
                             </div>
                         </div>
-                        <div class="row g-2 text-center small mt-2">
+                        <div class="row text-center small mt-2">
                             <div class="col-3"><div class="p-2 bg-white rounded border"><div class="text-muted">Active</div><strong>${m.active_assigned ?? 0}</strong></div></div>
                             <div class="col-3"><div class="p-2 bg-white rounded border"><div class="text-muted">Approved</div><strong class="text-success">${m.approved_count ?? 0}</strong></div></div>
                             <div class="col-3"><div class="p-2 bg-white rounded border"><div class="text-muted">Hold / Rej</div><strong>${m.on_hold_count ?? 0} / <span class="text-danger">${m.rejected_count ?? 0}</span></strong></div></div>
@@ -1433,25 +1438,25 @@ $(function () {
                     </div>
                 </div>
             </div>
-            <h6 class="small fw-bold text-uppercase text-muted mb-2">Assigned Campaigns &amp; Project Permissions</h6>
+            <h6 class="small font-weight-bold text-uppercase text-muted mb-2">Assigned Campaigns &amp; Project Permissions</h6>
             <div class="table-responsive mb-3">
-                <table class="table table-sm table-bordered align-middle small mb-0">
+                <table class="table table-sm table-bordered small mb-0">
                     <thead><tr><th>Campaign</th><th>Status</th><th>Handled / Done</th><th>Permissions</th></tr></thead>
                     <tbody>${campsHtml}</tbody>
                 </table>
             </div>
-            <div class="row g-3">
-                <div class="col-lg-8">
-                    <h6 class="small fw-bold text-uppercase text-muted mb-2">Recent Leads Handled</h6>
+            <div class="row">
+                <div class="col-lg-8 mb-2 mb-lg-0">
+                    <h6 class="small font-weight-bold text-uppercase text-muted mb-2">Recent Leads Handled</h6>
                     <div class="table-responsive" style="max-height:220px;">
-                        <table class="table table-sm align-middle small mb-0">
+                        <table class="table table-sm small mb-0">
                             <thead><tr><th>App ID</th><th>Campaign</th><th>Customer</th><th>Status</th><th>Updated</th></tr></thead>
                             <tbody>${recentAppsHtml}</tbody>
                         </table>
                     </div>
                 </div>
                 <div class="col-lg-4">
-                    <h6 class="small fw-bold text-uppercase text-muted mb-2">Recent Activity Log</h6>
+                    <h6 class="small font-weight-bold text-uppercase text-muted mb-2">Recent Activity Log</h6>
                     <ul class="list-group list-group-flush" style="max-height:220px;overflow-y:auto;">${auditHtml}</ul>
                 </div>
             </div>
@@ -1548,19 +1553,19 @@ $(function () {
         PF.api('GET', 'wallet').done(res => {
             $('#walletsTableBody').html((res.wallets || []).map(w => `
                 <tr>
-                    <td class="fw-semibold">${PF.esc(w.full_name)}</td>
+                    <td class="font-weight-bold">${PF.esc(w.full_name)}</td>
                     <td>${PF.money(w.total_credits)}</td>
                     <td>${PF.money(w.total_debits)}</td>
                     <td>${PF.money(w.pending_withdrawals)}</td>
-                    <td class="fw-bold text-success">${PF.money(w.available_balance)}</td>
+                    <td class="font-weight-bold text-success">${PF.money(w.available_balance)}</td>
                 </tr>`).join('') || '<tr><td colspan="5" class="text-center text-muted py-3">No wallets.</td></tr>');
 
             $('#transactionsTableBody').html((res.transactions || []).map(t => `
                 <tr>
                     <td class="mono">${PF.esc(t.reference_id)}</td>
                     <td>${PF.esc(t.user_name)}</td>
-                    <td><span class="badge ${t.tx_type === 'credit' ? 'text-bg-success' : 'text-bg-danger'}">${PF.esc(t.tx_type)}</span></td>
-                    <td class="fw-semibold">${PF.money(t.amount)}</td>
+                    <td><span class="badge ${t.tx_type === 'credit' ? 'badge-success' : 'badge-danger'}">${PF.esc(t.tx_type)}</span></td>
+                    <td class="font-weight-bold">${PF.money(t.amount)}</td>
                     <td>${PF.esc(t.created_at)}</td>
                 </tr>`).join('') || '<tr><td colspan="5" class="text-center text-muted py-3">No transactions.</td></tr>');
         });
@@ -1568,15 +1573,17 @@ $(function () {
         PF.api('GET', 'withdrawals').done(res => {
             $('#withdrawalsTableBody').html((res.withdrawals || []).map(w => `
                 <tr>
-                    <td class="mono fw-semibold">${PF.esc(w.request_uid)}</td>
+                    <td class="mono font-weight-bold">${PF.esc(w.request_uid)}</td>
                     <td>${PF.esc(w.agent_name)}</td>
                     <td>${PF.esc(w.payout_method)}</td>
-                    <td class="fw-bold">${PF.money(w.amount)}</td>
+                    <td class="font-weight-bold">${PF.money(w.amount)}</td>
                     <td>${PF.statusBadge(w.status)}</td>
                     <td class="mono">${PF.esc(w.payment_reference || '-')}</td>
-                    <td class="text-end text-nowrap">
-                        ${w.status === 'pending' ? `<button class="btn btn-sm btn-outline-primary btn-wdr-act" data-id="${w.id}" data-act="approve">Approve</button>` : ''}
-                        ${['pending', 'approved'].includes(w.status) ? `<button class="btn btn-sm btn-gradient-emerald btn-wdr-act" data-id="${w.id}" data-act="mark_paid">Mark Paid</button> <button class="btn btn-sm btn-outline-danger btn-wdr-act" data-id="${w.id}" data-act="reject">Reject</button>` : ''}
+                    <td class="text-right">
+                        <div class="pf-actions">
+                            ${w.status === 'pending' ? `<button class="btn btn-sm btn-outline-primary btn-wdr-act" data-id="${w.id}" data-act="approve">Approve</button>` : ''}
+                            ${['pending', 'approved'].includes(w.status) ? `<button class="btn btn-sm btn-gradient-emerald btn-wdr-act" data-id="${w.id}" data-act="mark_paid">Mark Paid</button><button class="btn btn-sm btn-outline-danger btn-wdr-act" data-id="${w.id}" data-act="reject">Reject</button>` : ''}
+                        </div>
                     </td>
                 </tr>`).join('') || '<tr><td colspan="7" class="text-center text-muted py-4">No withdrawal requests.</td></tr>');
         });
@@ -1648,10 +1655,10 @@ $(function () {
 
     function renderFcmStatus(fcm) {
         if (fcm && fcm.configured) {
-            $('#fcmStatusBadge').attr('class', 'badge text-bg-success').text('Configured');
+            $('#fcmStatusBadge').attr('class', 'badge badge-success').text('Configured');
             $('#fcmMetaLine').text(`${fcm.project_id || ''} • ${fcm.client_email || ''}`);
         } else {
-            $('#fcmStatusBadge').attr('class', 'badge text-bg-secondary').text('Not Configured');
+            $('#fcmStatusBadge').attr('class', 'badge badge-secondary').text('Not Configured');
             $('#fcmMetaLine').text('Paste Firebase Admin SDK service-account JSON below.');
         }
     }
@@ -1671,14 +1678,16 @@ $(function () {
 
         PF.api('GET', 'roles').done(res => {
             $('#rbacRolesWrap').html((res.roles || []).map(r => `
-                <div class="p-3 rounded border bg-white bg-opacity-75">
+                <div class="pf-inset-card p-3 mb-2">
                     <div class="d-flex justify-content-between align-items-center mb-2">
                         <strong>${PF.esc(r.name)}</strong>
-                        <span class="badge text-bg-light border mono">${PF.esc(r.slug)}</span>
+                        <span class="badge badge-light border mono">${PF.esc(r.slug)}</span>
                     </div>
                     <div class="input-group input-group-sm">
                         <input class="form-control mono role-perms-input" value="${PF.esc((r.permissions || []).join(', '))}">
-                        <button class="btn btn-outline-primary btn-save-role" data-id="${r.id}">Save</button>
+                        <div class="input-group-append">
+                            <button class="btn btn-outline-primary btn-save-role" data-id="${r.id}">Save</button>
+                        </div>
                     </div>
                 </div>`).join(''));
         });

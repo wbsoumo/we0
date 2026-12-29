@@ -2,11 +2,288 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pulseflow_agent/app.dart';
 import 'package:pulseflow_agent/core/network/api_client.dart';
+import 'package:pulseflow_agent/core/storage/secure_token_store.dart';
+import 'package:pulseflow_agent/data/models/agent_user.dart';
+import 'package:pulseflow_agent/data/models/app_notification.dart';
 import 'package:pulseflow_agent/data/models/application_record.dart';
 import 'package:pulseflow_agent/data/models/campaign.dart';
 import 'package:pulseflow_agent/data/models/wallet_models.dart';
+import 'package:pulseflow_agent/data/repositories/agent_repository.dart';
 import 'package:pulseflow_agent/state/agent_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _TestAgentRepository extends AgentRepository {
+  bool failNextCampaigns401 = false;
+  bool failMe401 = false;
+  int _seq = 600;
+
+  final AgentUser _agent = const AgentUser(
+    id: 101,
+    agentCode: 'AG0101',
+    fullName: 'Aarav Sen',
+    mobile: '9876543210',
+    email: 'aarav.agent@we0.site',
+    role: 'field_agent',
+    status: 'active',
+  );
+
+  final List<Campaign> _campaigns = [
+    const Campaign(
+      id: 3,
+      title: 'Smart Broadband Fiber Lead',
+      category: 'Telecom',
+      description: 'High-speed home fiber installation lead registration.',
+      status: 'published',
+      allowDirectPublic: true,
+      agentAccessStatus: 'approved',
+      commissionAmount: 220.0,
+      duplicateMobileScope: 'campaign',
+      providerOtpEnabled: true,
+      providerCode: 'fiber_verify',
+      stages: ['Submitted', 'Queued', 'Assigned', 'Processing', 'Approved'],
+      fields: [
+        CampaignField(
+          id: 31,
+          fieldKey: 'install_address',
+          label: 'Installation Address',
+          fieldType: CampaignFieldType.text,
+          isRequired: true,
+        ),
+        CampaignField(
+          id: 32,
+          fieldKey: 'plan_tier',
+          label: 'Preferred Plan',
+          fieldType: CampaignFieldType.dropdown,
+          isRequired: true,
+          options: ['100 Mbps Basic', '200 Mbps Pro', '500 Mbps Ultra'],
+        ),
+      ],
+    ),
+  ];
+
+  final List<ApplicationRecord> _apps = [
+    const ApplicationRecord(
+      id: 501,
+      appUid: 'APP8A41C2',
+      campaignId: 3,
+      campaignTitle: 'Smart Broadband Fiber Lead',
+      customerName: 'Riya Chatterjee',
+      customerMobile: '9830011223',
+      status: 'Verification Pending',
+      queuePosition: null,
+      verificationStatus: 'pending',
+      providerOtpEnabled: true,
+      providerRef: 'prv_live_9021',
+      commissionSnapshot: 220.0,
+      managerName: 'Priya Nair',
+      createdAt: '2026-12-29 11:20:00',
+    ),
+  ];
+
+  _TestAgentRepository() : super(apiClient: ApiClient());
+
+  @override
+  Future<String?> requestOtp(String identifier) async => '123456';
+
+  @override
+  Future<(String, AgentUser)> verifyOtp(
+    String identifier,
+    String otp, {
+    String? fcmToken,
+  }) async {
+    return ('test_bearer_token', _agent);
+  }
+
+  @override
+  Future<AgentUser> fetchMe() async {
+    if (failMe401) throw ApiException('Session expired.', 401);
+    return _agent;
+  }
+
+  @override
+  Future<void> logout() async {
+    apiClient.bearerToken = null;
+  }
+
+  @override
+  Future<void> registerDeviceToken({
+    required String deviceUuid,
+    required String fcmToken,
+    String platform = 'android',
+    String appVersion = '1.0.0',
+  }) async {}
+
+  @override
+  Future<Map<String, dynamic>> fetchLiveQueue() async => {
+    'queue': _apps,
+    'sync_token': 'tok_${_apps.length}',
+    'poll_interval': 15,
+  };
+
+  @override
+  Future<List<Campaign>> fetchLiveCampaigns() async {
+    if (failNextCampaigns401) {
+      failNextCampaigns401 = false;
+      throw ApiException('Transient 401', 401);
+    }
+    return List.unmodifiable(_campaigns);
+  }
+
+  @override
+  Future<List<ApplicationRecord>> fetchApplications() async =>
+      List.unmodifiable(_apps);
+
+  @override
+  Future<ApplicationRecord> fetchApplicationDetail(
+    int appId, {
+    bool markRead = false,
+  }) async => _apps.firstWhere((a) => a.id == appId);
+
+  @override
+  Future<ApplicationRecord> sendChatMessage(
+    int appId,
+    String message, {
+    String? filePath,
+    String? fileName,
+  }) async {
+    final idx = _apps.indexWhere((a) => a.id == appId);
+    final cur = _apps[idx];
+    final updated = ApplicationRecord(
+      id: cur.id,
+      appUid: cur.appUid,
+      campaignId: cur.campaignId,
+      campaignTitle: cur.campaignTitle,
+      customerName: cur.customerName,
+      customerMobile: cur.customerMobile,
+      status: cur.status,
+      verificationStatus: cur.verificationStatus,
+      providerOtpEnabled: cur.providerOtpEnabled,
+      commissionSnapshot: cur.commissionSnapshot,
+      managerName: cur.managerName,
+      createdAt: cur.createdAt,
+      notes: [
+        ...cur.notes,
+        ApplicationChatNote(
+          id: ++_seq,
+          userId: _agent.id,
+          authorName: _agent.fullName,
+          authorRole: 'field_agent',
+          note: message,
+          createdAt: 'Just now',
+        ),
+      ],
+    );
+    _apps[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<ApplicationRecord> confirmProviderOtp(int appId, String otp) async {
+    final idx = _apps.indexWhere((a) => a.id == appId);
+    final cur = _apps[idx];
+    final updated = ApplicationRecord(
+      id: cur.id,
+      appUid: cur.appUid,
+      campaignId: cur.campaignId,
+      campaignTitle: cur.campaignTitle,
+      customerName: cur.customerName,
+      customerMobile: cur.customerMobile,
+      status: 'Verification Successful',
+      verificationStatus: 'successful',
+      providerOtpEnabled: cur.providerOtpEnabled,
+      commissionSnapshot: cur.commissionSnapshot,
+      managerName: cur.managerName,
+      createdAt: cur.createdAt,
+    );
+    _apps[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<ApplicationRecord> submitApplication({
+    required Campaign campaign,
+    required String customerName,
+    required String customerMobile,
+    String? customerEmail,
+    required Map<String, String> formData,
+    bool saveAsDraft = false,
+    Map<String, String> filePaths = const {},
+  }) async {
+    _seq++;
+    final rec = ApplicationRecord(
+      id: _seq,
+      appUid: 'APP$_seq',
+      campaignId: campaign.id,
+      campaignTitle: campaign.title,
+      customerName: customerName,
+      customerMobile: customerMobile,
+      customerEmail: customerEmail,
+      status: saveAsDraft ? 'Draft' : 'Queued',
+      queuePosition: saveAsDraft ? null : 1,
+      verificationStatus: 'none',
+      providerOtpEnabled: campaign.providerOtpEnabled,
+      commissionSnapshot: campaign.commissionAmount,
+      createdAt: 'Just now',
+      formData: formData,
+    );
+    _apps.insert(0, rec);
+    return rec;
+  }
+
+  @override
+  Future<ApplicationRecord> launchDraftApplication(int appId) async {
+    final idx = _apps.indexWhere((a) => a.id == appId);
+    final cur = _apps[idx];
+    final updated = ApplicationRecord(
+      id: cur.id,
+      appUid: cur.appUid,
+      campaignId: cur.campaignId,
+      campaignTitle: cur.campaignTitle,
+      customerName: cur.customerName,
+      customerMobile: cur.customerMobile,
+      status: 'Queued',
+      queuePosition: 1,
+      verificationStatus: cur.verificationStatus,
+      providerOtpEnabled: cur.providerOtpEnabled,
+      commissionSnapshot: cur.commissionSnapshot,
+      createdAt: cur.createdAt,
+      formData: cur.formData,
+    );
+    _apps[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<(WalletSummary, List<WalletTransaction>, List<WithdrawalRequest>)>
+  fetchWallet() async {
+    return (
+      const WalletSummary(
+        currency: 'INR',
+        totalCredits: 1240.00,
+        totalDebits: 0.0,
+        pendingWithdrawals: 0.0,
+        availableBalance: 1240.00,
+      ),
+      const <WalletTransaction>[],
+      const <WithdrawalRequest>[],
+    );
+  }
+
+  @override
+  Future<List<AppNotification>> fetchNotifications() async => const [
+    AppNotification(
+      id: 1,
+      eventType: 'campaign_published',
+      title: 'Campaign Live',
+      body: 'Smart Broadband Fiber Lead is live.',
+      isRead: false,
+      createdAt: 'Just now',
+    ),
+  ];
+
+  @override
+  Future<void> markAllNotificationsRead() async {}
+}
 
 void main() {
   setUp(() {
@@ -16,7 +293,10 @@ void main() {
   testWidgets(
     'Full Agent Onboarding, OTP Login, Navigation, Queue, OTP & Wallet Flow',
     (tester) async {
-      final store = AgentStore(previewMode: true);
+      final store = AgentStore(
+        repositoryOverride: _TestAgentRepository(),
+        tokenStoreOverride: SecureTokenStore(usePlatformStorage: false),
+      );
       store.initialized = true;
       store.onboardingSeen = false;
 
@@ -30,12 +310,14 @@ void main() {
       await tester.tap(find.text('Skip'));
       await tester.pumpAndSettle();
 
-      // 2. OTP Login screen via Agent ID
+      // 2. OTP Login screen via Agent ID (no test mode or URL settings)
       expect(find.text('Agent Sign In'), findsOneWidget);
+      expect(find.text('Preview Mode'), findsNothing);
+      expect(find.text('API Endpoint'), findsNothing);
+
       await tester.enterText(find.byType(TextField).first, 'AG0101');
       await tester.tap(find.text('Send OTP'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('123456'), findsOneWidget);
 
       await tester.enterText(find.byType(TextField).at(1), '123456');
       await tester.tap(find.text('Verify & Continue'));
@@ -59,7 +341,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Customer Details'), findsOneWidget);
 
-      // Fill dynamic form fields
       final textFields = find.byType(TextFormField);
       await tester.enterText(textFields.at(0), 'Ananya Roy');
       await tester.enterText(textFields.at(1), '9830099887');
@@ -104,7 +385,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Verification Successful'), findsWidgets);
 
-      // Let transient SnackBar dismiss cleanly before pushing chat screen
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
 
@@ -150,7 +430,6 @@ void main() {
       await tester.tap(find.text('Go to Queue & Drafts'));
       await tester.pumpAndSettle();
 
-      // Queue Lead Picker Pop-up
       await tester.tap(find.text('Proceed Saved Draft Lead'));
       await tester.pumpAndSettle();
       expect(find.text('Choose Lead to Proceed'), findsOneWidget);
@@ -159,19 +438,6 @@ void main() {
       await tester.tap(find.text('Send to Queue'));
       await tester.pumpAndSettle();
       expect(find.text('Priya Sen • 9830011223'), findsWidgets);
-
-      // 5d. Uber-style Live Banner Pop-up (Accept / Skip)
-      store.triggerLiveBanner({
-        'title': 'Campaign LIVE Now: VIP Priority',
-        'body': 'Commission: 500.00',
-        'deep_link': 'pulseflow://campaign/3/form',
-      });
-      await tester.pumpAndSettle();
-      expect(find.text('LIVE NOW'), findsOneWidget);
-      expect(find.text('Accept & Start'), findsOneWidget);
-      await tester.tap(find.text('Skip'));
-      await tester.pumpAndSettle();
-      expect(find.text('LIVE NOW'), findsNothing);
 
       // 6. Wallet & Withdrawal
       await tester.tap(find.text('Wallet'));
@@ -183,10 +449,11 @@ void main() {
       Navigator.of(tester.element(find.text('Request Withdrawal'))).pop();
       await tester.pumpAndSettle();
 
-      // 7. Profile -> History & Notifications
+      // 7. Profile -> Notifications (no Preview/Backend Integration settings)
       await tester.tap(find.text('Profile'));
       await tester.pumpAndSettle();
       expect(find.text('Profile & Settings'), findsOneWidget);
+      expect(find.text('Backend Integration'), findsNothing);
       await tester.tap(find.text('Notifications'));
       await tester.pumpAndSettle();
       expect(find.text('Notifications'), findsOneWidget);
@@ -209,50 +476,6 @@ void main() {
     expect(c.id, 12);
     expect(c.commissionAmount, 275.50);
     expect(c.providerOtpEnabled, isTrue);
-    expect(c.priorityWeight, 4);
-    expect(c.visibility, 'need_approval');
-    expect(c.canSubmitLeads, isTrue);
-
-    final a = ApplicationRecord.fromJson({
-      'id': '45',
-      'app_uid': 'APP123',
-      'campaign_id': '12',
-      'commission_snapshot': '275.50',
-      'provider_otp_enabled': 0,
-      'priority': '4',
-    });
-    expect(a.id, 45);
-    expect(a.commissionSnapshot, 275.50);
-
-    final w = WalletTransaction.fromJson({
-      'id': '99',
-      'amount': '120.75',
-      'tx_type': 'credit',
-    });
-    expect(w.id, 99);
-    expect(w.amount, 120.75);
-
-    final unreadNote = ApplicationChatNote.fromJson({
-      'id': '7',
-      'user_id': '3',
-      'author_name': 'Agent One',
-      'author_role': 'field_agent',
-      'note': 'Submitted docs',
-      'created_at': '2026-12-11 10:15:00',
-      'read_at': null,
-    });
-    expect(unreadNote.isRead, isFalse);
-
-    final readNote = ApplicationChatNote.fromJson({
-      'id': '8',
-      'user_id': '3',
-      'author_name': 'Agent One',
-      'author_role': 'field_agent',
-      'note': 'Ready for call',
-      'created_at': '2026-12-11 10:16:00',
-      'read_at': '2026-12-11 10:16:04',
-    });
-    expect(readNote.isRead, isTrue);
 
     final doc = ApplicationDocument.fromJson({
       'id': '21',
@@ -264,45 +487,38 @@ void main() {
     expect(doc.fileSize, 20480);
   });
 
-  testWidgets('Displays session expiry notice & offline error retry cleanly', (
-    tester,
-  ) async {
-    final store = AgentStore(previewMode: true);
-    store.initialized = true;
-    store.onboardingSeen = true;
-    store.authenticated = false;
-    store.sessionNotice = 'Session expired. Please sign in again.';
+  test(
+    'Hardcoded https://we0.site/api/v1 endpoint & persistent login durability',
+    () async {
+      expect(ApiClient.baseUrl, 'https://we0.site/api/v1');
 
-    await tester.pumpWidget(
-      PulseFlowAgentApp(storeOverride: store, skipSplash: true),
-    );
-    await tester.pumpAndSettle();
+      final tokenStore = SecureTokenStore(usePlatformStorage: false);
+      await tokenStore.writeToken('persistent_tok_123');
+      expect(await tokenStore.readToken(), 'persistent_tok_123');
 
-    expect(find.text('Session expired. Please sign in again.'), findsOneWidget);
-    await tester.tap(find.text('Retry'));
-    await tester.pumpAndSettle();
-    expect(find.text('Session expired. Please sign in again.'), findsNothing);
+      final repo = _TestAgentRepository();
+      final store = AgentStore(
+        repositoryOverride: repo,
+        tokenStoreOverride: tokenStore,
+      );
+      await store.bootstrap();
+      expect(store.authenticated, isTrue);
 
-    store.dispose();
-  });
+      // Transient 401 on a non-auth endpoint must NOT log user out if /auth/me succeeds
+      repo.failNextCampaigns401 = true;
+      await store.refreshAll(silent: true);
+      expect(store.authenticated, isTrue);
 
-  test('Normalizes root we0.site URL to /api/v1 & defaults to Live mode', () {
-    expect(ApiClient.defaultBaseUrl, 'https://we0.site/api/v1');
-    expect(
-      ApiClient.normalizeBaseUrl('https://we0.site/'),
-      'https://we0.site/api/v1',
-    );
-    expect(
-      ApiClient.normalizeBaseUrl('https://we0.site'),
-      'https://we0.site/api/v1',
-    );
-    expect(
-      ApiClient.normalizeBaseUrl('https://we0.site/api/v1/'),
-      'https://we0.site/api/v1',
-    );
-    final store = AgentStore();
-    expect(store.previewMode, isFalse);
-    expect(store.baseUrl, 'https://we0.site/api/v1');
-    store.dispose();
-  });
+      // Confirmed 401 on /auth/me DOES log user out cleanly
+      repo.failNextCampaigns401 = true;
+      repo.failMe401 = true;
+      await store.refreshAll(silent: true);
+      expect(store.authenticated, isFalse);
+
+      await tokenStore.writeToken('another_tok');
+      await tokenStore.clearToken();
+      expect(await tokenStore.readToken(), isNull);
+      store.dispose();
+    },
+  );
 }

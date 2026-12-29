@@ -14,30 +14,17 @@ class ApiException implements Exception {
 }
 
 class ApiClient {
-  static const String defaultBaseUrl = 'https://we0.site/api/v1';
+  static const String baseUrl = 'https://we0.site/api/v1';
 
-  String baseUrl;
   String? bearerToken;
+  final http.Client _client;
 
-  ApiClient({String baseUrl = defaultBaseUrl, this.bearerToken})
-    : baseUrl = normalizeBaseUrl(baseUrl);
-
-  /// Normalizes a root website URL (e.g. `https://we0.site/`) to `/api/v1`.
-  static String normalizeBaseUrl(String raw) {
-    final trimmed = raw.trim().replaceAll(RegExp(r'/+$'), '');
-    if (trimmed.isEmpty) return defaultBaseUrl;
-    final parsed = Uri.tryParse(trimmed);
-    if (parsed == null) return defaultBaseUrl;
-    if (parsed.path.isEmpty || parsed.path == '/') {
-      return '$trimmed/api/v1';
-    }
-    return trimmed;
-  }
+  ApiClient({this.bearerToken, http.Client? client})
+    : _client = client ?? http.Client();
 
   Uri _uri(String path, [Map<String, String>? query]) {
-    final cleanBase = baseUrl.replaceAll(RegExp(r'/+$'), '');
     final cleanPath = path.replaceAll(RegExp(r'^/+'), '');
-    final uri = Uri.parse('$cleanBase/$cleanPath');
+    final uri = Uri.parse('$baseUrl/$cleanPath');
     return query != null && query.isNotEmpty
         ? uri.replace(queryParameters: query)
         : uri;
@@ -50,6 +37,7 @@ class ApiClient {
     };
     if (bearerToken != null && bearerToken!.isNotEmpty) {
       h['Authorization'] = 'Bearer $bearerToken';
+      h['X-Auth-Token'] = bearerToken!;
     }
     return h;
   }
@@ -59,7 +47,7 @@ class ApiClient {
     Map<String, String>? query,
   }) async {
     try {
-      final resp = await http
+      final resp = await _client
           .get(_uri(path, query), headers: _headers())
           .timeout(const Duration(seconds: 12));
       return _parse(resp);
@@ -77,7 +65,7 @@ class ApiClient {
     Map<String, dynamic>? body,
   ]) async {
     try {
-      final resp = await http
+      final resp = await _client
           .post(
             _uri(path),
             headers: _headers(),
@@ -104,11 +92,14 @@ class ApiClient {
       req.headers['Accept'] = 'application/json';
       if (bearerToken != null && bearerToken!.isNotEmpty) {
         req.headers['Authorization'] = 'Bearer $bearerToken';
+        req.headers['X-Auth-Token'] = bearerToken!;
       }
       req.fields.addAll(fields);
       req.files.addAll(files);
 
-      final streamed = await req.send().timeout(const Duration(seconds: 45));
+      final streamed = await _client
+          .send(req)
+          .timeout(const Duration(seconds: 45));
       final resp = await http.Response.fromStream(streamed);
       return _parse(resp);
     } on TimeoutException {
@@ -133,7 +124,9 @@ class ApiClient {
         }
       } on FormatException {
         throw ApiException(
-          'Unexpected server response (HTTP ${resp.statusCode}).',
+          resp.statusCode >= 500
+              ? 'Server error (${resp.statusCode}). Please try again shortly.'
+              : 'Unexpected server response (${resp.statusCode}).',
           resp.statusCode,
         );
       }

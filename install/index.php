@@ -18,13 +18,13 @@ $csrf = Security::getCsrfToken();
 $message = '';
 $error = '';
 $requirements = [
-    'PHP 8.2+'   => version_compare(PHP_VERSION, '8.2.0', '>='),
-    'PDO MySQL'  => extension_loaded('pdo_mysql'),
-    'Fileinfo'   => extension_loaded('fileinfo'),
-    'OpenSSL'    => extension_loaded('openssl'),
-    'Mbstring'   => extension_loaded('mbstring'),
-    'cURL'       => extension_loaded('curl'),
-    'JSON'       => extension_loaded('json'),
+    'PHP 8.2+'         => version_compare(PHP_VERSION, '8.2.0', '>='),
+    'PDO MySQL'        => extension_loaded('pdo_mysql'),
+    'Fileinfo'         => extension_loaded('fileinfo'),
+    'OpenSSL'          => extension_loaded('openssl'),
+    'Mbstring'         => extension_loaded('mbstring'),
+    'cURL'             => extension_loaded('curl'),
+    'JSON'             => extension_loaded('json'),
     'Storage Writable' => is_writable(STORAGE_DOCS_DIR) || is_writable(dirname(STORAGE_DOCS_DIR)),
 ];
 
@@ -114,60 +114,68 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>PulseFlow Platform Installer</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" crossorigin="anonymous">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css" crossorigin="anonymous">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/admin-lte@3.2/dist/css/adminlte.min.css" crossorigin="anonymous">
     <link rel="stylesheet" href="../shared/css/saas.css">
 </head>
 <body class="saas-bg py-5">
-<div class="container" style="max-width:760px;">
-    <div class="glass-card p-4 p-md-5">
-        <h1 class="h4 fw-bold mb-1">PulseFlow Platform Installer</h1>
-        <p class="text-muted small mb-4">Configure database credentials in <code>.env</code>, migrate MySQL schema, and create the Super Admin account.</p>
+<div class="container" style="max-width:780px;">
+    <div class="card card-outline card-primary">
+        <div class="card-header">
+            <h1 class="card-title"><i class="fas fa-cogs text-primary mr-1"></i>PulseFlow Platform Installer</h1>
+        </div>
+        <div class="card-body p-4">
+            <p class="text-muted small mb-4">Configure database credentials in <code>.env</code>, migrate MySQL schema, and create the Super Admin account.</p>
 
-        <div class="row g-2 mb-4">
-            <?php foreach ($requirements as $label => $ok): ?>
-                <div class="col-6 col-md-4">
-                    <div class="p-2 rounded border bg-white bg-opacity-75 d-flex justify-content-between align-items-center small">
-                        <span><?= Security::e($label) ?></span>
-                        <span class="badge <?= $ok ? 'text-bg-success' : 'text-bg-danger' ?>"><?= $ok ? 'OK' : 'Missing' ?></span>
+            <div class="row mb-3">
+                <?php foreach ($requirements as $label => $ok): ?>
+                    <div class="col-6 col-md-4 mb-2">
+                        <div class="pf-inset-card p-2 d-flex justify-content-between align-items-center small">
+                            <span><?= Security::e($label) ?></span>
+                            <span class="badge <?= $ok ? 'badge-success' : 'badge-danger' ?>"><?= $ok ? 'OK' : 'Missing' ?></span>
+                        </div>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+
+            <?php if ($error !== ''): ?>
+                <div class="alert alert-danger small"><?= Security::e($error) ?></div>
+            <?php endif; ?>
+            <?php if ($message !== ''): ?>
+                <div class="alert alert-success small">
+                    <?= Security::e($message) ?>
+                    <div class="mt-2 d-flex flex-wrap gap-2">
+                        <a href="../admin/" class="btn btn-sm btn-gradient-primary">Open Super Admin Portal</a>
+                        <a href="../manager/" class="btn btn-sm btn-outline-primary">Open Manager Portal</a>
                     </div>
                 </div>
-            <?php endforeach; ?>
+            <?php else: ?>
+                <form method="post" autocomplete="off">
+                    <input type="hidden" name="_csrf" value="<?= Security::e($csrf) ?>">
+                    <h2 class="h6 font-weight-bold mb-3">Database Configuration</h2>
+                    <div class="row mb-3">
+                        <div class="col-md-4 mb-2"><label class="small font-weight-bold">DB Host</label><input class="form-control form-control-sm" name="db_host" value="<?= Security::e($existingDb['host']) ?>" required></div>
+                        <div class="col-md-2 mb-2"><label class="small font-weight-bold">Port</label><input class="form-control form-control-sm" type="number" name="db_port" value="<?= (int) $existingDb['port'] ?>" required></div>
+                        <div class="col-md-6 mb-2"><label class="small font-weight-bold">App URL</label><input class="form-control form-control-sm" name="app_url" value="<?= Security::e(getPlatformBaseUrl()) ?>" required></div>
+                        <div class="col-md-4 mb-2"><label class="small font-weight-bold">Database Name</label><input class="form-control form-control-sm" name="db_name" value="<?= Security::e($existingDb['dbname']) ?>" required></div>
+                        <div class="col-md-4 mb-2"><label class="small font-weight-bold">DB Username</label><input class="form-control form-control-sm" name="db_user" value="<?= Security::e($existingDb['username']) ?>" required></div>
+                        <div class="col-md-4 mb-2"><label class="small font-weight-bold">DB Password</label><input class="form-control form-control-sm" type="password" name="db_pass" placeholder="<?= $existingDb['password'] !== '' ? '•••••••• (saved)' : '' ?>"></div>
+                    </div>
+                    <h2 class="h6 font-weight-bold mb-3">Super Admin Account</h2>
+                    <div class="row mb-4">
+                        <div class="col-md-6 mb-2"><label class="small font-weight-bold">Full Name</label><input class="form-control form-control-sm" name="admin_name" required></div>
+                        <div class="col-md-6 mb-2"><label class="small font-weight-bold">Mobile Number</label><input class="form-control form-control-sm" name="admin_mobile" placeholder="10-15 digits" required></div>
+                        <div class="col-md-6 mb-2"><label class="small font-weight-bold">Email</label><input class="form-control form-control-sm" type="email" name="admin_email" required></div>
+                        <div class="col-md-6 mb-2"><label class="small font-weight-bold">Password (min 8 chars)</label><input class="form-control form-control-sm" type="password" name="admin_pass" minlength="8" required></div>
+                    </div>
+                    <button class="btn btn-gradient-primary btn-block py-2" type="submit">Run Migration &amp; Complete Setup</button>
+                </form>
+            <?php endif; ?>
         </div>
-
-        <?php if ($error !== ''): ?>
-            <div class="alert alert-danger small"><?= Security::e($error) ?></div>
-        <?php endif; ?>
-        <?php if ($message !== ''): ?>
-            <div class="alert alert-success small">
-                <?= Security::e($message) ?>
-                <div class="mt-2 d-flex gap-2">
-                    <a href="../admin/" class="btn btn-sm btn-primary">Open Super Admin Portal</a>
-                    <a href="../manager/" class="btn btn-sm btn-outline-primary">Open Manager Portal</a>
-                </div>
-            </div>
-        <?php else: ?>
-            <form method="post" autocomplete="off">
-                <input type="hidden" name="_csrf" value="<?= Security::e($csrf) ?>">
-                <h2 class="h6 fw-semibold mb-3">Database Configuration</h2>
-                <div class="row g-3 mb-4">
-                    <div class="col-md-4"><label class="form-label small fw-semibold">DB Host</label><input class="form-control" name="db_host" value="<?= Security::e($existingDb['host']) ?>" required></div>
-                    <div class="col-md-2"><label class="form-label small fw-semibold">Port</label><input class="form-control" type="number" name="db_port" value="<?= (int) $existingDb['port'] ?>" required></div>
-                    <div class="col-md-6"><label class="form-label small fw-semibold">App URL</label><input class="form-control" name="app_url" value="<?= Security::e(getPlatformBaseUrl()) ?>" required></div>
-                    <div class="col-md-4"><label class="form-label small fw-semibold">Database Name</label><input class="form-control" name="db_name" value="<?= Security::e($existingDb['dbname']) ?>" required></div>
-                    <div class="col-md-4"><label class="form-label small fw-semibold">DB Username</label><input class="form-control" name="db_user" value="<?= Security::e($existingDb['username']) ?>" required></div>
-                    <div class="col-md-4"><label class="form-label small fw-semibold">DB Password</label><input class="form-control" type="password" name="db_pass" placeholder="<?= $existingDb['password'] !== '' ? '•••••••• (saved)' : '' ?>"></div>
-                </div>
-                <h2 class="h6 fw-semibold mb-3">Super Admin Account</h2>
-                <div class="row g-3 mb-4">
-                    <div class="col-md-6"><label class="form-label small fw-semibold">Full Name</label><input class="form-control" name="admin_name" required></div>
-                    <div class="col-md-6"><label class="form-label small fw-semibold">Mobile Number</label><input class="form-control" name="admin_mobile" placeholder="10-15 digits" required></div>
-                    <div class="col-md-6"><label class="form-label small fw-semibold">Email</label><input class="form-control" type="email" name="admin_email" required></div>
-                    <div class="col-md-6"><label class="form-label small fw-semibold">Password (min 8 chars)</label><input class="form-control" type="password" name="admin_pass" minlength="8" required></div>
-                </div>
-                <button class="btn btn-primary w-100" type="submit">Run Migration &amp; Complete Setup</button>
-            </form>
-        <?php endif; ?>
     </div>
 </div>
+<script src="https://code.jquery.com/jquery-3.7.1.min.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/admin-lte@3.2/dist/js/adminlte.min.js" crossorigin="anonymous"></script>
 </body>
 </html>

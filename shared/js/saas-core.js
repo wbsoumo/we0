@@ -30,26 +30,27 @@ window.PulseFlow = (function ($) {
 
     function toast(msg, type) {
         const iconMap = {
-            error: 'bi-exclamation-octagon-fill text-danger',
-            warning: 'bi-exclamation-triangle-fill text-warning',
-            success: 'bi-check-circle-fill text-success'
+            error: 'fas fa-exclamation-circle text-danger',
+            warning: 'fas fa-exclamation-triangle text-warning',
+            success: 'fas fa-check-circle text-success'
         };
         const icon = iconMap[type] || iconMap.success;
         const id = 'pf_t_' + Date.now() + '_' + Math.floor(Math.random() * 999);
         const $wrap = $('#toastContainer');
-        $wrap.append(
-            `<div id="${id}" class="toast pf-toast bg-white text-dark border" role="alert">
-                <div class="d-flex align-items-center px-3 py-2 gap-2">
-                    <i class="bi ${icon} fs-6"></i>
-                    <div class="toast-body p-0 small fw-medium flex-grow-1">${esc(msg)}</div>
-                    <button type="button" class="btn-close btn-sm ms-2" data-bs-dismiss="toast"></button>
+        const $el = $(`
+            <div id="${id}" class="toast pf-toast bg-white text-dark border" role="alert" data-delay="3400">
+                <div class="d-flex align-items-center px-3 py-2">
+                    <i class="${icon} mr-2"></i>
+                    <div class="toast-body p-0 small font-weight-bold flex-fill">${esc(msg)}</div>
+                    <button type="button" class="close ml-2" data-dismiss="toast" aria-label="Close" style="font-size:1.1rem;line-height:1;">
+                        <span aria-hidden="true">&times;</span>
+                    </button>
                 </div>
-            </div>`
-        );
-        const el = document.getElementById(id);
-        const t = new bootstrap.Toast(el, { delay: 3400 });
-        el.addEventListener('hidden.bs.toast', () => el.remove());
-        t.show();
+            </div>
+        `);
+        $wrap.append($el);
+        $el.on('hidden.bs.toast', () => $el.remove());
+        $el.toast('show');
     }
 
     function confirmDialog(opts) {
@@ -57,22 +58,22 @@ window.PulseFlow = (function ($) {
         const dfd = $.Deferred();
         if (!$('#pfGlobalConfirmModal').length) {
             $('body').append(`
-                <div class="modal fade" id="pfGlobalConfirmModal" tabindex="-1">
-                    <div class="modal-dialog modal-dialog-centered modal-sm">
+                <div class="modal fade" id="pfGlobalConfirmModal" tabindex="-1" role="dialog">
+                    <div class="modal-dialog modal-dialog-centered modal-sm" role="document">
                         <form class="modal-content" id="pfConfirmForm">
                             <div class="modal-header py-2">
-                                <h6 class="modal-title fw-bold mb-0" id="pfConfirmTitle">Confirm</h6>
-                                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                <h6 class="modal-title font-weight-bold mb-0" id="pfConfirmTitle">Confirm</h6>
+                                <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
                             </div>
                             <div class="modal-body">
                                 <p class="small text-secondary mb-2" id="pfConfirmMsg"></p>
                                 <div id="pfConfirmInputWrap" class="d-none">
-                                    <label class="form-label small fw-semibold mb-1" id="pfConfirmInputLabel">Note</label>
+                                    <label class="small font-weight-bold mb-1" id="pfConfirmInputLabel">Note</label>
                                     <input type="text" class="form-control form-control-sm" id="pfConfirmInput">
                                 </div>
                             </div>
                             <div class="modal-footer py-2">
-                                <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal" id="pfConfirmCancelBtn">Cancel</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" data-dismiss="modal" id="pfConfirmCancelBtn">Cancel</button>
                                 <button type="submit" class="btn btn-sm btn-gradient-primary" id="pfConfirmOkBtn">Confirm</button>
                             </div>
                         </form>
@@ -81,8 +82,7 @@ window.PulseFlow = (function ($) {
             `);
         }
 
-        const modalEl = document.getElementById('pfGlobalConfirmModal');
-        const bsModal = bootstrap.Modal.getOrCreateInstance(modalEl);
+        const $modal = $('#pfGlobalConfirmModal');
         $('#pfConfirmTitle').text(cfg.title || 'Confirm Action');
         $('#pfConfirmMsg').text(cfg.message || 'Proceed with this action?');
 
@@ -110,17 +110,17 @@ window.PulseFlow = (function ($) {
                 return;
             }
             resolved = true;
-            bsModal.hide();
+            $modal.modal('hide');
             dfd.resolve(val);
         });
 
-        $(modalEl).off('hidden.bs.modal.pfconfirm').on('hidden.bs.modal.pfconfirm', function () {
+        $modal.off('hidden.bs.modal.pfconfirm').on('hidden.bs.modal.pfconfirm', function () {
             if (!resolved) {
                 dfd.reject();
             }
         });
 
-        bsModal.show();
+        $modal.modal('show');
         if (showInput) {
             setTimeout(() => document.getElementById('pfConfirmInput')?.focus(), 180);
         }
@@ -196,7 +196,7 @@ window.PulseFlow = (function ($) {
         (docs || []).forEach(d => { docMap[d.field_key] = d; });
 
         if (!fields || fields.length === 0) {
-            return '<div class="text-muted small">No custom fields configured.</div>';
+            return '<div class="col-12 text-muted small">No custom fields configured.</div>';
         }
 
         return fields.map(f => {
@@ -204,24 +204,24 @@ window.PulseFlow = (function ($) {
             if (f.field_type === 'file') {
                 const d = docMap[key];
                 if (!d) {
-                    return `<div class="col-md-6"><div class="pf-inset-card p-2 small"><div class="text-muted">${esc(f.label)}</div><div>Not uploaded</div></div></div>`;
+                    return `<div class="col-md-6 mb-2"><div class="pf-inset-card p-2 small"><div class="text-muted">${esc(f.label)}</div><div>Not uploaded</div></div></div>`;
                 }
                 const url = `${docUrlBase}/${d.id}`;
-                return `<div class="col-md-6">
+                return `<div class="col-md-6 mb-2">
                     <div class="pf-inset-card p-2 small d-flex justify-content-between align-items-center">
-                        <div>
+                        <div class="min-width-0 mr-2">
                             <div class="text-muted">${esc(f.label)}</div>
-                            <div class="fw-semibold text-truncate" style="max-width:170px;">${esc(d.original_name)}</div>
+                            <div class="font-weight-bold text-truncate">${esc(d.original_name)}</div>
                         </div>
-                        <a href="${esc(url)}" target="_blank" rel="noopener" class="btn btn-xs btn-outline-primary">View</a>
+                        <a href="${esc(url)}" target="_blank" rel="noopener" class="btn btn-xs btn-outline-primary flex-shrink-0">View</a>
                     </div>
                 </div>`;
             }
             const val = values && values[key] !== undefined && values[key] !== '' ? values[key] : '-';
-            return `<div class="col-md-6">
+            return `<div class="col-md-6 mb-2">
                 <div class="pf-inset-card p-2 small">
                     <div class="text-muted">${esc(f.label)}</div>
-                    <div class="fw-semibold text-break">${esc(val)}</div>
+                    <div class="font-weight-bold text-break">${esc(val)}</div>
                 </div>
             </div>`;
         }).join('');

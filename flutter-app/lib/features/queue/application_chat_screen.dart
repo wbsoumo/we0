@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/app_feedback.dart';
 import '../../core/widgets/glass_card.dart';
@@ -49,7 +50,7 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
 
   void _startChatPoll() {
     _pollTimer?.cancel();
-    if (!widget.store.previewMode && _inForeground) {
+    if (_inForeground) {
       _pollTimer = Timer.periodic(
         const Duration(seconds: 3),
         (_) => _refresh(),
@@ -423,8 +424,6 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
                             );
                           }
                           final mine = m.isAgent;
-                          final baseDocUrl = widget.store.apiClient.baseUrl
-                              .replaceAll(RegExp(r'/+$'), '');
                           final token = widget.store.apiClient.bearerToken;
                           final isImageAtt =
                               m.documentId != null &&
@@ -486,15 +485,16 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
                                   ),
                                   if (m.documentId != null) ...[
                                     const SizedBox(height: 6),
-                                    if (isImageAtt && !widget.store.previewMode)
+                                    if (isImageAtt)
                                       ClipRRect(
                                         borderRadius: BorderRadius.circular(10),
                                         child: Image.network(
-                                          '$baseDocUrl/documents/${m.documentId}',
+                                          '${ApiClient.baseUrl}/documents/${m.documentId}',
                                           headers: token != null
                                               ? {
                                                   'Authorization':
                                                       'Bearer $token',
+                                                  'X-Auth-Token': token,
                                                 }
                                               : null,
                                           height: 140,

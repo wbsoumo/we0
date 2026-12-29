@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/app_feedback.dart';
 import '../../core/widgets/glass_card.dart';
@@ -384,7 +385,6 @@ class _DraftPreviewPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final token = store.apiClient.bearerToken;
-    final cleanBase = store.apiClient.baseUrl.replaceAll(RegExp(r'/+$'), '');
 
     return GlassCard(
       child: Column(
@@ -477,7 +477,7 @@ class _DraftPreviewPanel extends StatelessWidget {
                 separatorBuilder: (_, _) => const SizedBox(width: 10),
                 itemBuilder: (_, idx) {
                   final d = draft.documents[idx];
-                  final docUrl = '$cleanBase/documents/${d.id}';
+                  final docUrl = '${ApiClient.baseUrl}/documents/${d.id}';
                   return Container(
                     width: 112,
                     padding: const EdgeInsets.all(6),
@@ -491,14 +491,15 @@ class _DraftPreviewPanel extends StatelessWidget {
                       children: [
                         Expanded(
                           child:
-                              (!store.previewMode &&
-                                  token != null &&
-                                  d.mimeType.startsWith('image/'))
+                              (token != null && d.mimeType.startsWith('image/'))
                               ? ClipRRect(
                                   borderRadius: BorderRadius.circular(8),
                                   child: Image.network(
                                     docUrl,
-                                    headers: {'Authorization': 'Bearer $token'},
+                                    headers: {
+                                      'Authorization': 'Bearer $token',
+                                      'X-Auth-Token': token,
+                                    },
                                     fit: BoxFit.cover,
                                     width: double.infinity,
                                     errorBuilder: (_, _, _) => const Icon(
