@@ -104,6 +104,7 @@ $(function () {
             device_type: 'web'
         }).done(res => {
             PF.setCsrf(res.csrf_token);
+            PF.toast('Signed in to Super Admin Control Plane.', 'success', 'Welcome Back');
             checkAuth(true);
         }).fail(xhr => {
             PF.toast(xhr.responseJSON?.message || 'Sign in failed.', 'error');
@@ -172,7 +173,10 @@ $(function () {
         }
     }
 
-    $('#refreshAllBtn').on('click', loadAll);
+    $('#refreshAllBtn').on('click', function () {
+        loadAll();
+        PF.toast('Workspace data refreshed.', 'info', 'Synced');
+    });
 
     function loadManagersCache() {
         PF.api('GET', 'users', { role: 'backend_manager' }).done(res => {
@@ -2743,7 +2747,10 @@ $(function () {
         repFilters.status = $(this).val() || '';
         loadReports();
     });
-    $('#btnRefreshReport').on('click', loadReports);
+    $('#btnRefreshReport').on('click', function () {
+        loadReports();
+        PF.toast('Report data refreshed.', 'info', 'Updated');
+    });
 
     $('#btnOpenReportFilters').on('click', function () {
         populateReportCampaignFilter();
@@ -2796,6 +2803,7 @@ $(function () {
         repFilters.campaign_id = $('#repFilterCampaignId').val() || '';
         reportFiltersModal.hide();
         loadReports();
+        PF.toast('Analytics filters applied.', 'success', 'Filters Updated');
     });
 
     $('#btnResetReportFilters').on('click', function () {
@@ -2808,6 +2816,7 @@ $(function () {
         $('#repQuickStatusFilter').val('');
         reportFiltersModal.hide();
         loadReports();
+        PF.toast('All report filters reset.', 'info', 'Filters Cleared');
     });
 
     function renderColumnsModalCheckboxes() {
@@ -2872,6 +2881,7 @@ $(function () {
             reportColumnsModal.hide();
             renderReportsView();
         }
+        PF.toast('Report parameters updated.', 'success', 'Columns Saved');
     });
 
     async function downloadBackendReport(format, scope) {
@@ -2884,7 +2894,7 @@ $(function () {
             cols = Array.from(selectedReportColumns[currentReportType]);
         }
 
-        PF.toast(`Preparing ${format.toUpperCase()} download...`);
+        PF.toast(`Preparing ${format.toUpperCase()} download...`, 'info', 'Exporting');
         try {
             const resp = await fetch(`${basePath}/api/v1/reports/export`, {
                 method: 'POST',
@@ -2922,6 +2932,7 @@ $(function () {
             a.click();
             document.body.removeChild(a);
             setTimeout(() => URL.revokeObjectURL(url), 1500);
+            PF.toast(`Downloaded ${filename}`, 'success', 'Export Complete');
         } catch (err) {
             PF.toast('Network error while generating file.', 'error');
         }

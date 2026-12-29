@@ -69,6 +69,7 @@ $(function () {
             device_type: 'web'
         }).done(res => {
             PF.setCsrf(res.csrf_token);
+            PF.toast('Signed in to Manager Desk.', 'success', 'Welcome Back');
             checkAuth(true);
         }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Sign in failed.', 'error'));
     });
@@ -120,7 +121,10 @@ $(function () {
         if (currentTab === 'workspace' && activeAppId > 0) refreshWorkspace();
     }
 
-    $('#refreshBtn').on('click', loadAll);
+    $('#refreshBtn').on('click', function () {
+        loadAll();
+        PF.toast('Manager workspace refreshed.', 'info', 'Synced');
+    });
 
     function sendHeartbeat(explicitAvailability) {
         const status = explicitAvailability || $('#managerAvailabilitySelect').val() || 'online';

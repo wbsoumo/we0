@@ -77,24 +77,34 @@ window.PulseFlow = (function ($) {
         setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
-    function toast(msg, type) {
-        const iconMap = {
-            error: 'fas fa-exclamation-circle text-danger',
-            warning: 'fas fa-exclamation-triangle text-warning',
-            success: 'fas fa-check-circle text-success'
+    function toast(msg, type, title) {
+        const tone = ['error', 'warning', 'info', 'success'].includes(type) ? type : 'success';
+        const cfgMap = {
+            success: { icon: 'fas fa-check', title: 'Success', cls: 'pf-toast-success', titleCls: 'text-success' },
+            error:   { icon: 'fas fa-times', title: 'Action Failed', cls: 'pf-toast-error', titleCls: 'text-danger' },
+            warning: { icon: 'fas fa-exclamation', title: 'Attention', cls: 'pf-toast-warning', titleCls: 'text-warning' },
+            info:    { icon: 'fas fa-bell', title: 'Notification', cls: 'pf-toast-info', titleCls: 'text-primary' }
         };
-        const icon = iconMap[type] || iconMap.success;
+        const cfg = cfgMap[tone];
+        const heading = title ? String(title) : cfg.title;
         const id = 'pf_t_' + Date.now() + '_' + Math.floor(Math.random() * 999);
         const $wrap = $('#toastContainer');
+        if ($wrap.children('.pf-toast').length >= 5) {
+            $wrap.children('.pf-toast').first().remove();
+        }
         const $el = $(`
-            <div id="${id}" class="toast pf-toast bg-white text-dark border" role="alert" data-delay="3400">
-                <div class="d-flex align-items-center px-3 py-2">
-                    <i class="${icon} mr-2"></i>
-                    <div class="toast-body p-0 small font-weight-bold flex-fill">${esc(msg)}</div>
-                    <button type="button" class="close ml-2" data-dismiss="toast" aria-label="Close" style="font-size:1.1rem;line-height:1;">
+            <div id="${id}" class="toast pf-toast ${cfg.cls}" role="alert" data-delay="3600">
+                <div class="d-flex align-items-start px-3 py-2" style="gap:0.72rem;">
+                    <span class="pf-toast-icon mt-1"><i class="${cfg.icon}"></i></span>
+                    <div class="toast-body p-0 flex-fill min-width-0">
+                        <div class="font-weight-bold small ${cfg.titleCls}" style="line-height:1.25;">${esc(heading)}</div>
+                        <div class="small text-dark mt-1" style="line-height:1.35;word-break:break-word;">${esc(msg)}</div>
+                    </div>
+                    <button type="button" class="close ml-1 mt-0" data-dismiss="toast" aria-label="Close" style="font-size:1.15rem;line-height:1;">
                         <span aria-hidden="true">&times;</span>
                     </button>
                 </div>
+                <div class="pf-toast-bar"></div>
             </div>
         `);
         $wrap.append($el);
@@ -111,7 +121,10 @@ window.PulseFlow = (function ($) {
                     <div class="modal-dialog modal-dialog-centered modal-sm" role="document">
                         <form class="modal-content" id="pfConfirmForm">
                             <div class="modal-header py-2">
-                                <h6 class="modal-title font-weight-bold mb-0" id="pfConfirmTitle">Confirm</h6>
+                                <div class="d-flex align-items-center" style="gap:0.55rem;">
+                                    <span id="pfConfirmToneIcon" class="pf-toast-icon" style="width:28px;height:28px;font-size:0.8rem;background:#4f46e5;"><i class="fas fa-question"></i></span>
+                                    <h6 class="modal-title font-weight-bold mb-0" id="pfConfirmTitle">Confirm</h6>
+                                </div>
                                 <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
                             </div>
                             <div class="modal-body">
@@ -134,6 +147,14 @@ window.PulseFlow = (function ($) {
         const $modal = $('#pfGlobalConfirmModal');
         $('#pfConfirmTitle').text(cfg.title || 'Confirm Action');
         $('#pfConfirmMsg').text(cfg.message || 'Proceed with this action?');
+
+        const iconMap = {
+            danger:  { bg: '#e11d48', cls: 'fas fa-exclamation-triangle' },
+            emerald: { bg: '#059669', cls: 'fas fa-check' },
+            primary: { bg: '#4f46e5', cls: 'fas fa-question' }
+        };
+        const ic = iconMap[cfg.tone] || iconMap.primary;
+        $('#pfConfirmToneIcon').css('background', ic.bg).html(`<i class="${ic.cls}"></i>`);
 
         const showInput = Boolean(cfg.showInput);
         $('#pfConfirmInputWrap').toggleClass('d-none', !showInput);
@@ -175,6 +196,37 @@ window.PulseFlow = (function ($) {
         }
         return dfd.promise();
     }
+
+    // Tactile click micro-feedback + automatic form submit busy spinner
+    $(document).on('click', '.btn', function () {
+        const $btn = $(this);
+        $btn.addClass('pf-btn-clicked');
+        setTimeout(() => $btn.removeClass('pf-btn-clicked'), 160);
+    });
+
+    $(document).on('submit', 'form', function () {
+        const $form = $(this);
+        const $btn = $form.find('button[type="submit"]:visible').first();
+        if (!$btn.length || $btn.data('pfBusy')) return;
+        const origHtml = $btn.html();
+        const origDisabled = $btn.prop('disabled');
+        $btn.data('pfBusy', true)
+            .prop('disabled', true)
+            .html(`<i class="fas fa-spinner fa-spin"></i><span>Processing...</span>`);
+
+        const restore = () => {
+            if (!$btn.data('pfBusy')) return;
+            $btn.data('pfBusy', false).prop('disabled', origDisabled).html(origHtml);
+        };
+        setTimeout(() => {
+            if ($.active > 0) {
+                $(document).one('ajaxStop.pfsubmit', restore);
+                setTimeout(restore, 10000);
+            } else {
+                setTimeout(restore, 180);
+            }
+        }, 40);
+    });
 
     function avatar(name, role) {
         const clean = String(name || 'User').trim();
