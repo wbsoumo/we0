@@ -254,7 +254,21 @@ function runDatabaseMigrations(PDO $pdo): array
         $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['009_notification_media']);
     }
 
-    return ['executed_statements' => $totalExecuted, 'version' => '009_notification_media'];
+    // Migration 010: Admin Sent Notification Dispatches Log
+    $check010 = $pdo->prepare('SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1');
+    $check010->execute(['010_notification_dispatches']);
+    if ($check010->fetchColumn() === false) {
+        $m10File = __DIR__ . '/migrations/010_notification_dispatches.sql';
+        if (is_file($m10File)) {
+            $m10Sql = file_get_contents($m10File);
+            if ($m10Sql !== false) {
+                $totalExecuted += executeSqlStatements($pdo, $m10Sql);
+            }
+        }
+        $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['010_notification_dispatches']);
+    }
+
+    return ['executed_statements' => $totalExecuted, 'version' => '010_notification_dispatches'];
 }
 
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {

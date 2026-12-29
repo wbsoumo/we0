@@ -691,14 +691,20 @@ if ($basePath === '.' || $basePath === '/') {
                             </div>
                             <div class="card card-outline card-info flex-fill mb-0">
                                 <div class="card-header">
-                                    <h2 class="card-title d-flex align-items-center"><img src="<?= Security::e($basePath) ?>/assets/img/icon-fcm-push.png" alt="Notifications" width="20" height="20" class="mr-2">Recent Notifications</h2>
+                                    <h2 class="card-title d-flex align-items-center"><img src="<?= Security::e($basePath) ?>/assets/img/icon-fcm-push.png" alt="Notifications" width="20" height="20" class="mr-2">Sent &amp; Recent Notifications</h2>
                                     <div class="card-tools">
+                                        <input type="search" class="form-control form-control-sm" id="notifSearchInput" placeholder="Search title, message, target..." style="width:190px;">
+                                        <select class="custom-select custom-select-sm" id="notifHistoryScope" style="width:auto;">
+                                            <option value="sent">Sent History</option>
+                                            <option value="all">All (Sent + Inbox)</option>
+                                            <option value="inbox">Inbox Alerts</option>
+                                        </select>
                                         <button class="btn btn-sm btn-outline-primary" id="processOutboxBtn"><i class="fas fa-paper-plane"></i><span>Process FCM Outbox</span></button>
                                         <button class="btn btn-sm btn-outline-secondary" id="markNotifsReadBtn">Mark All Read</button>
                                     </div>
                                 </div>
                                 <div class="card-body p-0">
-                                    <ul class="list-group list-group-flush small" id="notificationsList" style="max-height:360px;overflow-y:auto;"></ul>
+                                    <ul class="list-group list-group-flush small" id="notificationsList" style="max-height:420px;overflow-y:auto;"></ul>
                                 </div>
                             </div>
                         </div>
@@ -1310,6 +1316,25 @@ if ($basePath === '.' || $basePath === '/') {
             </div>
             <div class="modal-footer py-2">
                 <button type="button" class="btn btn-sm btn-secondary" data-dismiss="modal">Close Preview</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Blocking Notification Sending Status Modal (Prevents Double-Send) -->
+<div class="modal fade" id="notifSendingModal" tabindex="-1" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-sm modal-dialog-centered" role="document">
+        <div class="modal-content text-center">
+            <div class="modal-body p-4">
+                <div id="notifSendingIconWrap" class="mb-3">
+                    <div class="spinner-border text-primary" role="status" style="width:2.6rem;height:2.6rem;"></div>
+                </div>
+                <h6 class="font-weight-bold mb-1" id="notifSendingTitle">Preparing for Sending...</h6>
+                <p class="small text-muted mb-3" id="notifSendingDetail">Preparing recipients and notification payload. Please wait...</p>
+                <div class="progress mb-3 d-none" id="notifSendingProgressWrap" style="height:6px;">
+                    <div class="progress-bar progress-bar-striped progress-bar-animated bg-primary" style="width:100%;"></div>
+                </div>
+                <button type="button" class="btn btn-sm btn-gradient-primary btn-block d-none" id="notifSendingDoneBtn" data-dismiss="modal">Done</button>
             </div>
         </div>
     </div>

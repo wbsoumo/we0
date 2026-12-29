@@ -357,13 +357,23 @@ class NotificationEngine
         Security::auditLog($actorId, 'notification_group.deleted', 'notification_group', $groupId);
     }
 
-    public static function listForUser(array $user, int $limit = 50, int $offset = 0): array
+    public static function listForUser(array $user, int $limit = 50, int $offset = 0, ?string $search = null): array
     {
         $pdo = Database::pdo();
         $uid = (int) $user['id'];
         $role = (string) $user['role_slug'];
         $limit = max(1, min(200, $limit));
         $offset = max(0, $offset);
+
+        $whereExtra = '';
+        $params = [$uid, $uid, $uid, $role];
+        $cleanQ = trim((string) ($search ?? ''));
+        if ($cleanQ !== '') {
+            $like = '%' . $cleanQ . '%';
+            $whereExtra = ' AND (n.title LIKE ? OR n.body LIKE ? OR n.event_type LIKE ?)';
+            array_push($params, $like, $like, $like);
+        }
+        array_push($params, $limit, $offset);
 
         $stmt = $pdo->prepare(
             'SELECT n.id, n.user_id, n.role_target, n.event_type, n.title, n.body,
@@ -375,12 +385,67 @@ class NotificationEngine
                     END AS is_read
              FROM notifications n
              LEFT JOIN notification_reads nr ON nr.notification_id = n.id AND nr.user_id = ?
-             WHERE n.user_id = ? OR n.role_target = ?
+             WHERE (n.user_id = ? OR n.role_target = ?)' . $whereExtra . '
              ORDER BY n.created_at DESC, n.id DESC
              LIMIT ? OFFSET ?'
         );
-        $stmt->execute([$uid, $uid, $uid, $role, $limit, $offset]);
+        $stmt->execute($params);
         return $stmt->fetchAll();
+    }
+
+    public static function recordDispatch(array $data): int
+    {
+        $pdo = Database::pdo();
+        $ins = $pdo->prepare(
+            'INSERT INTO notification_dispatches
+             (sent_by, target_mode, target_summary, alert_style, title, body, deep_link, icon_url, image_url, recipient_count, queued_devices, fcm_sent_count)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        );
+        $ins->execute([
+            !empty($data['sent_by']) ? (int) $data['sent_by'] : null,
+            mb_substr((string) ($data['target_mode'] ?? 'users'), 0, 40, 'UTF-8'),
+            mb_substr((string) ($data['target_summary'] ?? ''), 0, 160, 'UTF-8'),
+            mb_substr((string) ($data['alert_style'] ?? 'standard'), 0, 30, 'UTF-8'),
+            mb_substr((string) ($data['title'] ?? ''), 0, 160, 'UTF-8'),
+            mb_substr((string) ($data['body'] ?? ''), 0, 500, 'UTF-8'),
+            !empty($data['deep_link']) ? (string) $data['deep_link'] : null,
+            !empty($data['icon_url']) ? (string) $data['icon_url'] : null,
+            !empty($data['image_url']) ? (string) $data['image_url'] : null,
+            max(0, (int) ($data['recipient_count'] ?? 0)),
+            max(0, (int) ($data['queued_devices'] ?? 0)),
+            max(0, (int) ($data['fcm_sent_count'] ?? 0)),
+        ]);
+        return (int) $pdo->lastInsertId();
+    }
+
+    public static function listDispatches(?string $search = null, int $limit = 100): array
+    {
+        $pdo = Database::pdo();
+        $limit = max(1, min(300, $limit));
+        $where = ' WHERE 1=1';
+        $params = [];
+        $cleanQ = trim((string) ($search ?? ''));
+        if ($cleanQ !== '') {
+            $like = '%' . $cleanQ . '%';
+            $where .= ' AND (nd.title LIKE ? OR nd.body LIKE ? OR nd.target_summary LIKE ? OR COALESCE(u.full_name, "") LIKE ?)';
+            array_push($params, $like, $like, $like, $like);
+        }
+        $params[] = $limit;
+        $stmt = $pdo->prepare(
+            'SELECT nd.*, u.full_name AS sender_name
+             FROM notification_dispatches nd
+             LEFT JOIN users u ON u.id = nd.sent_by'
+            . $where . ' ORDER BY nd.id DESC LIMIT ?'
+        );
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll();
+        foreach ($rows as &$r) {
+            $r['id'] = (int) $r['id'];
+            $r['recipient_count'] = (int) $r['recipient_count'];
+            $r['queued_devices'] = (int) $r['queued_devices'];
+            $r['fcm_sent_count'] = (int) $r['fcm_sent_count'];
+        }
+        return $rows;
     }
 
     private static bool $shutdownRegistered = false;

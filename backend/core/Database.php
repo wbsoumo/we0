@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 class Database
 {
-    private const CURRENT_MIGRATION = '009_notification_media';
+    private const CURRENT_MIGRATION = '010_notification_dispatches';
     private static ?PDO $pdo = null;
     private static bool $schemaChecked = false;
 

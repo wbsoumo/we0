@@ -47,6 +47,9 @@ $(function () {
     let uploadedNotifIconUrl = '';
     let uploadedNotifBannerUrl = '';
     let pendingNotifUploads = 0;
+    let isSendingNotif = false;
+    let lastNotifRes = { notifications: [], dispatches: [] };
+    const notifSendingModal = makeModal('#notifSendingModal');
 
     function checkAuth(forceFetch = false) {
         if (!forceFetch && $('meta[name="pf-has-session"]').attr('content') !== '1') {
@@ -1950,25 +1953,88 @@ $(function () {
         }
         loadCustomGroups();
 
-        PF.api('GET', 'notifications').done(res => {
-            $('#notificationsList').html((res.notifications || []).map(n => `
-                <li class="list-group-item d-flex justify-content-between align-items-start gap-2 ${n.is_read ? '' : 'bg-light'}">
-                    ${n.icon_url ? `<img src="${PF.esc(n.icon_url)}" alt="Icon" width="34" height="34" class="rounded border flex-shrink-0" style="object-fit:cover;">` : ''}
-                    <div class="min-width-0 flex-fill">
-                        <div class="fw-semibold">${PF.esc(n.title)}</div>
-                        <div class="text-muted">${PF.esc(n.body)}</div>
-                        ${n.image_url ? `<img src="${PF.esc(n.image_url)}" alt="Banner" class="img-fluid rounded border mt-2" style="max-height:95px;">` : ''}
-                    </div>
-                    <small class="text-muted flex-shrink-0">${PF.esc(n.created_at)}</small>
-                </li>`).join('') || '<li class="list-group-item text-center text-muted py-3">No notifications.</li>');
+        PF.api('GET', 'notifications', { search: ($('#notifSearchInput').val() || '').trim() }).done(res => {
+            lastNotifRes = {
+                notifications: res.notifications || [],
+                dispatches: res.dispatches || []
+            };
+            renderNotificationsFeed();
         });
     }
 
+    function renderNotificationsFeed() {
+        const q = ($('#notifSearchInput').val() || '').trim().toLowerCase();
+        const scope = $('#notifHistoryScope').val() || 'sent';
+        const dispatches = (lastNotifRes.dispatches || []).map(d => ({
+            kind: 'sent',
+            title: d.title,
+            body: d.body,
+            icon_url: d.icon_url,
+            image_url: d.image_url,
+            created_at: d.created_at,
+            meta: `${d.target_summary || d.target_mode} • ${d.recipient_count} user(s) • ${d.queued_devices} FCM device(s)${d.sender_name ? ' • By ' + d.sender_name : ''}`,
+            is_read: true
+        }));
+        const inbox = (lastNotifRes.notifications || []).map(n => ({
+            kind: 'inbox',
+            title: n.title,
+            body: n.body,
+            icon_url: n.icon_url,
+            image_url: n.image_url,
+            created_at: n.created_at,
+            meta: `Inbox • ${n.event_type || 'system'}`,
+            is_read: Boolean(n.is_read)
+        }));
+
+        let items = [];
+        if (scope === 'sent') items = dispatches;
+        else if (scope === 'inbox') items = inbox;
+        else items = [...dispatches, ...inbox].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+
+        if (q) {
+            items = items.filter(it =>
+                (it.title || '').toLowerCase().includes(q) ||
+                (it.body || '').toLowerCase().includes(q) ||
+                (it.meta || '').toLowerCase().includes(q)
+            );
+        }
+
+        $('#notificationsList').html(items.map(it => `
+            <li class="list-group-item d-flex justify-content-between align-items-start gap-2 ${it.is_read ? '' : 'bg-light'}">
+                ${it.icon_url ? `<img src="${PF.esc(it.icon_url)}" alt="Icon" width="36" height="36" class="rounded border flex-shrink-0" style="object-fit:cover;">` : ''}
+                <div class="min-width-0 flex-fill">
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <span class="badge ${it.kind === 'sent' ? 'pf-pill-indigo' : 'pf-pill-sky'} badge-status">${it.kind === 'sent' ? 'Sent' : 'Inbox'}</span>
+                        <span class="fw-semibold">${PF.esc(it.title)}</span>
+                    </div>
+                    <div class="text-muted mt-1">${PF.esc(it.body)}</div>
+                    <div class="text-muted mt-1" style="font-size:0.72rem;">${PF.esc(it.meta)}</div>
+                    ${it.image_url ? `<img src="${PF.esc(it.image_url)}" alt="Banner" class="img-fluid rounded border mt-2" style="max-height:95px;">` : ''}
+                </div>
+                <small class="text-muted flex-shrink-0">${PF.esc(it.created_at)}</small>
+            </li>`).join('') || '<li class="list-group-item text-center text-muted py-4">No matching notifications found.</li>');
+    }
+
+    let notifSearchDebounce = null;
+    $('#notifSearchInput').on('input', function () {
+        renderNotificationsFeed();
+        clearTimeout(notifSearchDebounce);
+        notifSearchDebounce = setTimeout(() => {
+            PF.api('GET', 'notifications', { search: ($('#notifSearchInput').val() || '').trim() }).done(res => {
+                lastNotifRes = { notifications: res.notifications || [], dispatches: res.dispatches || [] };
+                renderNotificationsFeed();
+            });
+        }, 280);
+    });
+    $('#notifHistoryScope').on('change', renderNotificationsFeed);
+
     function syncNotifUploadSendState() {
-        const busy = pendingNotifUploads > 0;
+        const busy = pendingNotifUploads > 0 || isSendingNotif;
         const $btn = $('#sendNotifBtn');
         $btn.prop('disabled', busy);
-        if (busy) {
+        if (isSendingNotif) {
+            $btn.html('<i class="fas fa-spinner fa-spin"></i><span>Sending...</span>');
+        } else if (pendingNotifUploads > 0) {
             $btn.html('<i class="fas fa-spinner fa-spin"></i><span>Uploading image... Please wait</span>');
         } else {
             $btn.html('<i class="fas fa-paper-plane"></i><span>Send Notification</span>');
@@ -2072,10 +2138,14 @@ $(function () {
 
     $('#broadcastForm').on('submit', function (e) {
         e.preventDefault();
+        if (isSendingNotif) {
+            return;
+        }
         if (pendingNotifUploads > 0) {
             PF.toast('Please wait until image upload finishes before sending.', 'warning');
             return;
         }
+
         const payload = buildTargetPayload();
         const linkSel = $('#notifDeepLink').val();
         const campId = payload.mode === 'campaign_segment' ? payload.campaign_id : ($('#notifCampSelect').val() ? Number($('#notifCampSelect').val()) : null);
@@ -2090,14 +2160,50 @@ $(function () {
             : linkSel;
         payload.dispatch_now = $('#notifDispatchNow').is(':checked');
 
+        if (!payload.title || !payload.body) {
+            PF.toast('Title and message are required.', 'warning');
+            return;
+        }
+
+        isSendingNotif = true;
+        syncNotifUploadSendState();
+
+        $('#notifSendingIconWrap').html('<div class="spinner-border text-primary" role="status" style="width:2.6rem;height:2.6rem;"></div>');
+        $('#notifSendingTitle').text('Preparing for Sending...');
+        $('#notifSendingDetail').text('Validating recipients and preparing notification message...');
+        $('#notifSendingProgressWrap').removeClass('d-none');
+        $('#notifSendingDoneBtn').addClass('d-none');
+        notifSendingModal.show();
+
+        setTimeout(() => {
+            if (isSendingNotif) {
+                $('#notifSendingTitle').text('Sending Notification...');
+                $('#notifSendingDetail').text('Saving to inbox & dispatching FCM push messages. Do not close this window.');
+            }
+        }, 350);
+
         PF.api('POST', 'notifications/send-targeted', payload).done(res => {
             $('#broadcastTitle').val('');
             $('#broadcastBody').val('');
             $('#btnRemoveNotifIcon').trigger('click');
             $('#btnRemoveNotifBanner').trigger('click');
-            PF.toast(res.message || `Notification sent to ${res.notified_users || 0} user(s).`);
+            $('#notifSendingProgressWrap').addClass('d-none');
+            $('#notifSendingIconWrap').html('<i class="fas fa-check-circle text-success" style="font-size:2.8rem;"></i>');
+            $('#notifSendingTitle').text('Notification Sent Successfully!');
+            $('#notifSendingDetail').text(res.message || `Sent to ${res.notified_users || 0} user(s) (${res.queued_devices || 0} FCM device(s)).`);
+            $('#notifSendingDoneBtn').removeClass('d-none');
+            $('#notifHistoryScope').val('sent');
             loadNotifications();
-        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to dispatch notification.', 'error'));
+        }).fail(xhr => {
+            $('#notifSendingProgressWrap').addClass('d-none');
+            $('#notifSendingIconWrap').html('<i class="fas fa-exclamation-circle text-danger" style="font-size:2.8rem;"></i>');
+            $('#notifSendingTitle').text('Failed to Send');
+            $('#notifSendingDetail').text(xhr.responseJSON?.message || 'Unable to dispatch notification. Please retry.');
+            $('#notifSendingDoneBtn').removeClass('d-none');
+        }).always(() => {
+            isSendingNotif = false;
+            syncNotifUploadSendState();
+        });
     });
 
     $('#markNotifsReadBtn').on('click', () => {

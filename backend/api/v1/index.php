@@ -791,7 +791,14 @@ try {
             Security::closeSessionIfOpen();
             $limit = max(10, min(200, (int) ($_GET['limit'] ?? 50)));
             $page = max(1, (int) ($_GET['page'] ?? 1));
-            Response::success(['notifications' => NotificationEngine::listForUser($user, $limit, ($page - 1) * $limit)]);
+            $search = isset($_GET['search']) ? trim((string) $_GET['search']) : null;
+            $payload = [
+                'notifications' => NotificationEngine::listForUser($user, $limit, ($page - 1) * $limit, $search),
+            ];
+            if ($user['role_slug'] === 'super_admin') {
+                $payload['dispatches'] = NotificationEngine::listDispatches($search, 100);
+            }
+            Response::success($payload);
         }
         if ($method === 'POST' && ($segments[1] ?? '') === 'read-all') {
             $user = Security::requireAuth();
@@ -833,6 +840,17 @@ try {
                 $iconUrl !== '' ? $iconUrl : null,
                 $imageUrl !== '' ? $imageUrl : null
             );
+            NotificationEngine::recordDispatch([
+                'sent_by'        => (int) $admin['id'],
+                'target_mode'    => 'role',
+                'target_summary' => 'Role: ' . $targetRole,
+                'alert_style'    => 'standard',
+                'title'          => $title,
+                'body'           => $body,
+                'deep_link'      => 'pulseflow://notifications',
+                'icon_url'       => $iconUrl !== '' ? $iconUrl : null,
+                'image_url'      => $imageUrl !== '' ? $imageUrl : null,
+            ]);
             Security::auditLog((int) $admin['id'], 'notification.broadcast', 'role', null, ['role' => $targetRole]);
             Response::success([], 'Notification dispatched.');
         }
@@ -883,13 +901,38 @@ try {
                 $imageUrl !== '' ? $imageUrl : null
             );
             $outbox = !empty($in['dispatch_now']) ? NotificationEngine::processOutbox(100) : null;
+            $targetSummary = trim((string) ($in['target_summary'] ?? ''));
+            if ($targetSummary === '') {
+                $targetSummary = match ((string) ($in['mode'] ?? 'users')) {
+                    'role' => 'Role: ' . (string) ($in['role_target'] ?? 'field_agent'),
+                    'group' => 'Custom List #' . (int) ($in['group_id'] ?? 0),
+                    'campaign_segment' => 'Campaign #' . (int) ($in['campaign_id'] ?? 0) . ' (' . (string) ($in['segment'] ?? '') . ')',
+                    default => $res['notified_users'] . ' Selected User(s)',
+                };
+            }
+            $dispatchId = NotificationEngine::recordDispatch([
+                'sent_by'         => (int) $admin['id'],
+                'target_mode'     => (string) ($in['mode'] ?? 'users'),
+                'target_summary'  => $targetSummary,
+                'alert_style'     => (string) ($in['alert_style'] ?? 'standard'),
+                'title'           => $title,
+                'body'            => $body,
+                'deep_link'       => $deepLink,
+                'icon_url'        => $iconUrl !== '' ? $iconUrl : null,
+                'image_url'       => $imageUrl !== '' ? $imageUrl : null,
+                'recipient_count' => $res['notified_users'],
+                'queued_devices'  => $res['queued_devices'],
+                'fcm_sent_count'  => (int) ($outbox['sent'] ?? 0),
+            ]);
             Security::auditLog((int) $admin['id'], 'notification.targeted_send', 'notification', $campId, [
+                'dispatch_id'    => $dispatchId,
                 'mode'           => (string) ($in['mode'] ?? 'users'),
                 'segment'        => $in['segment'] ?? null,
                 'notified_users' => $res['notified_users'],
                 'queued_devices' => $res['queued_devices'],
             ]);
             Response::success([
+                'dispatch_id'    => $dispatchId,
                 'notified_users' => $res['notified_users'],
                 'queued_devices' => $res['queued_devices'],
                 'outbox'         => $outbox,
