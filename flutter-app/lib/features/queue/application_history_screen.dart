@@ -26,11 +26,16 @@ class _ApplicationHistoryScreenState extends State<ApplicationHistoryScreen> {
     final apps = widget.store.applications;
     final statuses = [
       'All',
+      'Draft',
       'Queued',
+      'Assigned',
       'Processing',
-      'Verification Pending',
+      'OTP Required',
+      'Documents Required',
+      'Pending Admin Review',
       'Approved',
       'Rejected',
+      'On Hold',
     ];
     final filtered = apps.where((a) {
       final matchesStatus = _statusFilter == 'All' || a.status == _statusFilter;

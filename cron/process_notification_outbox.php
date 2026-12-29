@@ -12,7 +12,20 @@ require_once dirname(__DIR__) . '/backend/core/Security.php';
 require_once dirname(__DIR__) . '/backend/engines/NotificationEngine.php';
 
 try {
-    $result = NotificationEngine::processOutbox(100);
+    if (!is_dir(STORAGE_LOGS_DIR)) {
+        @mkdir(STORAGE_LOGS_DIR, 0750, true);
+    }
+    $lockFp = @fopen(STORAGE_LOGS_DIR . '/.cron_outbox.lock', 'c');
+    if ($lockFp !== false && !@flock($lockFp, LOCK_EX | LOCK_NB)) {
+        @fclose($lockFp);
+        echo "Skipped: previous outbox cron still running.\n";
+        exit(0);
+    }
+    $result = NotificationEngine::processOutbox(250);
+    if ($lockFp !== false) {
+        @flock($lockFp, LOCK_UN);
+        @fclose($lockFp);
+    }
     echo sprintf(
         "Outbox processed=%d sent=%d retried=%d failed=%d\n",
         $result['processed'],

@@ -17,6 +17,19 @@ $(function () {
     let cachedManagers = [];
     let cachedAgents = [];
     let cachedCampaigns = [];
+    let cachedAppsPage = [];
+    let cachedWithdrawals = [];
+    let appsPage = 1;
+    const appsPageSize = 50;
+
+    window.addEventListener('pf:unauthorized', () => {
+        if (pollTimer) clearTimeout(pollTimer);
+        if ($('#portalShell').is(':visible')) {
+            $('#portalShell').addClass('d-none');
+            $('#authGate').removeClass('d-none');
+            PF.toast('Session expired. Please sign in again.', 'warning');
+        }
+    });
 
     const makeModal = (sel) => ({
         show: () => $(sel).modal('show'),
@@ -744,9 +757,15 @@ $(function () {
     function loadApplications() {
         PF.api('GET', 'applications', {
             search: $('#appSearchInput').val().trim(),
-            status: $('#appStatusFilter').val()
+            status: $('#appStatusFilter').val(),
+            page: appsPage,
+            limit: appsPageSize
         }).done(res => {
             const apps = res.applications || [];
+            cachedAppsPage = apps;
+            $('#appsPageInfo').text(`Page ${appsPage} (${apps.length} rows)`);
+            $('#appsPrevBtn').prop('disabled', appsPage <= 1);
+            $('#appsNextBtn').prop('disabled', apps.length < appsPageSize);
             $('#applicationsTableBody').html(apps.map(a => `
                 <tr>
                     <td class="mono font-weight-bold">${PF.esc(a.app_uid)}</td>
@@ -776,8 +795,18 @@ $(function () {
         });
     }
 
-    $('#appSearchInput').on('input', loadApplications);
-    $('#appStatusFilter').on('change', loadApplications);
+    $('#appSearchInput').on('input', () => { appsPage = 1; loadApplications(); });
+    $('#appStatusFilter').on('change', () => { appsPage = 1; loadApplications(); });
+    $('#appsPrevBtn').on('click', () => { if (appsPage > 1) { appsPage--; loadApplications(); } });
+    $('#appsNextBtn').on('click', () => { appsPage++; loadApplications(); });
+    $('#exportAppsCsvBtn').on('click', () => {
+        if (!cachedAppsPage.length) { PF.toast('No applications to export.', 'warning'); return; }
+        PF.exportCsv(
+            `pulseflow-applications-p${appsPage}.csv`,
+            ['App ID', 'Campaign', 'Customer', 'Mobile', 'Agent', 'Manager', 'Commission', 'Status', 'Created At'],
+            cachedAppsPage.map(a => [a.app_uid, a.campaign_title, a.customer_name, a.customer_mobile, a.agent_name, a.manager_name || '', a.commission_snapshot, a.status, a.created_at])
+        );
+    });
 
     function renderAdminAppWorkspace(a) {
         activeAppId = Number(a.id);
@@ -973,18 +1002,31 @@ $(function () {
         const creditBalance = creditAttr !== '0';
         const initialNote = $('#admWsDecisionNote').val().trim();
 
-        const runDecision = (finalNote) => {
+        const runDecision = (finalNote, reverseCredit = false) => {
             PF.api('POST', `applications/${activeAppId}/decision`, {
                 decision,
                 note: finalNote,
-                credit_balance: decision === 'Approved' ? creditBalance : false
+                credit_balance: decision === 'Approved' ? creditBalance : false,
+                reverse_credit: reverseCredit
             }).done(res => {
                 $('#admWsDecisionNote').val('');
                 PF.toast(`Application marked ${decision}${decision === 'Approved' && creditBalance ? ' & credited' : ''}.`);
                 if (res.application) renderAdminAppWorkspace(res.application);
                 loadDashboard(true);
                 loadApplications();
-            }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Decision action failed.', 'error'));
+            }).fail(xhr => {
+                if (xhr.status === 409 && xhr.responseJSON?.requires_clawback) {
+                    const amt = PF.money(xhr.responseJSON.credited_amount || 0);
+                    PF.confirmDialog({
+                        title: 'Reverse Credited Commission?',
+                        message: `INR ${amt} commission is already credited. Confirm moving to ${decision} AND clawing back INR ${amt} from agent wallet?`,
+                        tone: 'danger',
+                        confirmText: 'Reverse & Update'
+                    }).done(() => runDecision(finalNote, true));
+                    return;
+                }
+                PF.toast(xhr.responseJSON?.message || 'Decision action failed.', 'error');
+            });
         };
 
         if (decision === 'Rejected') {
@@ -1164,6 +1206,15 @@ $(function () {
             const o = res.outbox || {};
             PF.toast(`Outbox: ${o.sent || 0} sent, ${o.retried || 0} retried, ${o.failed || 0} failed.`);
         }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to process outbox.', 'error'));
+    });
+
+    $('#exportWithdrawalsCsvBtn').on('click', function () {
+        if (!cachedWithdrawals.length) { PF.toast('No withdrawals to export.', 'warning'); return; }
+        PF.exportCsv(
+            'pulseflow-withdrawals.csv',
+            ['Request ID', 'Agent', 'Mobile', 'Method', 'Amount', 'Status', 'Reference', 'Requested At'],
+            cachedWithdrawals.map(w => [w.request_uid, w.agent_name, w.agent_mobile, w.payout_method, w.amount, w.status, w.payment_reference || '', w.created_at])
+        );
     });
 
     // ------------------------------------------------------------------
@@ -1571,7 +1622,8 @@ $(function () {
         });
 
         PF.api('GET', 'withdrawals').done(res => {
-            $('#withdrawalsTableBody').html((res.withdrawals || []).map(w => `
+            cachedWithdrawals = res.withdrawals || [];
+            $('#withdrawalsTableBody').html(cachedWithdrawals.map(w => `
                 <tr>
                     <td class="mono font-weight-bold">${PF.esc(w.request_uid)}</td>
                     <td>${PF.esc(w.agent_name)}</td>

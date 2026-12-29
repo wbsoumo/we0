@@ -141,13 +141,26 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
     );
     if (choice == null || !mounted) return;
     try {
+      const maxBytes = 5 * 1024 * 1024;
       if (choice == 'camera' || choice == 'gallery') {
         final img = await _picker.pickImage(
           source: choice == 'camera' ? ImageSource.camera : ImageSource.gallery,
-          imageQuality: 80,
-          maxWidth: 1600,
+          imageQuality: 72,
+          maxWidth: 1280,
+          maxHeight: 1280,
         );
         if (img != null && mounted) {
+          final bytes = await File(img.path).length();
+          if (bytes > maxBytes) {
+            if (mounted) {
+              AppToast.show(
+                context,
+                'Image exceeds 5 MB limit (${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB).',
+                isError: true,
+              );
+            }
+            return;
+          }
           setState(() {
             _pendingFilePath = img.path;
             _pendingFileName = img.name;
@@ -161,6 +174,17 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
         final path = res?['path']?.toString();
         final name = res?['name']?.toString();
         if (path != null && path.isNotEmpty && mounted) {
+          final bytes = await File(path).length();
+          if (bytes > maxBytes) {
+            if (mounted) {
+              AppToast.show(
+                context,
+                'Document exceeds 5 MB limit (${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB).',
+                isError: true,
+              );
+            }
+            return;
+          }
           setState(() {
             _pendingFilePath = path;
             _pendingFileName = (name != null && name.isNotEmpty)

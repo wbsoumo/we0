@@ -6,6 +6,7 @@ import '../../core/widgets/glass_card.dart';
 import '../../data/models/application_record.dart';
 import '../../data/models/campaign.dart';
 import '../../state/agent_store.dart';
+import '../campaigns/dynamic_registration_screen.dart';
 import 'application_chat_screen.dart';
 import 'application_history_screen.dart';
 import 'provider_otp_dialog.dart';
@@ -179,6 +180,43 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
     }
   }
 
+  Future<void> _confirmDeleteDraft(ApplicationRecord draft) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Draft Lead?'),
+        content: Text(
+          'Remove saved draft for ${draft.customerName} (${draft.appUid})?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    try {
+      await widget.store.deleteDraftApplication(draft.id);
+      if (!mounted) return;
+      setState(() => _selectedDraftId = null);
+      AppToast.show(context, 'Draft deleted', isSuccess: true);
+    } catch (e) {
+      if (mounted) {
+        AppToast.show(
+          context,
+          e.toString().replaceFirst('Exception: ', ''),
+          isError: true,
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final active = widget.store.queuedAndActiveApplications;
@@ -305,6 +343,33 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
               draft: selectedDraft,
               loading: _launchingDraft,
               onSendToQueue: () => _sendDraftToQueue(selectedDraft),
+              onEdit: () {
+                final camp = widget.store.campaigns
+                    .cast<Campaign?>()
+                    .firstWhere(
+                      (c) => c?.id == selectedDraft.campaignId,
+                      orElse: () => null,
+                    );
+                if (camp == null) {
+                  AppToast.show(
+                    context,
+                    'Campaign not currently loaded to edit.',
+                    isError: true,
+                  );
+                  return;
+                }
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => DynamicRegistrationScreen(
+                      store: widget.store,
+                      campaign: camp,
+                      editingDraft: selectedDraft,
+                      onViewQueue: () {},
+                    ),
+                  ),
+                );
+              },
+              onDelete: () => _confirmDeleteDraft(selectedDraft),
               onClear: () => setState(() => _selectedDraftId = null),
             ),
           ],
@@ -372,6 +437,8 @@ class _DraftPreviewPanel extends StatelessWidget {
   final ApplicationRecord draft;
   final bool loading;
   final VoidCallback onSendToQueue;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
   final VoidCallback onClear;
 
   const _DraftPreviewPanel({
@@ -379,6 +446,8 @@ class _DraftPreviewPanel extends StatelessWidget {
     required this.draft,
     required this.loading,
     required this.onSendToQueue,
+    required this.onEdit,
+    required this.onDelete,
     required this.onClear,
   });
 
@@ -537,6 +606,29 @@ class _DraftPreviewPanel extends StatelessWidget {
             icon: Icons.send_rounded,
             loading: loading,
             onPressed: onSendToQueue,
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: loading ? null : onEdit,
+                  icon: const Icon(Icons.edit_rounded, size: 17),
+                  label: const Text('Edit Draft'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: loading ? null : onDelete,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.rose,
+                  ),
+                  icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                  label: const Text('Delete'),
+                ),
+              ),
+            ],
           ),
         ],
       ),

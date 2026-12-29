@@ -84,16 +84,29 @@ class NotificationEngine
         }
     }
 
-    public static function listForUser(array $user, int $limit = 50): array
+    public static function listForUser(array $user, int $limit = 50, int $offset = 0): array
     {
         $pdo = Database::pdo();
+        $uid = (int) $user['id'];
+        $role = (string) $user['role_slug'];
+        $limit = max(1, min(200, $limit));
+        $offset = max(0, $offset);
+
         $stmt = $pdo->prepare(
-            'SELECT * FROM notifications
-             WHERE user_id = ? OR role_target = ?
-             ORDER BY created_at DESC, id DESC
-             LIMIT ?'
+            'SELECT n.id, n.user_id, n.role_target, n.event_type, n.title, n.body,
+                    n.entity_type, n.entity_id, n.deep_link, n.push_sent, n.created_at,
+                    CASE
+                        WHEN n.user_id = ? THEN n.is_read
+                        WHEN nr.id IS NOT NULL THEN 1
+                        ELSE 0
+                    END AS is_read
+             FROM notifications n
+             LEFT JOIN notification_reads nr ON nr.notification_id = n.id AND nr.user_id = ?
+             WHERE n.user_id = ? OR n.role_target = ?
+             ORDER BY n.created_at DESC, n.id DESC
+             LIMIT ? OFFSET ?'
         );
-        $stmt->execute([(int) $user['id'], (string) $user['role_slug'], $limit]);
+        $stmt->execute([$uid, $uid, $uid, $role, $limit, $offset]);
         return $stmt->fetchAll();
     }
 
@@ -101,7 +114,7 @@ class NotificationEngine
 
     /**
      * Never blocks API transactions or causes client timeouts on slow FCM calls.
-     * Flushes after response finishes on PHP-FPM/LiteSpeed; otherwise cPanel cron handles retries.
+     * Flushes HTTP buffers first, then runs outbox only under a non-blocking lock.
      */
     private static function schedulePostResponseFlush(): void
     {
@@ -110,12 +123,15 @@ class NotificationEngine
         }
         self::$shutdownRegistered = true;
         register_shutdown_function(static function (): void {
+            while (ob_get_level() > 0) {
+                @ob_end_flush();
+            }
+            @flush();
             if (function_exists('fastcgi_finish_request')) {
                 @fastcgi_finish_request();
             } elseif (function_exists('litespeed_finish_request')) {
                 @litespeed_finish_request();
             } else {
-                // Avoid delaying response on servers without background flush; cron/process_notification_outbox.php delivers reliably.
                 return;
             }
             try {
@@ -129,80 +145,108 @@ class NotificationEngine
     public static function markAllRead(array $user): void
     {
         $pdo = Database::pdo();
-        $pdo->prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ? OR role_target = ?')
-            ->execute([(int) $user['id'], (string) $user['role_slug']]);
+        $uid = (int) $user['id'];
+        $role = (string) $user['role_slug'];
+
+        // Mark direct user notifications read
+        $pdo->prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ? AND is_read = 0')
+            ->execute([$uid]);
+
+        // Track role-wide broadcasts per-user without wiping unread state for other users
+        $pdo->prepare(
+            'INSERT IGNORE INTO notification_reads (notification_id, user_id)
+             SELECT n.id, ? FROM notifications n WHERE n.role_target = ?'
+        )->execute([$uid, $role]);
     }
 
     public static function processOutbox(int $batchLimit = 50): array
     {
-        $pdo = Database::pdo();
         $stats = ['processed' => 0, 'sent' => 0, 'retried' => 0, 'failed' => 0, 'skipped' => false];
 
-        $cfg = self::getFcmServiceAccount();
-        if ($cfg === null) {
+        if (!is_dir(STORAGE_LOGS_DIR)) {
+            @mkdir(STORAGE_LOGS_DIR, 0750, true);
+        }
+        $lockFp = @fopen(STORAGE_LOGS_DIR . '/.outbox_flush.lock', 'c');
+        if ($lockFp !== false && !@flock($lockFp, LOCK_EX | LOCK_NB)) {
+            @fclose($lockFp);
             $stats['skipped'] = true;
             return $stats;
         }
 
-        $accessToken = self::getGoogleAccessToken($cfg);
-        if ($accessToken === null) {
-            $stats['skipped'] = true;
-            return $stats;
-        }
+        try {
+            $pdo = Database::pdo();
 
-        $stmt = $pdo->prepare(
-            'SELECT * FROM notification_outbox
-             WHERE status = "pending" AND next_retry_at <= NOW() AND attempts < max_attempts
-             ORDER BY id ASC
-             LIMIT ?'
-        );
-        $stmt->execute([$batchLimit]);
-        $jobs = $stmt->fetchAll();
+            $cfg = self::getFcmServiceAccount();
+            if ($cfg === null) {
+                $stats['skipped'] = true;
+                return $stats;
+            }
 
-        foreach ($jobs as $job) {
-            $stats['processed']++;
-            $jobId = (int) $job['id'];
-            $attempts = (int) $job['attempts'] + 1;
-            $data = json_decode((string) ($job['data_json'] ?? '{}'), true) ?: [];
+            $accessToken = self::getGoogleAccessToken($cfg);
+            if ($accessToken === null) {
+                $stats['skipped'] = true;
+                return $stats;
+            }
 
-            $result = self::sendFcmV1(
-                $cfg['project_id'],
-                $accessToken,
-                (string) $job['fcm_token'],
-                (string) $job['title'],
-                (string) $job['body'],
-                $data
+            $stmt = $pdo->prepare(
+                'SELECT * FROM notification_outbox
+                 WHERE status = "pending" AND next_retry_at <= NOW() AND attempts < max_attempts
+                 ORDER BY id ASC
+                 LIMIT ?'
             );
+            $stmt->execute([$batchLimit]);
+            $jobs = $stmt->fetchAll();
 
-            if ($result['ok']) {
-                $pdo->prepare('UPDATE notification_outbox SET status = "sent", attempts = ?, sent_at = NOW(), last_error = NULL WHERE id = ?')
-                    ->execute([$attempts, $jobId]);
-                if (!empty($job['notification_id'])) {
-                    $pdo->prepare('UPDATE notifications SET push_sent = 1 WHERE id = ?')
-                        ->execute([(int) $job['notification_id']]);
-                }
-                $stats['sent']++;
-            } else {
-                $err = mb_substr((string) ($result['error'] ?? 'FCM error'), 0, 490, 'UTF-8');
-                $isPermanent = !empty($result['unregistered']) || $attempts >= (int) $job['max_attempts'];
-                if (!empty($result['unregistered']) && !empty($job['device_id'])) {
-                    $pdo->prepare('UPDATE user_devices SET is_active = 0 WHERE id = ?')->execute([(int) $job['device_id']]);
-                }
-                $backoffSec = min(3600, (int) (pow(2, $attempts) * 30));
-                $pdo->prepare(
-                    'UPDATE notification_outbox
-                     SET status = ?, attempts = ?, next_retry_at = DATE_ADD(NOW(), INTERVAL ? SECOND), last_error = ?
-                     WHERE id = ?'
-                )->execute([$isPermanent ? 'failed' : 'pending', $attempts, $backoffSec, $err, $jobId]);
-                if ($isPermanent) {
-                    $stats['failed']++;
+            foreach ($jobs as $job) {
+                $stats['processed']++;
+                $jobId = (int) $job['id'];
+                $attempts = (int) $job['attempts'] + 1;
+                $data = json_decode((string) ($job['data_json'] ?? '{}'), true) ?: [];
+
+                $result = self::sendFcmV1(
+                    $cfg['project_id'],
+                    $accessToken,
+                    (string) $job['fcm_token'],
+                    (string) $job['title'],
+                    (string) $job['body'],
+                    $data
+                );
+
+                if ($result['ok']) {
+                    $pdo->prepare('UPDATE notification_outbox SET status = "sent", attempts = ?, sent_at = NOW(), last_error = NULL WHERE id = ?')
+                        ->execute([$attempts, $jobId]);
+                    if (!empty($job['notification_id'])) {
+                        $pdo->prepare('UPDATE notifications SET push_sent = 1 WHERE id = ?')
+                            ->execute([(int) $job['notification_id']]);
+                    }
+                    $stats['sent']++;
                 } else {
-                    $stats['retried']++;
+                    $err = mb_substr((string) ($result['error'] ?? 'FCM error'), 0, 490, 'UTF-8');
+                    $isPermanent = !empty($result['unregistered']) || $attempts >= (int) $job['max_attempts'];
+                    if (!empty($result['unregistered']) && !empty($job['device_id'])) {
+                        $pdo->prepare('UPDATE user_devices SET is_active = 0 WHERE id = ?')->execute([(int) $job['device_id']]);
+                    }
+                    $backoffSec = min(3600, (int) (pow(2, $attempts) * 30));
+                    $pdo->prepare(
+                        'UPDATE notification_outbox
+                         SET status = ?, attempts = ?, next_retry_at = DATE_ADD(NOW(), INTERVAL ? SECOND), last_error = ?
+                         WHERE id = ?'
+                    )->execute([$isPermanent ? 'failed' : 'pending', $attempts, $backoffSec, $err, $jobId]);
+                    if ($isPermanent) {
+                        $stats['failed']++;
+                    } else {
+                        $stats['retried']++;
+                    }
                 }
             }
-        }
 
-        return $stats;
+            return $stats;
+        } finally {
+            if ($lockFp !== false) {
+                @flock($lockFp, LOCK_UN);
+                @fclose($lockFp);
+            }
+        }
     }
 
     private static function deriveDeepLink(?string $entityType, ?int $entityId): ?string
@@ -285,13 +329,12 @@ class NotificationEngine
             'deep_link' => $deepLink,
         ], static fn($v): bool => $v !== null), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
-        $ins = $pdo->prepare(
-            'INSERT INTO notification_outbox
-             (notification_id, user_id, device_id, fcm_token, title, body, deep_link, data_json, status, next_retry_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, "pending", NOW())'
-        );
+        $placeholders = [];
+        $values = [];
         foreach ($tokens as $t) {
-            $ins->execute([
+            $placeholders[] = '(?, ?, ?, ?, ?, ?, ?, ?, "pending", NOW())';
+            array_push(
+                $values,
                 $notifId,
                 $t['user_id'],
                 $t['device_id'],
@@ -299,8 +342,22 @@ class NotificationEngine
                 mb_substr($title, 0, 160, 'UTF-8'),
                 mb_substr($body, 0, 500, 'UTF-8'),
                 $deepLink,
-                $dataJson,
-            ]);
+                $dataJson
+            );
+            if (count($placeholders) >= 100) {
+                $sql = 'INSERT INTO notification_outbox
+                        (notification_id, user_id, device_id, fcm_token, title, body, deep_link, data_json, status, next_retry_at)
+                        VALUES ' . implode(', ', $placeholders);
+                $pdo->prepare($sql)->execute($values);
+                $placeholders = [];
+                $values = [];
+            }
+        }
+        if ($placeholders !== []) {
+            $sql = 'INSERT INTO notification_outbox
+                    (notification_id, user_id, device_id, fcm_token, title, body, deep_link, data_json, status, next_retry_at)
+                    VALUES ' . implode(', ', $placeholders);
+            $pdo->prepare($sql)->execute($values);
         }
     }
 

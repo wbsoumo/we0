@@ -20,6 +20,13 @@ class Security
         session_start();
     }
 
+    public static function closeSessionIfOpen(): void
+    {
+        if (PHP_SAPI !== 'cli' && session_status() === PHP_SESSION_ACTIVE) {
+            @session_write_close();
+        }
+    }
+
     public static function e(?string $val): string
     {
         return htmlspecialchars((string) $val, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -215,6 +222,14 @@ class Security
                window_expires_at = IF(window_expires_at <= NOW(), DATE_ADD(NOW(), INTERVAL ? SECOND), window_expires_at)'
         );
         $upsert->execute([$bucketKey, $windowSec, $windowSec]);
+
+        // Opportunistic cleanup of expired buckets (~2% of calls) so rate_limits never grows unboundedly
+        try {
+            if (random_int(1, 50) === 1) {
+                $pdo->exec('DELETE FROM rate_limits WHERE window_expires_at < DATE_SUB(NOW(), INTERVAL 1 HOUR) LIMIT 200');
+            }
+        } catch (Throwable) {
+        }
     }
 
     public static function encryptSecret(string $plaintext): string

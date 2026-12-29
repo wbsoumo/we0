@@ -14,12 +14,14 @@ class DynamicRegistrationScreen extends StatefulWidget {
   final AgentStore store;
   final Campaign campaign;
   final VoidCallback onViewQueue;
+  final ApplicationRecord? editingDraft;
 
   const DynamicRegistrationScreen({
     super.key,
     required this.store,
     required this.campaign,
     required this.onViewQueue,
+    this.editingDraft,
   });
 
   @override
@@ -28,6 +30,7 @@ class DynamicRegistrationScreen extends StatefulWidget {
 }
 
 class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
+  static const int _maxUploadBytes = 5 * 1024 * 1024;
   final _formKey = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
   final _mobileCtrl = TextEditingController();
@@ -36,6 +39,7 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
   final Map<String, TextEditingController> _controllers = {};
   final Map<String, String?> _dropdownValues = {};
   final Map<String, XFile> _pickedFiles = {};
+  final Set<String> _existingDocKeys = {};
   final ImagePicker _picker = ImagePicker();
 
   bool _submitting = false;
@@ -45,10 +49,24 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
   @override
   void initState() {
     super.initState();
+    final draft = widget.editingDraft;
+    if (draft != null) {
+      _nameCtrl.text = draft.customerName;
+      _mobileCtrl.text = draft.customerMobile;
+      _emailCtrl.text = draft.customerEmail ?? '';
+      for (final d in draft.documents) {
+        _existingDocKeys.add(d.fieldKey);
+      }
+    }
     for (final f in widget.campaign.fields) {
-      if (f.fieldType != CampaignFieldType.dropdown &&
-          f.fieldType != CampaignFieldType.file) {
-        _controllers[f.fieldKey] = TextEditingController();
+      if (f.fieldType == CampaignFieldType.dropdown) {
+        final raw = draft?.formData[f.fieldKey]?.toString();
+        _dropdownValues[f.fieldKey] =
+            (raw != null && f.options.contains(raw)) ? raw : null;
+      } else if (f.fieldType != CampaignFieldType.file) {
+        _controllers[f.fieldKey] = TextEditingController(
+          text: draft?.formData[f.fieldKey]?.toString() ?? '',
+        );
       }
     }
   }
@@ -68,10 +86,22 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
     try {
       final picked = await _picker.pickImage(
         source: source,
-        imageQuality: 80,
-        maxWidth: 1600,
+        imageQuality: 72,
+        maxWidth: 1280,
+        maxHeight: 1280,
       );
       if (picked != null && mounted) {
+        final bytes = await File(picked.path).length();
+        if (bytes > _maxUploadBytes) {
+          if (mounted) {
+            AppToast.show(
+              context,
+              'File exceeds 5 MB limit (${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB). Please pick a smaller image.',
+              isError: true,
+            );
+          }
+          return;
+        }
         setState(() => _pickedFiles[fieldKey] = picked);
       }
     } catch (e) {
@@ -101,7 +131,8 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
       for (final f in widget.campaign.fields) {
         if (f.fieldType == CampaignFieldType.file &&
             f.isRequired &&
-            !_pickedFiles.containsKey(f.fieldKey)) {
+            !_pickedFiles.containsKey(f.fieldKey) &&
+            !_existingDocKeys.contains(f.fieldKey)) {
           setState(() => _error = 'Please upload ${f.label}.');
           return;
         }
@@ -140,17 +171,34 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
         for (final entry in _pickedFiles.entries) entry.key: entry.value.path,
       };
 
-      final record = await widget.store.submitApplication(
-        campaign: widget.campaign,
-        customerName: _nameCtrl.text.trim(),
-        customerMobile: _mobileCtrl.text.trim(),
-        customerEmail: _emailCtrl.text.trim().isEmpty
-            ? null
-            : _emailCtrl.text.trim(),
-        formData: formData,
-        saveAsDraft: saveAsDraft,
-        filePaths: filePaths,
-      );
+      final ApplicationRecord record;
+      if (widget.editingDraft != null) {
+        final updated = await widget.store.updateDraftApplication(
+          appId: widget.editingDraft!.id,
+          customerName: _nameCtrl.text.trim(),
+          customerMobile: _mobileCtrl.text.trim(),
+          customerEmail: _emailCtrl.text.trim().isEmpty
+              ? null
+              : _emailCtrl.text.trim(),
+          formData: formData,
+          filePaths: filePaths,
+        );
+        record = saveAsDraft
+            ? updated
+            : await widget.store.launchDraftApplication(updated.id);
+      } else {
+        record = await widget.store.submitApplication(
+          campaign: widget.campaign,
+          customerName: _nameCtrl.text.trim(),
+          customerMobile: _mobileCtrl.text.trim(),
+          customerEmail: _emailCtrl.text.trim().isEmpty
+              ? null
+              : _emailCtrl.text.trim(),
+          formData: formData,
+          saveAsDraft: saveAsDraft,
+          filePaths: filePaths,
+        );
+      }
 
       if (mounted) {
         AppHaptics.success();

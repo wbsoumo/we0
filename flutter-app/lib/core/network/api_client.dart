@@ -71,6 +71,21 @@ class ApiClient {
             headers: _headers(),
             body: jsonEncode(body ?? const {}),
           )
+          .timeout(const Duration(seconds: 25));
+      return _parse(resp);
+    } on TimeoutException {
+      throw ApiException('Request timed out. Please try again.', 408);
+    } on SocketException {
+      throw ApiException('No internet connection. Check your network.', 503);
+    } on http.ClientException catch (e) {
+      throw ApiException('Network error: ${e.message}', 503);
+    }
+  }
+
+  Future<Map<String, dynamic>> delete(String path) async {
+    try {
+      final resp = await _client
+          .delete(_uri(path), headers: _headers())
           .timeout(const Duration(seconds: 18));
       return _parse(resp);
     } on TimeoutException {
@@ -87,9 +102,13 @@ class ApiClient {
     Map<String, String> fields,
     List<http.MultipartFile> files,
   ) async {
+    // Dedicated fresh HTTP client + Connection: close prevents stale keep-alive sockets
+    // on mobile networks / LiteSpeed from stalling large multipart lead uploads.
+    final uploadClient = http.Client();
     try {
       final req = http.MultipartRequest('POST', _uri(path));
       req.headers['Accept'] = 'application/json';
+      req.headers['Connection'] = 'close';
       if (bearerToken != null && bearerToken!.isNotEmpty) {
         req.headers['Authorization'] = 'Bearer $bearerToken';
         req.headers['X-Auth-Token'] = bearerToken!;
@@ -97,20 +116,22 @@ class ApiClient {
       req.fields.addAll(fields);
       req.files.addAll(files);
 
-      final streamed = await _client
-          .send(req)
-          .timeout(const Duration(seconds: 45));
-      final resp = await http.Response.fromStream(streamed);
+      final resp = await () async {
+        final streamed = await uploadClient.send(req);
+        return http.Response.fromStream(streamed);
+      }().timeout(const Duration(seconds: 120));
       return _parse(resp);
     } on TimeoutException {
       throw ApiException(
-        'Upload timed out. Check connection speed and retry.',
+        'Upload timed out after 120s. Please try smaller photos or a stronger signal.',
         408,
       );
     } on SocketException {
       throw ApiException('No internet connection during upload.', 503);
     } on http.ClientException catch (e) {
       throw ApiException('Upload network error: ${e.message}', 503);
+    } finally {
+      uploadClient.close();
     }
   }
 

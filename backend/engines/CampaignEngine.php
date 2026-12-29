@@ -40,8 +40,61 @@ class CampaignEngine
         $stmt->execute($params);
         $rows = $stmt->fetchAll();
 
+        $fieldsByCamp = [];
+        $mgrsByCamp = [];
+        if ($rows !== []) {
+            $campIds = array_map(static fn($r): int => (int) $r['id'], $rows);
+            $ph = implode(',', array_fill(0, count($campIds), '?'));
+
+            $fStmt = $pdo->prepare("SELECT * FROM campaign_fields WHERE campaign_id IN ({$ph}) ORDER BY sort_order ASC, id ASC");
+            $fStmt->execute($campIds);
+            foreach ($fStmt->fetchAll() as $fr) {
+                $cid = (int) $fr['campaign_id'];
+                $fieldsByCamp[$cid][] = [
+                    'id'               => (int) $fr['id'],
+                    'field_key'        => (string) $fr['field_key'],
+                    'label'            => (string) $fr['label'],
+                    'field_type'       => (string) $fr['field_type'],
+                    'is_required'      => (bool) $fr['is_required'],
+                    'options'          => json_decode((string) ($fr['options_json'] ?? '[]'), true) ?: [],
+                    'validation_rules' => json_decode((string) ($fr['validation_rules_json'] ?? '{}'), true) ?: [],
+                    'sort_order'       => (int) $fr['sort_order'],
+                ];
+            }
+
+            $mStmt = $pdo->prepare(
+                "SELECT cm.campaign_id, cm.manager_id, cm.can_process, cm.can_verify_otp,
+                        cm.can_view_leads, cm.can_view_customer, cm.can_view_docs, cm.can_chat,
+                        cm.can_request_otp, cm.can_mark_wrong_otp, cm.can_update_status, cm.can_complete,
+                        cm.can_push_admin_review, cm.can_direct_approve, cm.can_approve_with_credit,
+                        cm.can_reject, cm.can_hold,
+                        u.full_name, u.email, u.mobile
+                 FROM campaign_managers cm
+                 INNER JOIN users u ON u.id = cm.manager_id
+                 WHERE cm.campaign_id IN ({$ph})
+                 ORDER BY u.full_name ASC"
+            );
+            $mStmt->execute($campIds);
+            foreach ($mStmt->fetchAll() as $mr) {
+                $cid = (int) $mr['campaign_id'];
+                unset($mr['campaign_id']);
+                $mr['manager_id'] = (int) $mr['manager_id'];
+                foreach ([
+                    'can_process', 'can_verify_otp', 'can_view_leads', 'can_view_customer',
+                    'can_view_docs', 'can_chat', 'can_request_otp', 'can_mark_wrong_otp',
+                    'can_update_status', 'can_complete', 'can_push_admin_review',
+                    'can_direct_approve', 'can_approve_with_credit', 'can_reject', 'can_hold',
+                ] as $bCol) {
+                    $mr[$bCol] = !empty($mr[$bCol]);
+                }
+                $mgrsByCamp[$cid][] = $mr;
+            }
+        }
+
+        $nowTs = time();
         foreach ($rows as &$row) {
-            $row['id'] = (int) $row['id'];
+            $cid = (int) $row['id'];
+            $row['id'] = $cid;
             $row['visibility'] = (string) ($row['visibility'] ?? 'public');
             $row['allow_direct_public'] = !empty($row['allow_direct_public']);
             $row['commission_amount'] = (float) $row['commission_amount'];
@@ -55,9 +108,8 @@ class CampaignEngine
             $row['lock_ttl_seconds'] = (int) $row['lock_ttl_seconds'];
             $row['stages'] = json_decode((string) $row['stages_json'], true) ?: [];
             $row['settings'] = json_decode((string) ($row['settings_json'] ?? '{}'), true) ?: [];
-            $row['fields'] = FormEngine::getCampaignFields((int) $row['id']);
-            $row['assigned_managers'] = self::getCampaignManagers((int) $row['id']);
-            $nowTs = time();
+            $row['fields'] = $fieldsByCamp[$cid] ?? [];
+            $row['assigned_managers'] = $mgrsByCamp[$cid] ?? [];
             $startsOk = empty($row['starts_at']) || strtotime((string) $row['starts_at']) <= $nowTs;
             $endsOk = empty($row['ends_at']) || strtotime((string) $row['ends_at']) >= $nowTs;
             $row['is_live'] = ($row['status'] === 'published' && $startsOk && $endsOk);

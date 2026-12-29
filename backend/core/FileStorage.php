@@ -12,8 +12,15 @@ class FileStorage
 
     public static function storeUploadedDocument(array $file): array
     {
-        if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
-            throw new InvalidArgumentException('File upload failed with code ' . (int) ($file['error'] ?? -1));
+        $errCode = (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE);
+        if ($errCode !== UPLOAD_ERR_OK) {
+            $errMsg = match ($errCode) {
+                UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => 'Uploaded file exceeds server size limit.',
+                UPLOAD_ERR_PARTIAL => 'File upload was interrupted before finishing. Please retry.',
+                UPLOAD_ERR_NO_FILE => 'No file was uploaded.',
+                default => 'File upload failed with code ' . $errCode,
+            };
+            throw new InvalidArgumentException($errMsg);
         }
 
         $maxMb = max(1, min(20, (int) (env('MAX_UPLOAD_MB', '5') ?: 5)));
@@ -97,6 +104,7 @@ class FileStorage
 
     public static function streamDocument(array $doc): never
     {
+        Security::closeSessionIfOpen();
         $rel = ltrim((string) ($doc['stored_path'] ?? ''), '/');
         if ($rel === '' || str_contains($rel, '..')) {
             Response::error('Invalid document path.', 400);

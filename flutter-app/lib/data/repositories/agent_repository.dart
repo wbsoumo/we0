@@ -59,9 +59,12 @@ class AgentRepository {
     return apiClient.get('queue');
   }
 
-  Future<void> logout() async {
+  Future<void> logout({String? deviceUuid}) async {
     try {
-      await apiClient.post('auth/logout');
+      await apiClient.post('auth/logout', {
+        if (deviceUuid != null && deviceUuid.isNotEmpty)
+          'device_uuid': deviceUuid,
+      });
     } catch (_) {}
     apiClient.bearerToken = null;
   }
@@ -204,6 +207,53 @@ class AgentRepository {
     return ApplicationRecord.fromJson(
       (res['application'] as Map).cast<String, dynamic>(),
     );
+  }
+
+  Future<ApplicationRecord> updateDraftApplication({
+    required int appId,
+    required String customerName,
+    required String customerMobile,
+    String? customerEmail,
+    required Map<String, String> formData,
+    Map<String, String> filePaths = const {},
+  }) async {
+    if (filePaths.isNotEmpty) {
+      final fields = <String, String>{
+        'customer_name': customerName,
+        'customer_mobile': customerMobile,
+        if (customerEmail != null && customerEmail.isNotEmpty)
+          'customer_email': customerEmail,
+        'form_data': jsonEncode(formData),
+      };
+      final multipartFiles = <http.MultipartFile>[];
+      for (final entry in filePaths.entries) {
+        multipartFiles.add(
+          await http.MultipartFile.fromPath('doc_${entry.key}', entry.value),
+        );
+      }
+      final res = await apiClient.postMultipart(
+        'applications/$appId/draft',
+        fields,
+        multipartFiles,
+      );
+      return ApplicationRecord.fromJson(
+        (res['application'] as Map).cast<String, dynamic>(),
+      );
+    }
+
+    final res = await apiClient.post('applications/$appId/draft', {
+      'customer_name': customerName,
+      'customer_mobile': customerMobile,
+      'customer_email': customerEmail,
+      'form_data': formData,
+    });
+    return ApplicationRecord.fromJson(
+      (res['application'] as Map).cast<String, dynamic>(),
+    );
+  }
+
+  Future<void> deleteDraftApplication(int appId) async {
+    await apiClient.delete('applications/$appId');
   }
 
   Future<ApplicationRecord> confirmProviderOtp(int appId, String otp) async {

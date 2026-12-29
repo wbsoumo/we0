@@ -310,6 +310,7 @@ if ($basePath === '.' || $basePath === '/') {
                                     <option value="In Review">In Review</option>
                                     <option value="Completed">Completed</option>
                                 </select>
+                                <button type="button" class="btn btn-sm btn-outline-secondary ml-1" id="exportAppsCsvBtn"><i class="fas fa-download mr-1"></i>CSV</button>
                             </div>
                         </div>
                         <div class="card-body p-0">
@@ -318,6 +319,13 @@ if ($basePath === '.' || $basePath === '/') {
                                     <thead><tr><th>App ID</th><th>Campaign</th><th>Customer</th><th>Agent</th><th>Manager</th><th>Commission</th><th>Status</th><th class="text-right">Action</th></tr></thead>
                                     <tbody id="applicationsTableBody"></tbody>
                                 </table>
+                            </div>
+                        </div>
+                        <div class="card-footer py-2 d-flex justify-content-between align-items-center bg-white">
+                            <span class="small text-muted" id="appsPageInfo">Page 1</span>
+                            <div class="btn-group btn-group-sm">
+                                <button type="button" class="btn btn-outline-secondary" id="appsPrevBtn">Prev</button>
+                                <button type="button" class="btn btn-outline-secondary" id="appsNextBtn">Next</button>
                             </div>
                         </div>
                     </div>
@@ -405,6 +413,9 @@ if ($basePath === '.' || $basePath === '/') {
                     <div class="card card-outline card-warning">
                         <div class="card-header">
                             <h2 class="card-title">Withdrawal Requests</h2>
+                            <div class="card-tools">
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="exportWithdrawalsCsvBtn"><i class="fas fa-download mr-1"></i>CSV</button>
+                            </div>
                         </div>
                         <div class="card-body p-0">
                             <div class="table-responsive">

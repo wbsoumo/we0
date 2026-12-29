@@ -101,7 +101,7 @@ class _TestAgentRepository extends AgentRepository {
   }
 
   @override
-  Future<void> logout() async {
+  Future<void> logout({String? deviceUuid}) async {
     apiClient.bearerToken = null;
   }
 

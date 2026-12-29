@@ -16,16 +16,65 @@ window.PulseFlow = (function ($) {
         }
     }
 
-    function api(method, endpoint, data) {
+    function api(method, endpoint, data, _retried) {
+        const cleanEp = endpoint.replace(/^\/+/, '');
         const isFormData = typeof FormData !== 'undefined' && data instanceof FormData;
-        return $.ajax({
-            url: apiBase + '/' + endpoint.replace(/^\/+/, ''),
+        const dfd = $.Deferred();
+
+        $.ajax({
+            url: apiBase + '/' + cleanEp,
             method: method,
             data: isFormData ? data : (method === 'GET' ? data : JSON.stringify(data || {})),
             contentType: isFormData ? false : (method === 'GET' ? undefined : 'application/json; charset=utf-8'),
             processData: !isFormData && method === 'GET',
             headers: { 'X-CSRF-Token': csrfToken }
+        }).done(function (res, textStatus, xhr) {
+            dfd.resolve(res, textStatus, xhr);
+        }).fail(function (xhr) {
+            const msg = String(xhr.responseJSON?.message || '');
+            if (xhr.status === 401 && cleanEp !== 'auth/login') {
+                window.dispatchEvent(new CustomEvent('pf:unauthorized', { detail: { endpoint: cleanEp } }));
+                dfd.reject(xhr);
+                return;
+            }
+            if (xhr.status === 403 && !_retried && msg.toLowerCase().includes('csrf') && cleanEp !== 'auth/login') {
+                $.ajax({ url: apiBase + '/auth/me', method: 'GET' })
+                    .done(meRes => {
+                        if (meRes && meRes.csrf_token) {
+                            setCsrf(meRes.csrf_token);
+                            api(method, cleanEp, data, true).done((r, t, x) => dfd.resolve(r, t, x)).fail(x2 => dfd.reject(x2));
+                        } else {
+                            dfd.reject(xhr);
+                        }
+                    })
+                    .fail(() => {
+                        window.dispatchEvent(new CustomEvent('pf:unauthorized', { detail: { endpoint: cleanEp } }));
+                        dfd.reject(xhr);
+                    });
+                return;
+            }
+            dfd.reject(xhr);
         });
+
+        return dfd.promise();
+    }
+
+    function exportCsv(filename, headers, rows) {
+        const escapeCell = (v) => {
+            const s = String(v == null ? '' : v);
+            return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+        };
+        const csvLines = [headers.map(escapeCell).join(',')];
+        (rows || []).forEach(r => csvLines.push(r.map(escapeCell).join(',')));
+        const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
     function toast(msg, type) {
@@ -237,6 +286,7 @@ window.PulseFlow = (function ($) {
         esc,
         setCsrf,
         api,
+        exportCsv,
         toast,
         confirmDialog,
         avatar,

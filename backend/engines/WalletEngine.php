@@ -39,6 +39,21 @@ class WalletEngine
         ];
     }
 
+    public static function getNetApplicationCommission(PDO $pdo, int $appId): float
+    {
+        $stmt = $pdo->prepare(
+            'SELECT COALESCE(SUM(
+                CASE
+                    WHEN tx_type = "credit" AND category = "commission" THEN amount
+                    WHEN tx_type = "debit" AND category = "adjustment" THEN -amount
+                    ELSE 0
+                END
+             ), 0) FROM wallet_transactions WHERE application_id = ?'
+        );
+        $stmt->execute([$appId]);
+        return round(max(0.0, (float) $stmt->fetchColumn()), 2);
+    }
+
     public static function creditCommissionForApplication(PDO $pdo, array $app, int $adminId): void
     {
         $amount = (float) ($app['commission_snapshot'] ?? 0);
@@ -90,9 +105,53 @@ class WalletEngine
         );
     }
 
-    public static function listTransactions(?int $userId = null): array
+    public static function reverseCommissionForApplication(PDO $pdo, array $app, int $adminId, string $reason = ''): float
+    {
+        $appId = (int) $app['id'];
+        $agentId = (int) $app['agent_id'];
+        $walletId = AuthEngine::ensureWallet($pdo, $agentId);
+        $pdo->prepare('SELECT id FROM wallets WHERE id = ? FOR UPDATE')->execute([$walletId]);
+
+        $net = self::getNetApplicationCommission($pdo, $appId);
+        if ($net <= 0) {
+            return 0.0;
+        }
+
+        $refId = 'REV_' . strtoupper(bin2hex(random_bytes(6)));
+        $desc = 'Commission reversal for ' . $app['app_uid'] . ($reason !== '' ? (': ' . $reason) : '');
+        $ins = $pdo->prepare(
+            'INSERT INTO wallet_transactions
+             (wallet_id, user_id, application_id, tx_type, category, amount, reference_id, description, created_by)
+             VALUES (?, ?, ?, "debit", "adjustment", ?, ?, ?, ?)'
+        );
+        $ins->execute([
+            $walletId,
+            $agentId,
+            $appId,
+            $net,
+            $refId,
+            mb_substr($desc, 0, 250, 'UTF-8'),
+            $adminId,
+        ]);
+
+        NotificationEngine::notifyUser(
+            $agentId,
+            'commission_reversed',
+            'Commission Reversed: ' . number_format($net, 2),
+            'Reversed for ' . $app['app_uid'] . ($reason !== '' ? (' (' . $reason . ')') : ''),
+            'wallet',
+            $walletId,
+            'pulseflow://wallet'
+        );
+
+        return $net;
+    }
+
+    public static function listTransactions(?int $userId = null, int $limit = 200, int $offset = 0): array
     {
         $pdo = Database::pdo();
+        $limit = max(10, min(500, $limit));
+        $offset = max(0, $offset);
         $sql = 'SELECT wt.*, u.full_name AS user_name, u.mobile AS user_mobile, a.app_uid
                 FROM wallet_transactions wt
                 INNER JOIN users u ON u.id = wt.user_id
@@ -102,7 +161,9 @@ class WalletEngine
             $sql .= ' WHERE wt.user_id = ?';
             $params[] = $userId;
         }
-        $sql .= ' ORDER BY wt.created_at DESC, wt.id DESC LIMIT 200';
+        $sql .= ' ORDER BY wt.created_at DESC, wt.id DESC LIMIT ? OFFSET ?';
+        $params[] = $limit;
+        $params[] = $offset;
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
         $rows = $stmt->fetchAll();
@@ -211,9 +272,11 @@ class WalletEngine
         });
     }
 
-    public static function listWithdrawals(?int $userId = null): array
+    public static function listWithdrawals(?int $userId = null, int $limit = 200, int $offset = 0): array
     {
         $pdo = Database::pdo();
+        $limit = max(10, min(500, $limit));
+        $offset = max(0, $offset);
         $sql = 'SELECT wr.*, u.full_name AS agent_name, u.mobile AS agent_mobile, rev.full_name AS reviewer_name
                 FROM withdrawal_requests wr
                 INNER JOIN users u ON u.id = wr.user_id
@@ -223,7 +286,9 @@ class WalletEngine
             $sql .= ' WHERE wr.user_id = ?';
             $params[] = $userId;
         }
-        $sql .= ' ORDER BY wr.created_at DESC, wr.id DESC LIMIT 200';
+        $sql .= ' ORDER BY wr.created_at DESC, wr.id DESC LIMIT ? OFFSET ?';
+        $params[] = $limit;
+        $params[] = $offset;
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
         $rows = $stmt->fetchAll();
@@ -235,6 +300,47 @@ class WalletEngine
             $r['payout_details'] = json_decode((string) $r['payout_details_json'], true) ?: [];
         }
         return $rows;
+    }
+
+    public static function listPayoutProfiles(int $userId): array
+    {
+        $pdo = Database::pdo();
+        $stmt = $pdo->prepare('SELECT * FROM user_payout_profiles WHERE user_id = ? ORDER BY is_default DESC, id DESC LIMIT 20');
+        $stmt->execute([$userId]);
+        $rows = $stmt->fetchAll();
+        foreach ($rows as &$r) {
+            $r['id'] = (int) $r['id'];
+            $r['user_id'] = (int) $r['user_id'];
+            $r['is_default'] = !empty($r['is_default']);
+        }
+        return $rows;
+    }
+
+    public static function savePayoutProfile(int $userId, string $label, string $method, string $account, bool $isDefault = false): array
+    {
+        $cleanLabel = Validator::cleanString($label, 80);
+        $cleanMethod = Validator::cleanString($method ?: 'upi', 60);
+        $cleanAccount = Validator::cleanString($account, 255);
+        if ($cleanLabel === '' || $cleanAccount === '') {
+            Response::error('Profile label and account/UPI details are required.', 422);
+        }
+        return Database::transaction(function (PDO $pdo) use ($userId, $cleanLabel, $cleanMethod, $cleanAccount, $isDefault): array {
+            if ($isDefault) {
+                $pdo->prepare('UPDATE user_payout_profiles SET is_default = 0 WHERE user_id = ?')->execute([$userId]);
+            }
+            $ins = $pdo->prepare(
+                'INSERT INTO user_payout_profiles (user_id, label, payout_method, payout_account, is_default)
+                 VALUES (?, ?, ?, ?, ?)'
+            );
+            $ins->execute([$userId, $cleanLabel, $cleanMethod, $cleanAccount, $isDefault ? 1 : 0]);
+            $id = (int) $pdo->lastInsertId();
+            return ['id' => $id, 'label' => $cleanLabel, 'payout_method' => $cleanMethod, 'payout_account' => $cleanAccount, 'is_default' => $isDefault];
+        });
+    }
+
+    public static function deletePayoutProfile(int $userId, int $profileId): void
+    {
+        Database::pdo()->prepare('DELETE FROM user_payout_profiles WHERE id = ? AND user_id = ?')->execute([$profileId, $userId]);
     }
 
     public static function processWithdrawal(int $withdrawalId, int $adminId, string $action, string $paymentRef = '', string $note = ''): array

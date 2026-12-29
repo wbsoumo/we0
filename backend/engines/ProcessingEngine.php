@@ -102,7 +102,7 @@ class ProcessingEngine
     public static function listApplications(array $user, array $filters = []): array
     {
         $pdo = Database::pdo();
-        QueueEngine::releaseExpiredLocks($pdo);
+        QueueEngine::runThrottledMaintenance($pdo);
 
         $where = ' WHERE 1=1';
         $params = [];
@@ -138,6 +138,10 @@ class ProcessingEngine
             array_push($params, $like, $like, $like, $like);
         }
 
+        $limit = max(10, min(500, (int) ($filters['limit'] ?? 200)));
+        $page = max(1, (int) ($filters['page'] ?? 1));
+        $offset = ($page - 1) * $limit;
+
         $sql = 'SELECT a.id, a.app_uid, a.campaign_id, a.agent_id, a.assigned_manager_id,
                        a.customer_name, a.customer_mobile, a.customer_email, a.form_data_json, a.status,
                        a.queue_number, a.priority, a.lock_version, a.assigned_at,
@@ -151,13 +155,14 @@ class ProcessingEngine
                 INNER JOIN campaigns c ON c.id = a.campaign_id
                 INNER JOIN users ag ON ag.id = a.agent_id
                 LEFT JOIN users mg ON mg.id = a.assigned_manager_id'
-            . $where . ' ORDER BY a.created_at DESC, a.id DESC LIMIT 200';
+            . $where . ' ORDER BY a.created_at DESC, a.id DESC LIMIT ? OFFSET ?';
 
         $stmt = $pdo->prepare($sql);
-        $stmt->execute($params);
+        $stmt->execute(array_merge($params, [$limit, $offset]));
         $rows = $stmt->fetchAll();
 
         $docsByApp = [];
+        $permCache = [];
         if ($rows !== []) {
             $appIds = array_map(static fn($r): int => (int) $r['id'], $rows);
             $ph = implode(',', array_fill(0, count($appIds), '?'));
@@ -177,8 +182,9 @@ class ProcessingEngine
 
         foreach ($rows as &$r) {
             $aid = (int) $r['id'];
+            $cid = (int) $r['campaign_id'];
             $r['id'] = $aid;
-            $r['campaign_id'] = (int) $r['campaign_id'];
+            $r['campaign_id'] = $cid;
             $r['agent_id'] = (int) $r['agent_id'];
             $r['assigned_manager_id'] = $r['assigned_manager_id'] !== null ? (int) $r['assigned_manager_id'] : null;
             $r['queue_number'] = $r['queue_number'] !== null ? (int) $r['queue_number'] : null;
@@ -191,7 +197,10 @@ class ProcessingEngine
             $r['form_data'] = json_decode((string) ($r['form_data_json'] ?? '{}'), true) ?: [];
             $r['documents'] = $docsByApp[$aid] ?? [];
             if ($user['role_slug'] === 'backend_manager') {
-                $perms = self::getManagerCampaignPermissions($pdo, (int) $r['campaign_id'], $user);
+                if (!isset($permCache[$cid])) {
+                    $permCache[$cid] = self::getManagerCampaignPermissions($pdo, $cid, $user);
+                }
+                $perms = $permCache[$cid];
                 $r['manager_permissions'] = $perms;
                 if (!$perms['can_view_customer']) {
                     $r['customer_name'] = 'Restricted';
@@ -602,7 +611,7 @@ class ProcessingEngine
 
         $pdo = Database::pdo();
         $stmt = $pdo->prepare(
-            'SELECT a.id, a.app_uid, a.campaign_id, a.agent_id, a.assigned_manager_id, a.customer_name
+            'SELECT a.id, a.app_uid, a.campaign_id, a.agent_id, a.assigned_manager_id, a.customer_name, a.status
              FROM applications a WHERE a.id = ? LIMIT 1'
         );
         $stmt->execute([$appId]);
@@ -610,14 +619,23 @@ class ProcessingEngine
         if (!$app) {
             Response::error('Application not found.', 404);
         }
+        if ($app['status'] === 'Draft') {
+            Response::error('Chat and notes are available after sending the Draft lead to the queue.', 409);
+        }
         if ($user['role_slug'] === 'field_agent') {
             if ((int) $app['agent_id'] !== (int) $user['id']) {
                 Response::error('Access denied.', 403);
+            }
+            if (in_array($app['status'], ['Approved', 'Rejected'], true)) {
+                Response::error('This lead is already finalized (' . $app['status'] . ').', 409);
             }
             $isInternal = false;
         } elseif ($user['role_slug'] === 'backend_manager') {
             if (!empty($app['assigned_manager_id']) && (int) $app['assigned_manager_id'] !== (int) $user['id']) {
                 Response::error('Only the assigned manager can post notes on an assigned lead.', 403);
+            }
+            if (empty($app['assigned_manager_id']) && $app['status'] === 'Queued' && !$isInternal) {
+                Response::error('Claim the lead before sending chat messages to the agent.', 409);
             }
             self::requireManagerPermission($pdo, (int) $app['campaign_id'], $user, $isInternal ? 'can_view_leads' : 'can_chat');
         }
@@ -1121,7 +1139,7 @@ class ProcessingEngine
         });
     }
 
-    public static function adminDecision(int $appId, array $admin, string $decision, string $note = '', bool $creditBalance = true): array
+    public static function adminDecision(int $appId, array $admin, string $decision, string $note = '', bool $creditBalance = true, bool $reverseCredit = false): array
     {
         $allowed = ['Approved', 'Rejected', 'On Hold', 'Documents Required', 'In Review', 'Pending Admin Review'];
         if (!in_array($decision, $allowed, true)) {
@@ -1132,7 +1150,7 @@ class ProcessingEngine
             Response::error('A rejection reason is required.', 422);
         }
 
-        $cid = Database::transaction(function (PDO $pdo) use ($appId, $admin, $decision, $cleanNote, $creditBalance): int {
+        $cid = Database::transaction(function (PDO $pdo) use ($appId, $admin, $decision, $cleanNote, $creditBalance, $reverseCredit): int {
             $stmt = $pdo->prepare('SELECT * FROM applications WHERE id = ? LIMIT 1 FOR UPDATE');
             $stmt->execute([$appId]);
             $app = $stmt->fetch();
@@ -1143,6 +1161,15 @@ class ProcessingEngine
             $fromStatus = (string) $app['status'];
             if ($fromStatus === 'Draft') {
                 Response::error('Draft leads must be submitted to the queue before Admin decision.', 409);
+            }
+
+            $netCredited = WalletEngine::getNetApplicationCommission($pdo, $appId);
+            if ($fromStatus === 'Approved' && $decision !== 'Approved' && $netCredited > 0 && !$reverseCredit) {
+                Response::error(
+                    'Commission (' . number_format($netCredited, 2) . ') has already been credited for this lead. Enable commission reversal/clawback before changing status from Approved.',
+                    409,
+                    ['requires_clawback' => true, 'credited_amount' => $netCredited]
+                );
             }
 
             $deepLink = 'pulseflow://application/' . $appId . '/chat';
@@ -1172,13 +1199,16 @@ class ProcessingEngine
                     $deepLink
                 );
             } else {
+                if ($netCredited > 0 && $reverseCredit) {
+                    WalletEngine::reverseCommissionForApplication($pdo, $app, (int) $admin['id'], $cleanNote);
+                }
                 $pdo->prepare('UPDATE applications SET status = ?, lock_expires_at = NULL, lock_version = lock_version + 1 WHERE id = ?')
                     ->execute([$decision, $appId]);
                 self::addSystemChatNote(
                     $pdo,
                     $appId,
                     (int) $admin['id'],
-                    'Admin set status to ' . $decision . ($cleanNote !== '' ? (': ' . $cleanNote) : '.')
+                    'Admin set status to ' . $decision . ($reverseCredit && $netCredited > 0 ? ' (Commission reversed)' : '') . ($cleanNote !== '' ? (': ' . $cleanNote) : '.')
                 );
                 $evType = match ($decision) {
                     'Rejected' => 'application_rejected',

@@ -200,7 +200,28 @@ function runDatabaseMigrations(PDO $pdo): array
         $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['006_manager_targets']);
     }
 
-    return ['executed_statements' => $totalExecuted, 'version' => '006_manager_targets'];
+    // Migration 007: Production Hardening (Per-User Notification Reads, Atomic Queue Seq, Payout Profiles)
+    $check007 = $pdo->prepare('SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1');
+    $check007->execute(['007_production_hardening']);
+    if ($check007->fetchColumn() === false) {
+        $m7File = __DIR__ . '/migrations/007_production_hardening.sql';
+        if (is_file($m7File)) {
+            $m7Sql = file_get_contents($m7File);
+            if ($m7Sql !== false) {
+                $totalExecuted += executeSqlStatements($pdo, $m7Sql);
+            }
+        }
+        ensureColumnExists($pdo, 'campaigns', 'next_queue_seq', 'INT UNSIGNED NOT NULL DEFAULT 0 AFTER `lock_ttl_seconds`');
+        $pdo->exec(
+            'UPDATE campaigns c
+             LEFT JOIN (SELECT campaign_id, COALESCE(MAX(queue_number), 0) AS max_q FROM applications GROUP BY campaign_id) a
+               ON a.campaign_id = c.id
+             SET c.next_queue_seq = GREATEST(c.next_queue_seq, COALESCE(a.max_q, 0))'
+        );
+        $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['007_production_hardening']);
+    }
+
+    return ['executed_statements' => $totalExecuted, 'version' => '007_production_hardening'];
 }
 
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {

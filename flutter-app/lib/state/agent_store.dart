@@ -36,6 +36,7 @@ class AgentStore extends ChangeNotifier {
   bool _isRefreshing = false;
   String? sessionNotice;
   String _lastSyncToken = '';
+  DateTime? _lastSlowSyncAt;
   String? pendingDeepLink;
   void Function(String deepLink)? onDeepLinkRequested;
   void Function(ApplicationRecord application)? onAutoOpenChatRequested;
@@ -230,7 +231,11 @@ class AgentStore extends ChangeNotifier {
 
   Future<void> logout({String? notice}) async {
     stopPolling();
-    await repository.logout();
+    String? uuid;
+    try {
+      uuid = await tokenStore.getOrCreateDeviceUuid();
+    } catch (_) {}
+    await repository.logout(deviceUuid: uuid);
     authenticated = false;
     user = null;
     sessionNotice = notice;
@@ -238,7 +243,7 @@ class AgentStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> refreshAll({bool silent = false}) async {
+  Future<void> refreshAll({bool silent = false, bool appsAndNotifsOnly = false}) async {
     if (!authenticated || _isRefreshing) return;
     _isRefreshing = true;
     if (!silent) {
@@ -264,9 +269,18 @@ class AgentStore extends ChangeNotifier {
       }
     }
 
-    final cFuture = safeCall(repository.fetchLiveCampaigns);
+    final shouldFetchCatalog = !appsAndNotifsOnly ||
+        _lastSlowSyncAt == null ||
+        DateTime.now().difference(_lastSlowSyncAt!).inSeconds >= 30;
+    if (shouldFetchCatalog) {
+      _lastSlowSyncAt = DateTime.now();
+    }
+
+    final cFuture = shouldFetchCatalog ? safeCall(repository.fetchLiveCampaigns) : Future<List<Campaign>?>.value(null);
     final aFuture = safeCall(repository.fetchApplications);
-    final wFuture = safeCall(repository.fetchWallet);
+    final wFuture = shouldFetchCatalog
+        ? safeCall(repository.fetchWallet)
+        : Future<(WalletSummary, List<WalletTransaction>, List<WithdrawalRequest>)? >.value(null);
     final nFuture = safeCall(repository.fetchNotifications);
 
     final cRes = await cFuture;
@@ -419,7 +433,7 @@ class AgentStore extends ChangeNotifier {
       }
       if (token.isEmpty || token != _lastSyncToken) {
         _lastSyncToken = token;
-        await refreshAll(silent: true);
+        await refreshAll(silent: true, appsAndNotifsOnly: true);
       }
     } catch (_) {}
   }
@@ -468,6 +482,34 @@ class AgentStore extends ChangeNotifier {
     _lastSyncToken = '';
     unawaited(refreshAll(silent: true));
     return rec;
+  }
+
+  Future<ApplicationRecord> updateDraftApplication({
+    required int appId,
+    required String customerName,
+    required String customerMobile,
+    String? customerEmail,
+    required Map<String, String> formData,
+    Map<String, String> filePaths = const {},
+  }) async {
+    final rec = await repository.updateDraftApplication(
+      appId: appId,
+      customerName: customerName,
+      customerMobile: customerMobile,
+      customerEmail: customerEmail,
+      formData: formData,
+      filePaths: filePaths,
+    );
+    _lastSyncToken = '';
+    unawaited(refreshAll(silent: true));
+    return rec;
+  }
+
+  Future<void> deleteDraftApplication(int appId) async {
+    await repository.deleteDraftApplication(appId);
+    applications = applications.where((a) => a.id != appId).toList();
+    _lastSyncToken = '';
+    notifyListeners();
   }
 
   Future<ApplicationRecord> confirmProviderOtp(int appId, String otp) async {

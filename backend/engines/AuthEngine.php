@@ -310,28 +310,40 @@ class AuthEngine
         ];
     }
 
-    public static function logout(array $user): void
+    public static function logout(array $user, ?string $deviceUuid = null): void
     {
         $pdo = Database::pdo();
-        $pdo->prepare('UPDATE users SET availability_status = "offline" WHERE id = ?')->execute([(int) $user['id']]);
+        $uid = (int) $user['id'];
+        $pdo->prepare('UPDATE users SET availability_status = "offline" WHERE id = ?')->execute([$uid]);
         if ($user['role_slug'] === 'backend_manager') {
             $pdo->prepare(
                 'UPDATE applications
                  SET status = "Queued", assigned_manager_id = NULL, assigned_at = NULL, lock_expires_at = NULL, lock_version = lock_version + 1
                  WHERE assigned_manager_id = ? AND status = "Assigned"'
-            )->execute([(int) $user['id']]);
+            )->execute([$uid]);
         }
 
         $bearer = Security::getBearerToken();
         if ($bearer !== null) {
             $pdo->prepare('DELETE FROM user_sessions WHERE token_hash = ?')->execute([Security::hashToken($bearer)]);
+            if ($deviceUuid !== null && trim($deviceUuid) !== '') {
+                $pdo->prepare('UPDATE user_devices SET is_active = 0 WHERE user_id = ? AND device_uuid = ?')
+                    ->execute([$uid, Validator::cleanString($deviceUuid, 120)]);
+            } else {
+                $pdo->prepare('UPDATE user_devices SET is_active = 0 WHERE user_id = ? AND platform != "web"')
+                    ->execute([$uid]);
+            }
+            $remStmt = $pdo->prepare('SELECT fcm_token FROM user_devices WHERE user_id = ? AND is_active = 1 ORDER BY last_seen_at DESC LIMIT 1');
+            $remStmt->execute([$uid]);
+            $nextTok = $remStmt->fetchColumn();
+            $pdo->prepare('UPDATE users SET fcm_token = ? WHERE id = ?')->execute([$nextTok !== false ? $nextTok : null, $uid]);
         }
         if (($user['auth_via'] ?? '') === 'session') {
             Security::startSession();
             $_SESSION = [];
             session_destroy();
         }
-        Security::auditLog((int) $user['id'], 'auth.logout', 'user', (int) $user['id']);
+        Security::auditLog($uid, 'auth.logout', 'user', $uid);
     }
 
     public static function createSession(PDO $pdo, int $userId, string $deviceType): string
@@ -377,10 +389,12 @@ class AuthEngine
         ];
     }
 
-    public static function listUsers(?string $roleSlug = null): array
+    public static function listUsers(?string $roleSlug = null, int $limit = 300, int $offset = 0): array
     {
         $pdo = Database::pdo();
         $hbTtl = max(30, (int) (env('MANAGER_HEARTBEAT_TTL_SECONDS', '90') ?: 90));
+        $limit = max(1, min(1000, $limit));
+        $offset = max(0, $offset);
         $sql = "SELECT u.id, u.agent_code, u.full_name, u.email, u.mobile, u.status,
                        u.max_active_leads, u.daily_target, u.monthly_target,
                        CASE
@@ -402,7 +416,9 @@ class AuthEngine
             $sql .= ' WHERE r.slug = ?';
             $params[] = $roleSlug;
         }
-        $sql .= ' ORDER BY u.created_at DESC, u.id DESC';
+        $sql .= ' ORDER BY u.created_at DESC, u.id DESC LIMIT ? OFFSET ?';
+        $params[] = $limit;
+        $params[] = $offset;
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
         $rows = $stmt->fetchAll();

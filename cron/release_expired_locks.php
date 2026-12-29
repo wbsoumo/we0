@@ -15,10 +15,24 @@ require_once dirname(__DIR__) . '/backend/engines/NotificationEngine.php';
 require_once dirname(__DIR__) . '/backend/engines/QueueEngine.php';
 
 try {
+    if (!is_dir(STORAGE_LOGS_DIR)) {
+        @mkdir(STORAGE_LOGS_DIR, 0750, true);
+    }
+    $lockFp = @fopen(STORAGE_LOGS_DIR . '/.cron_locks.lock', 'c');
+    if ($lockFp !== false && !@flock($lockFp, LOCK_EX | LOCK_NB)) {
+        @fclose($lockFp);
+        echo "Skipped: previous lock cron still running.\n";
+        exit(0);
+    }
     $pdo = Database::pdo();
     $released = QueueEngine::releaseExpiredLocks($pdo);
+    $assigned = QueueEngine::autoAssignQueuedApplications();
     $closed = $pdo->exec('UPDATE campaigns SET status = "closed" WHERE status = "published" AND ends_at IS NOT NULL AND ends_at < NOW()');
-    echo sprintf("Released %d expired/disconnected locks; closed %d ended campaigns.\n", $released, (int) $closed);
+    if ($lockFp !== false) {
+        @flock($lockFp, LOCK_UN);
+        @fclose($lockFp);
+    }
+    echo sprintf("Released %d expired/disconnected locks; auto-assigned %d queued leads; closed %d ended campaigns.\n", $released, $assigned, (int) $closed);
 } catch (Throwable $e) {
     fwrite(STDERR, 'Cron error: ' . $e->getMessage() . "\n");
     exit(1);

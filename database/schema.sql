@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS `campaigns` (
     `provider_code` VARCHAR(80) DEFAULT NULL,
     `priority_weight` TINYINT UNSIGNED NOT NULL DEFAULT 1,
     `lock_ttl_seconds` INT UNSIGNED NOT NULL DEFAULT 300,
+    `next_queue_seq` INT UNSIGNED NOT NULL DEFAULT 0,
     `starts_at` DATETIME DEFAULT NULL,
     `ends_at` DATETIME DEFAULT NULL,
     `stages_json` JSON NOT NULL,
@@ -373,6 +374,31 @@ CREATE TABLE IF NOT EXISTS `notifications` (
     KEY `idx_notif_user_read` (`user_id`, `is_read`, `created_at`),
     KEY `idx_notif_role_time` (`role_target`, `created_at`),
     CONSTRAINT `fk_notif_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `notification_reads` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `notification_id` BIGINT UNSIGNED NOT NULL,
+    `user_id` BIGINT UNSIGNED NOT NULL,
+    `read_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_nr_notif_user` (`notification_id`, `user_id`),
+    KEY `idx_nr_user` (`user_id`, `notification_id`),
+    CONSTRAINT `fk_nr_notif` FOREIGN KEY (`notification_id`) REFERENCES `notifications` (`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_nr_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `user_payout_profiles` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `user_id` BIGINT UNSIGNED NOT NULL,
+    `label` VARCHAR(80) NOT NULL,
+    `payout_method` VARCHAR(60) NOT NULL DEFAULT 'upi',
+    `payout_account` VARCHAR(255) NOT NULL,
+    `is_default` TINYINT(1) NOT NULL DEFAULT 0,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_upp_user` (`user_id`, `is_default`),
+    CONSTRAINT `fk_upp_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `user_devices` (

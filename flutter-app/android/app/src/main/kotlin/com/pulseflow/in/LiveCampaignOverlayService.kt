@@ -38,6 +38,7 @@ class LiveCampaignOverlayService : Service() {
         const val EXTRA_DEEP_LINK = "extra_deep_link"
         private const val FGS_CHANNEL_ID = "pulseflow_uber_live_v1"
         private const val NOTIF_ID = 94102
+        private const val NOTIF_FALLBACK_ID = 94103
     }
 
     private var windowManager: WindowManager? = null
@@ -78,7 +79,9 @@ class LiveCampaignOverlayService : Service() {
             handler.removeCallbacks(autoDismissRunnable)
             handler.postDelayed(autoDismissRunnable, 45_000L)
         } else {
-            // Keep heads-up notification & bell sound, stop short service after chime
+            // Post a persistent tray alert so stopping short FGS does not erase notification when overlay permission isn't granted
+            val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            mgr.notify(NOTIF_FALLBACK_ID, notif)
             handler.removeCallbacks(autoDismissRunnable)
             handler.postDelayed(autoDismissRunnable, 3_500L)
         }

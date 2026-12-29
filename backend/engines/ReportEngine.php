@@ -6,7 +6,7 @@ class ReportEngine
     public static function adminDashboard(): array
     {
         $pdo = Database::pdo();
-        QueueEngine::releaseExpiredLocks($pdo);
+        QueueEngine::runThrottledMaintenance($pdo);
 
         $kpis = [
             'total_campaigns'         => (int) $pdo->query('SELECT COUNT(*) FROM campaigns')->fetchColumn(),
@@ -81,7 +81,16 @@ class ReportEngine
         unset($ms);
 
         $kpis['pending_offer_requests'] = (int) $pdo->query('SELECT COUNT(*) FROM campaign_agent_access WHERE status = "pending"')->fetchColumn();
-        $kpis['unread_notifications'] = (int) $pdo->query('SELECT COUNT(*) FROM notifications WHERE is_read = 0 AND (role_target = "super_admin" OR user_id IN (SELECT u.id FROM users u INNER JOIN roles r ON r.id = u.role_id WHERE r.slug = "super_admin"))')->fetchColumn();
+        $kpis['unread_notifications'] = (int) $pdo->query(
+            'SELECT COUNT(*) FROM notifications n
+             WHERE (n.user_id IN (SELECT u.id FROM users u INNER JOIN roles r ON r.id = u.role_id WHERE r.slug = "super_admin") AND n.is_read = 0)
+                OR (n.role_target = "super_admin" AND NOT EXISTS (
+                    SELECT 1 FROM notification_reads nr
+                    INNER JOIN users u ON u.id = nr.user_id
+                    INNER JOIN roles r ON r.id = u.role_id AND r.slug = "super_admin"
+                    WHERE nr.notification_id = n.id
+                ))'
+        )->fetchColumn();
 
         return [
             'kpis'            => $kpis,
@@ -101,7 +110,7 @@ class ReportEngine
     public static function managerDetailReport(int $managerId): array
     {
         $pdo = Database::pdo();
-        QueueEngine::releaseExpiredLocks($pdo);
+        QueueEngine::runThrottledMaintenance($pdo);
         $hbTtl = max(30, (int) (env('MANAGER_HEARTBEAT_TTL_SECONDS', '90') ?: 90));
 
         $pStmt = $pdo->prepare(
@@ -268,8 +277,13 @@ class ReportEngine
         $pendingQueueStmt->execute([$managerId]);
         $pendingQueue = (int) $pendingQueueStmt->fetchColumn();
 
-        $unreadStmt = $pdo->prepare('SELECT COUNT(*) FROM notifications WHERE is_read = 0 AND (user_id = ? OR role_target = "backend_manager")');
-        $unreadStmt->execute([$managerId]);
+        $unreadStmt = $pdo->prepare(
+            'SELECT COUNT(*) FROM notifications n
+             LEFT JOIN notification_reads nr ON nr.notification_id = n.id AND nr.user_id = ?
+             WHERE (n.user_id = ? AND n.is_read = 0)
+                OR (n.role_target = "backend_manager" AND nr.id IS NULL)'
+        );
+        $unreadStmt->execute([$managerId, $managerId]);
         $unreadNotifs = (int) $unreadStmt->fetchColumn();
 
         return [

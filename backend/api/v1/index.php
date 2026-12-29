@@ -34,6 +34,9 @@ function getRequestInput(): array
 }
 
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
+if ($method !== 'GET' && function_exists('set_time_limit')) {
+    @set_time_limit(90);
+}
 $route = trim((string) ($_GET['route'] ?? ''), '/');
 $segments = $route === '' ? [] : explode('/', $route);
 $resource = $segments[0] ?? '';
@@ -50,8 +53,22 @@ try {
     // Health
     // ------------------------------------------------------------------
     if ($resource === 'health' && $method === 'GET') {
-        Database::pdo()->query('SELECT 1');
-        Response::success(['status' => 'healthy', 'timestamp' => gmdate('c')]);
+        $pdo = Database::pdo();
+        $pdo->query('SELECT 1');
+        $cfgStmt = $pdo->query("SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ('min_app_version','latest_app_version','force_app_update')");
+        $cfgMap = [];
+        foreach ($cfgStmt->fetchAll() as $sr) {
+            $cfgMap[$sr['setting_key']] = $sr['setting_value'];
+        }
+        Response::success([
+            'status'      => 'healthy',
+            'timestamp'   => gmdate('c'),
+            'app_version' => [
+                'min_version'    => $cfgMap['min_app_version'] ?? '1.0.0',
+                'latest_version' => $cfgMap['latest_app_version'] ?? '1.0.0',
+                'force_update'   => ($cfgMap['force_app_update'] ?? '0') === '1',
+            ],
+        ]);
     }
 
     // ------------------------------------------------------------------
@@ -94,7 +111,8 @@ try {
 
         if ($authAction === 'logout' && $method === 'POST') {
             $user = Security::requireAuth();
-            AuthEngine::logout($user);
+            $in = getRequestInput();
+            AuthEngine::logout($user, isset($in['device_uuid']) ? (string) $in['device_uuid'] : null);
             Response::success([], 'Logged out.');
         }
 
@@ -131,6 +149,7 @@ try {
     // ------------------------------------------------------------------
     if ($resource === 'dashboard' && $method === 'GET') {
         $user = Security::requireAuth();
+        Security::closeSessionIfOpen();
         if ($user['role_slug'] === 'super_admin') {
             Response::success(ReportEngine::adminDashboard());
         } elseif ($user['role_slug'] === 'backend_manager') {
@@ -277,8 +296,12 @@ try {
     if ($resource === 'users') {
         $admin = Security::requireAuth(['super_admin']);
         if ($method === 'GET') {
+            Security::closeSessionIfOpen();
             $role = isset($_GET['role']) ? trim((string) $_GET['role']) : null;
-            Response::success(['users' => AuthEngine::listUsers($role)]);
+            $limit = isset($_GET['limit']) ? (int) $_GET['limit'] : 300;
+            $page = max(1, (int) ($_GET['page'] ?? 1));
+            $offset = ($page - 1) * max(1, min(1000, $limit));
+            Response::success(['users' => AuthEngine::listUsers($role, $limit, $offset)]);
         }
         if ($method === 'POST') {
             $in = getRequestInput();
@@ -342,6 +365,7 @@ try {
     if ($resource === 'queue') {
         if ($method === 'GET' && ($segments[1] ?? '') === '') {
             $user = Security::requireAuth();
+            Security::closeSessionIfOpen();
             $campaignId = isset($_GET['campaign_id']) ? (int) $_GET['campaign_id'] : null;
             $queue = QueueEngine::getLiveQueue($user, $campaignId);
             $analytics = in_array($user['role_slug'], ['super_admin', 'backend_manager'], true)
@@ -412,17 +436,21 @@ try {
     if ($resource === 'applications') {
         if ($method === 'GET' && $idSeg === null) {
             $user = Security::requireAuth();
+            Security::closeSessionIfOpen();
             $apps = ProcessingEngine::listApplications($user, [
                 'status'      => $_GET['status'] ?? null,
                 'campaign_id' => $_GET['campaign_id'] ?? null,
                 'mine'        => $_GET['mine'] ?? null,
                 'search'      => $_GET['search'] ?? null,
+                'page'        => $_GET['page'] ?? 1,
+                'limit'       => $_GET['limit'] ?? 200,
             ]);
             Response::success(['applications' => $apps]);
         }
 
         if ($method === 'POST' && $idSeg === null) {
             $agent = Security::requireAuth(['field_agent', 'super_admin']);
+            Security::checkRateLimit('app_submit', (string) $agent['id'], 30, 60);
             $in = getRequestInput();
             $campaignId = (int) ($in['campaign_id'] ?? 0);
             if ($campaignId <= 0) {
@@ -434,6 +462,19 @@ try {
                 ($app['status'] ?? '') === 'Draft' ? 'Lead saved as Draft.' : 'Application submitted to queue.',
                 201
             );
+        }
+
+        if (in_array($method, ['PUT', 'POST'], true) && $idSeg !== null && $subAction === 'draft') {
+            $agent = Security::requireAuth(['field_agent', 'super_admin']);
+            $in = getRequestInput();
+            $app = QueueEngine::updateDraftApplication($idSeg, $agent, $in, $_FILES);
+            Response::success(['application' => $app], 'Draft lead updated.');
+        }
+
+        if ($method === 'DELETE' && $idSeg !== null && ($segments[2] ?? '') === '') {
+            $agent = Security::requireAuth(['field_agent', 'super_admin']);
+            QueueEngine::deleteDraftApplication($idSeg, $agent);
+            Response::success([], 'Draft lead deleted.');
         }
 
         if ($method === 'POST' && $idSeg !== null && $subAction === 'submit-draft') {
@@ -553,12 +594,14 @@ try {
             $in = getRequestInput();
             $creditBalance = !isset($in['credit_balance'])
                 || (!in_array((string) $in['credit_balance'], ['0', 'false'], true) && !empty($in['credit_balance']));
+            $reverseCredit = !empty($in['reverse_credit']) && !in_array((string) $in['reverse_credit'], ['0', 'false'], true);
             $app = ProcessingEngine::adminDecision(
                 $idSeg,
                 $admin,
                 (string) ($in['decision'] ?? ''),
                 (string) ($in['note'] ?? ''),
-                $creditBalance
+                $creditBalance,
+                $reverseCredit
             );
             Response::success(['application' => $app], 'Application decision recorded.');
         }
@@ -608,29 +651,62 @@ try {
     // ------------------------------------------------------------------
     // Wallet & Withdrawals
     // ------------------------------------------------------------------
-    if ($resource === 'wallet' && $method === 'GET') {
-        $user = Security::requireAuth();
-        if ($user['role_slug'] === 'super_admin') {
+    if ($resource === 'wallet') {
+        if ($method === 'GET' && ($segments[1] ?? '') === '') {
+            $user = Security::requireAuth();
+            Security::closeSessionIfOpen();
+            $limit = max(10, min(500, (int) ($_GET['limit'] ?? 200)));
+            $page = max(1, (int) ($_GET['page'] ?? 1));
+            $offset = ($page - 1) * $limit;
+            if ($user['role_slug'] === 'super_admin') {
+                Response::success([
+                    'wallets'      => WalletEngine::listWalletsWithBalances(),
+                    'transactions' => WalletEngine::listTransactions(null, $limit, $offset),
+                ]);
+            }
             Response::success([
-                'wallets'      => WalletEngine::listWalletsWithBalances(),
-                'transactions' => WalletEngine::listTransactions(null),
+                'summary'         => WalletEngine::getWalletSummary((int) $user['id']),
+                'transactions'    => WalletEngine::listTransactions((int) $user['id'], $limit, $offset),
+                'withdrawals'     => WalletEngine::listWithdrawals((int) $user['id'], $limit, $offset),
+                'payout_profiles' => WalletEngine::listPayoutProfiles((int) $user['id']),
             ]);
         }
-        Response::success([
-            'summary'      => WalletEngine::getWalletSummary((int) $user['id']),
-            'transactions' => WalletEngine::listTransactions((int) $user['id']),
-            'withdrawals'  => WalletEngine::listWithdrawals((int) $user['id']),
-        ]);
+        if (($segments[1] ?? '') === 'payout-profiles') {
+            $user = Security::requireAuth(['field_agent', 'super_admin']);
+            $profId = isset($segments[2]) && ctype_digit($segments[2]) ? (int) $segments[2] : null;
+            if ($method === 'GET') {
+                Response::success(['payout_profiles' => WalletEngine::listPayoutProfiles((int) $user['id'])]);
+            }
+            if ($method === 'POST') {
+                $in = getRequestInput();
+                $prof = WalletEngine::savePayoutProfile(
+                    (int) $user['id'],
+                    (string) ($in['label'] ?? 'Primary'),
+                    (string) ($in['payout_method'] ?? 'upi'),
+                    (string) ($in['payout_account'] ?? ''),
+                    !empty($in['is_default'])
+                );
+                Response::success(['profile' => $prof], 'Payout profile saved.', 201);
+            }
+            if ($method === 'DELETE' && $profId !== null) {
+                WalletEngine::deletePayoutProfile((int) $user['id'], $profId);
+                Response::success([], 'Payout profile removed.');
+            }
+        }
     }
 
     if ($resource === 'withdrawals') {
         if ($method === 'GET') {
             $user = Security::requireAuth();
+            Security::closeSessionIfOpen();
             $targetUid = $user['role_slug'] === 'super_admin' ? null : (int) $user['id'];
-            Response::success(['withdrawals' => WalletEngine::listWithdrawals($targetUid)]);
+            $limit = max(10, min(500, (int) ($_GET['limit'] ?? 200)));
+            $page = max(1, (int) ($_GET['page'] ?? 1));
+            Response::success(['withdrawals' => WalletEngine::listWithdrawals($targetUid, $limit, ($page - 1) * $limit)]);
         }
         if ($method === 'POST' && $idSeg === null) {
             $agent = Security::requireAuth(['field_agent']);
+            Security::checkRateLimit('withdrawal_req', (string) $agent['id'], 10, 300);
             $in = getRequestInput();
             $wr = WalletEngine::requestWithdrawal(
                 $agent,
@@ -660,7 +736,10 @@ try {
     if ($resource === 'notifications') {
         if ($method === 'GET') {
             $user = Security::requireAuth();
-            Response::success(['notifications' => NotificationEngine::listForUser($user)]);
+            Security::closeSessionIfOpen();
+            $limit = max(10, min(200, (int) ($_GET['limit'] ?? 50)));
+            $page = max(1, (int) ($_GET['page'] ?? 1));
+            Response::success(['notifications' => NotificationEngine::listForUser($user, $limit, ($page - 1) * $limit)]);
         }
         if ($method === 'POST' && ($segments[1] ?? '') === 'read-all') {
             $user = Security::requireAuth();

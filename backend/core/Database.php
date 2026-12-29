@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 class Database
 {
+    private const CURRENT_MIGRATION = '007_production_hardening';
     private static ?PDO $pdo = null;
     private static bool $schemaChecked = false;
 
@@ -20,12 +21,23 @@ class Database
         }
 
         $dsn = sprintf('mysql:host=%s;port=%d;dbname=%s;charset=%s', $host, $port > 0 ? $port : 3306, $dbname, $charset);
-        return new PDO($dsn, $username, $password, [
+        $pdo = new PDO($dsn, $username, $password, [
             PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES   => false,
             PDO::ATTR_TIMEOUT            => 5,
         ]);
+
+        // Align MySQL session time_zone with PHP APP_TIMEZONE so NOW(), CURDATE(), and strtotime() match
+        try {
+            $offset = (new DateTimeImmutable('now'))->format('P');
+            if (preg_match('/^[+-]\d{2}:\d{2}$/', $offset)) {
+                $pdo->exec("SET time_zone = '{$offset}'");
+            }
+        } catch (Throwable) {
+        }
+
+        return $pdo;
     }
 
     public static function pdo(): PDO
@@ -37,16 +49,22 @@ class Database
 
         if (!self::$schemaChecked) {
             self::$schemaChecked = true;
-            $hasMigTable = self::$pdo->query("SHOW TABLES LIKE 'schema_migrations'")->fetchColumn();
-            $needsMigration = $hasMigTable === false;
-            if (!$needsMigration) {
-                $chk = self::$pdo->prepare('SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1');
-                $chk->execute(['006_manager_targets']);
-                $needsMigration = $chk->fetchColumn() === false;
-            }
-            if ($needsMigration) {
-                require_once PLATFORM_ROOT . '/database/migrate.php';
-                runDatabaseMigrations(self::$pdo);
+            $sentinel = STORAGE_LOGS_DIR . '/.schema_' . self::CURRENT_MIGRATION . '.ok';
+            if (!is_file($sentinel)) {
+                $hasMigTable = self::$pdo->query("SHOW TABLES LIKE 'schema_migrations'")->fetchColumn();
+                $needsMigration = $hasMigTable === false;
+                if (!$needsMigration) {
+                    $chk = self::$pdo->prepare('SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1');
+                    $chk->execute([self::CURRENT_MIGRATION]);
+                    $needsMigration = $chk->fetchColumn() === false;
+                }
+                if ($needsMigration) {
+                    require_once PLATFORM_ROOT . '/database/migrate.php';
+                    runDatabaseMigrations(self::$pdo);
+                }
+                if (is_dir(STORAGE_LOGS_DIR) || @mkdir(STORAGE_LOGS_DIR, 0750, true)) {
+                    @file_put_contents($sentinel, date('c'));
+                }
             }
         }
 

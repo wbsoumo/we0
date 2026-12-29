@@ -3,26 +3,64 @@ declare(strict_types=1);
 
 class QueueEngine
 {
+    public static function runThrottledMaintenance(?PDO $pdo = null, int $cooldownSec = 12): void
+    {
+        $tsFile = STORAGE_LOGS_DIR . '/.queue_maint.ts';
+        $lastRun = is_file($tsFile) ? (int) @file_get_contents($tsFile) : 0;
+        if ((time() - $lastRun) < $cooldownSec) {
+            return;
+        }
+        $pdo = $pdo ?? Database::pdo();
+        $gotLock = false;
+        try {
+            $gotLock = (int) $pdo->query("SELECT COALESCE(GET_LOCK('pf_queue_maint', 0), 0)")->fetchColumn() === 1;
+            if (!$gotLock) {
+                return;
+            }
+            if (!is_dir(STORAGE_LOGS_DIR)) {
+                @mkdir(STORAGE_LOGS_DIR, 0750, true);
+            }
+            @file_put_contents($tsFile, (string) time());
+            self::releaseExpiredLocks($pdo);
+            self::autoAssignQueuedApplications(null, false);
+        } finally {
+            if ($gotLock) {
+                try {
+                    $pdo->query("SELECT RELEASE_LOCK('pf_queue_maint')");
+                } catch (Throwable) {
+                }
+            }
+        }
+    }
+
     public static function releaseExpiredLocks(?PDO $pdo = null): int
     {
         $pdo = $pdo ?? Database::pdo();
         $hbTtl = max(30, min(600, (int) (env('MANAGER_HEARTBEAT_TTL_SECONDS', '90') ?: 90)));
+        // Active processing/OTP leads tolerate browser background throttling much longer (5 min)
+        // unless manager explicitly switched availability_status to "offline".
+        $activeHbTtl = max($hbTtl * 3, 300);
 
         $stmt = $pdo->prepare(
-            'SELECT a.id, a.status, a.assigned_manager_id,
+            'SELECT a.id, a.app_uid, a.status, a.assigned_manager_id,
                     (a.lock_expires_at IS NOT NULL AND a.lock_expires_at < NOW()) AS ttl_expired,
                     (u.availability_status = "offline" OR (u.last_heartbeat_at IS NOT NULL AND u.last_heartbeat_at < DATE_SUB(NOW(), INTERVAL ? SECOND))) AS manager_disconnected
              FROM applications a
              LEFT JOIN users u ON u.id = a.assigned_manager_id
              WHERE (a.status = "Assigned" AND a.lock_expires_at IS NOT NULL AND a.lock_expires_at < NOW())
                 OR (
-                    a.status IN ("Assigned", "Processing", "OTP Required", "Documents Required", "Verification Pending")
+                    a.status = "Assigned"
                     AND a.assigned_manager_id IS NOT NULL
                     AND u.last_heartbeat_at IS NOT NULL
                     AND (u.availability_status = "offline" OR u.last_heartbeat_at < DATE_SUB(NOW(), INTERVAL ? SECOND))
+                )
+                OR (
+                    a.status IN ("Processing", "OTP Required", "Documents Required", "Verification Pending")
+                    AND a.assigned_manager_id IS NOT NULL
+                    AND (u.availability_status = "offline" OR (u.last_heartbeat_at IS NOT NULL AND u.last_heartbeat_at < DATE_SUB(NOW(), INTERVAL ? SECOND)))
                 )'
         );
-        $stmt->execute([$hbTtl, $hbTtl]);
+        $stmt->execute([$hbTtl, $hbTtl, $activeHbTtl]);
         $expired = $stmt->fetchAll();
         if ($expired === []) {
             return 0;
@@ -34,6 +72,11 @@ class QueueEngine
                  lock_version = lock_version + 1
              WHERE id = ? AND status = ?'
         );
+        $cancelOtp = $pdo->prepare(
+            'UPDATE application_otp_requests
+             SET status = "cancelled"
+             WHERE application_id = ? AND status IN ("pending", "submitted")'
+        );
         $hist = $pdo->prepare(
             'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
              VALUES (?, ?, "Queued", NULL, ?)'
@@ -43,15 +86,27 @@ class QueueEngine
         foreach ($expired as $row) {
             $appId = (int) $row['id'];
             $fromStatus = (string) $row['status'];
+            $prevMgrId = $row['assigned_manager_id'] !== null ? (int) $row['assigned_manager_id'] : null;
             $reason = !empty($row['manager_disconnected'])
                 ? 'Assigned manager went offline or heartbeat expired; automatically returned to queue'
                 : 'Processing lock TTL expired; automatically returned to queue';
             $upd->execute([$appId, $fromStatus]);
             if ($upd->rowCount() > 0) {
+                $cancelOtp->execute([$appId]);
                 $hist->execute([$appId, $fromStatus, $reason]);
+                if ($prevMgrId) {
+                    NotificationEngine::notifyUser(
+                        $prevMgrId,
+                        'queue_lock_released',
+                        'Lock Released: ' . ($row['app_uid'] ?? ('#' . $appId)),
+                        $reason,
+                        'application',
+                        $appId
+                    );
+                }
                 Security::auditLog(null, 'queue.lock_released', 'application', $appId, [
                     'from_status' => $fromStatus,
-                    'previous_manager_id' => $row['assigned_manager_id'] !== null ? (int) $row['assigned_manager_id'] : null,
+                    'previous_manager_id' => $prevMgrId,
                     'reason' => $reason,
                 ]);
                 $count++;
@@ -154,9 +209,15 @@ class QueueEngine
 
             $queueNumber = null;
             if (!$saveAsDraft) {
-                $qStmt = $pdo->prepare('SELECT COALESCE(MAX(queue_number), 0) + 1 FROM applications WHERE campaign_id = ? FOR UPDATE');
-                $qStmt->execute([$campaignId]);
-                $queueNumber = (int) $qStmt->fetchColumn();
+                // Atomic single-row sequence on campaigns avoids locking the entire applications history table
+                $pdo->prepare('UPDATE campaigns SET next_queue_seq = LAST_INSERT_ID(next_queue_seq + 1) WHERE id = ?')
+                    ->execute([$campaignId]);
+                $queueNumber = (int) $pdo->query('SELECT LAST_INSERT_ID()')->fetchColumn();
+                if ($queueNumber <= 0) {
+                    $qStmt = $pdo->prepare('SELECT COALESCE(MAX(queue_number), 0) + 1 FROM applications WHERE campaign_id = ? FOR UPDATE');
+                    $qStmt->execute([$campaignId]);
+                    $queueNumber = (int) $qStmt->fetchColumn();
+                }
             }
 
             $status = $saveAsDraft ? 'Draft' : 'Queued';
@@ -304,9 +365,14 @@ class QueueEngine
                 }
             }
 
-            $qStmt = $pdo->prepare('SELECT COALESCE(MAX(queue_number), 0) + 1 FROM applications WHERE campaign_id = ? FOR UPDATE');
-            $qStmt->execute([$campaignId]);
-            $queueNumber = (int) $qStmt->fetchColumn();
+            $pdo->prepare('UPDATE campaigns SET next_queue_seq = LAST_INSERT_ID(next_queue_seq + 1) WHERE id = ?')
+                ->execute([$campaignId]);
+            $queueNumber = (int) $pdo->query('SELECT LAST_INSERT_ID()')->fetchColumn();
+            if ($queueNumber <= 0) {
+                $qStmt = $pdo->prepare('SELECT COALESCE(MAX(queue_number), 0) + 1 FROM applications WHERE campaign_id = ? FOR UPDATE');
+                $qStmt->execute([$campaignId]);
+                $queueNumber = (int) $qStmt->fetchColumn();
+            }
             $priority = max(1, min(10, (int) ($campaign['priority_weight'] ?? 1)));
 
             $pdo->prepare(
@@ -348,6 +414,125 @@ class QueueEngine
         return ProcessingEngine::getApplicationDetail($appId, $agent);
     }
 
+    public static function updateDraftApplication(int $appId, array $agent, array $input, array $files = []): array
+    {
+        $pdo = Database::pdo();
+        $stmt = $pdo->prepare('SELECT * FROM applications WHERE id = ? LIMIT 1');
+        $stmt->execute([$appId]);
+        $app = $stmt->fetch();
+        if (!$app) {
+            Response::error('Draft application not found.', 404);
+        }
+        if ((int) $app['agent_id'] !== (int) $agent['id'] && $agent['role_slug'] !== 'super_admin') {
+            Response::error('Access denied.', 403);
+        }
+        if (!in_array($app['status'], ['Draft', 'New'], true)) {
+            Response::error('Only Draft leads can be edited.', 409);
+        }
+
+        $campaign = CampaignEngine::getCampaign((int) $app['campaign_id'], $agent);
+        if (!$campaign) {
+            Response::error('Campaign not found.', 404);
+        }
+
+        $customerName = isset($input['customer_name'])
+            ? Validator::cleanString((string) $input['customer_name'], 120)
+            : (string) $app['customer_name'];
+        $customerMobile = isset($input['customer_mobile'])
+            ? Validator::normalizeMobile((string) $input['customer_mobile'])
+            : (string) $app['customer_mobile'];
+        $rawEmail = array_key_exists('customer_email', $input)
+            ? trim((string) ($input['customer_email'] ?? ''))
+            : (string) ($app['customer_email'] ?? '');
+        $customerEmail = $rawEmail === '' ? null : Validator::validateEmail($rawEmail);
+
+        if ($customerName === '' || $customerMobile === null) {
+            Response::error('Customer name and valid 10-15 digit customer mobile are required.', 422);
+        }
+        if ($rawEmail !== '' && $customerEmail === null) {
+            Response::error('Customer email format is invalid.', 422);
+        }
+
+        $existingForm = json_decode((string) $app['form_data_json'], true) ?: [];
+        $incomingForm = $input['form_data'] ?? $existingForm;
+        if (is_string($incomingForm)) {
+            $incomingForm = json_decode($incomingForm, true) ?: [];
+        }
+        $mergedForm = array_merge($existingForm, is_array($incomingForm) ? $incomingForm : []);
+
+        $dStmt = $pdo->prepare('SELECT field_key FROM application_documents WHERE application_id = ?');
+        $dStmt->execute([$appId]);
+        $existingDocKeys = $dStmt->fetchAll(PDO::FETCH_COLUMN);
+
+        $validated = FormEngine::validateSubmission($campaign, $mergedForm, $files, [], true, $existingDocKeys);
+
+        Database::transaction(function (PDO $pdo) use ($appId, $agent, $customerName, $customerMobile, $customerEmail, $validated): void {
+            $pdo->prepare(
+                'UPDATE applications
+                 SET customer_name = ?, customer_mobile = ?, customer_email = ?, form_data_json = ?
+                 WHERE id = ? AND status IN ("Draft", "New")'
+            )->execute([
+                $customerName,
+                $customerMobile,
+                $customerEmail,
+                json_encode($validated['form_data'], JSON_UNESCAPED_UNICODE),
+                $appId,
+            ]);
+
+            if ($validated['documents'] !== []) {
+                $dIns = $pdo->prepare(
+                    'INSERT INTO application_documents (application_id, field_key, original_name, stored_path, mime_type, file_size, uploaded_by)
+                     VALUES (?, ?, ?, ?, ?, ?, ?)'
+                );
+                foreach ($validated['documents'] as $doc) {
+                    $pdo->prepare('DELETE FROM application_documents WHERE application_id = ? AND field_key = ?')
+                        ->execute([$appId, $doc['field_key']]);
+                    $dIns->execute([
+                        $appId,
+                        $doc['field_key'],
+                        $doc['original_name'],
+                        $doc['stored_path'],
+                        $doc['mime_type'],
+                        $doc['file_size'],
+                        (int) $agent['id'],
+                    ]);
+                }
+            }
+            Security::auditLog((int) $agent['id'], 'application.draft_updated', 'application', $appId);
+        });
+
+        return ProcessingEngine::getApplicationDetail($appId, $agent);
+    }
+
+    public static function deleteDraftApplication(int $appId, array $agent): void
+    {
+        Database::transaction(function (PDO $pdo) use ($appId, $agent): void {
+            $stmt = $pdo->prepare('SELECT id, agent_id, status, app_uid FROM applications WHERE id = ? LIMIT 1 FOR UPDATE');
+            $stmt->execute([$appId]);
+            $app = $stmt->fetch();
+            if (!$app) {
+                Response::error('Draft application not found.', 404);
+            }
+            if ((int) $app['agent_id'] !== (int) $agent['id'] && $agent['role_slug'] !== 'super_admin') {
+                Response::error('Access denied.', 403);
+            }
+            if (!in_array($app['status'], ['Draft', 'New'], true)) {
+                Response::error('Only saved Draft leads can be deleted.', 409);
+            }
+
+            $dStmt = $pdo->prepare('SELECT stored_path FROM application_documents WHERE application_id = ?');
+            $dStmt->execute([$appId]);
+            foreach ($dStmt->fetchAll(PDO::FETCH_COLUMN) as $relPath) {
+                $abs = STORAGE_DOCS_DIR . '/' . ltrim((string) $relPath, '/');
+                if (is_file($abs)) {
+                    @unlink($abs);
+                }
+            }
+            $pdo->prepare('DELETE FROM applications WHERE id = ?')->execute([$appId]);
+            Security::auditLog((int) $agent['id'], 'application.draft_deleted', 'application', $appId, ['app_uid' => $app['app_uid']]);
+        });
+    }
+
     /**
      * Least-loaded automated lead distribution respecting manager availability,
      * project-level permissions, and max active lead workload limits.
@@ -364,13 +549,20 @@ class QueueEngine
             }
         }
 
-        $maxStmt = $pdo->prepare('SELECT setting_value FROM system_settings WHERE setting_key = "default_max_active_leads" LIMIT 1');
-        $maxStmt->execute();
-        $defaultMaxActive = max(1, (int) ($maxStmt->fetchColumn() ?: 5));
-        $hbTtl = max(30, min(600, (int) (env('MANAGER_HEARTBEAT_TTL_SECONDS', '90') ?: 90)));
+        $lockName = 'pf_auto_assign_' . (int) ($onlyCampaignId ?? 0);
+        $gotLock = (int) $pdo->query("SELECT COALESCE(GET_LOCK(" . $pdo->quote($lockName) . ", 0), 0)")->fetchColumn() === 1;
+        if (!$gotLock) {
+            return 0;
+        }
 
-        return Database::transaction(function (PDO $pdo) use ($onlyCampaignId, $defaultMaxActive, $hbTtl): int {
-            self::releaseExpiredLocks($pdo);
+        try {
+            $maxStmt = $pdo->prepare('SELECT setting_value FROM system_settings WHERE setting_key = "default_max_active_leads" LIMIT 1');
+            $maxStmt->execute();
+            $defaultMaxActive = max(1, (int) ($maxStmt->fetchColumn() ?: 5));
+            $hbTtl = max(30, min(600, (int) (env('MANAGER_HEARTBEAT_TTL_SECONDS', '90') ?: 90)));
+
+            return Database::transaction(function (PDO $pdo) use ($onlyCampaignId, $defaultMaxActive, $hbTtl): int {
+                self::releaseExpiredLocks($pdo);
 
             $where = ' WHERE a.status = "Queued" AND a.assigned_manager_id IS NULL';
             $params = [];
@@ -487,6 +679,12 @@ class QueueEngine
 
             return $assignedCount;
         });
+        } finally {
+            try {
+                $pdo->query('SELECT RELEASE_LOCK(' . $pdo->quote($lockName) . ')');
+            } catch (Throwable) {
+            }
+        }
     }
 
     public static function claimApplication(array $manager, ?int $appId = null, ?int $campaignId = null, ?int $expectedVersion = null): array
@@ -672,8 +870,7 @@ class QueueEngine
     public static function getLiveQueue(array $user, ?int $campaignId = null): array
     {
         $pdo = Database::pdo();
-        self::releaseExpiredLocks($pdo);
-        self::autoAssignQueuedApplications($campaignId);
+        self::runThrottledMaintenance($pdo);
 
         $where = ' WHERE a.status IN ("Queued", "Assigned", "Processing", "OTP Required", "Documents Required", "Verification Pending", "Verification Successful", "Verification Failed")';
         $params = [];
@@ -729,7 +926,6 @@ class QueueEngine
     public static function getQueueAnalytics(?int $campaignId = null): array
     {
         $pdo = Database::pdo();
-        self::releaseExpiredLocks($pdo);
         $hbTtl = max(30, min(600, (int) (env('MANAGER_HEARTBEAT_TTL_SECONDS', '90') ?: 90)));
 
         $where = ' WHERE 1=1';

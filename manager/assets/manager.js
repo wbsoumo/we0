@@ -17,6 +17,16 @@ $(function () {
     let activeLockVersion = 0;
     let mgrTrendChart = null;
 
+    window.addEventListener('pf:unauthorized', () => {
+        if (pollTimer) clearTimeout(pollTimer);
+        if (heartbeatTimer) clearInterval(heartbeatTimer);
+        if ($('#portalShell').is(':visible')) {
+            $('#portalShell').addClass('d-none');
+            $('#authGate').removeClass('d-none');
+            PF.toast('Session expired. Please sign in again.', 'warning');
+        }
+    });
+
     const docPreviewModal = {
         show: () => $('#docPreviewModal').modal('show'),
         hide: () => $('#docPreviewModal').modal('hide')
@@ -123,7 +133,7 @@ $(function () {
 
     function startHeartbeatTimer() {
         if (heartbeatTimer) clearInterval(heartbeatTimer);
-        heartbeatTimer = setInterval(() => sendHeartbeat(), 30000);
+        heartbeatTimer = setInterval(() => sendHeartbeat(), 20000);
     }
 
     $('#managerAvailabilitySelect').on('change', function () {
@@ -158,6 +168,7 @@ $(function () {
 
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden && $('#portalShell').is(':visible')) {
+            sendHeartbeat();
             if (currentTab === 'workspace' && activeAppId > 0) refreshWorkspace(true);
             else if (currentTab === 'queue') loadQueue(true);
             else if (currentTab === 'mine') loadMyApplications(true);
