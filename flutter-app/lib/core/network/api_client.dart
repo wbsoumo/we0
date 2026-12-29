@@ -14,10 +14,25 @@ class ApiException implements Exception {
 }
 
 class ApiClient {
+  static const String defaultBaseUrl = 'https://we0.site/api/v1';
+
   String baseUrl;
   String? bearerToken;
 
-  ApiClient({this.baseUrl = 'https://we0.site/api/v1', this.bearerToken});
+  ApiClient({String baseUrl = defaultBaseUrl, this.bearerToken})
+    : baseUrl = normalizeBaseUrl(baseUrl);
+
+  /// Normalizes a root website URL (e.g. `https://we0.site/`) to `/api/v1`.
+  static String normalizeBaseUrl(String raw) {
+    final trimmed = raw.trim().replaceAll(RegExp(r'/+$'), '');
+    if (trimmed.isEmpty) return defaultBaseUrl;
+    final parsed = Uri.tryParse(trimmed);
+    if (parsed == null) return defaultBaseUrl;
+    if (parsed.path.isEmpty || parsed.path == '/') {
+      return '$trimmed/api/v1';
+    }
+    return trimmed;
+  }
 
   Uri _uri(String path, [Map<String, String>? query]) {
     final cleanBase = baseUrl.replaceAll(RegExp(r'/+$'), '');

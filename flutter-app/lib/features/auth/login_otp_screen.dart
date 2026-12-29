@@ -287,16 +287,19 @@ class _LoginOtpScreenState extends State<LoginOtpScreen> {
                           ),
                           const SizedBox(height: 8),
                           OutlinedButton(
-                            onPressed: () {
-                              widget.store.updateBackendConfig(
+                            onPressed: () async {
+                              await widget.store.updateBackendConfig(
                                 usePreview: widget.store.previewMode,
                                 url: _urlCtrl.text,
                               );
-                              AppToast.show(
-                                context,
-                                'API endpoint updated',
-                                isSuccess: true,
-                              );
+                              _urlCtrl.text = widget.store.baseUrl;
+                              if (context.mounted) {
+                                AppToast.show(
+                                  context,
+                                  'API endpoint set to ${widget.store.baseUrl}',
+                                  isSuccess: true,
+                                );
+                              }
                             },
                             child: const Text('Save Endpoint'),
                           ),

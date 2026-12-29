@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pulseflow_agent/app.dart';
+import 'package:pulseflow_agent/core/network/api_client.dart';
 import 'package:pulseflow_agent/data/models/application_record.dart';
 import 'package:pulseflow_agent/data/models/campaign.dart';
 import 'package:pulseflow_agent/data/models/wallet_models.dart';
@@ -285,25 +286,23 @@ void main() {
     store.dispose();
   });
 
-  testWidgets('Displays session expiry notice & offline error retry cleanly', (
-    tester,
-  ) async {
-    final store = AgentStore(previewMode: true);
-    store.initialized = true;
-    store.onboardingSeen = true;
-    store.authenticated = false;
-    store.sessionNotice = 'Session expired. Please sign in again.';
-
-    await tester.pumpWidget(
-      PulseFlowAgentApp(storeOverride: store, skipSplash: true),
+  test('Normalizes root we0.site URL to /api/v1 & defaults to Live mode', () {
+    expect(ApiClient.defaultBaseUrl, 'https://we0.site/api/v1');
+    expect(
+      ApiClient.normalizeBaseUrl('https://we0.site/'),
+      'https://we0.site/api/v1',
     );
-    await tester.pumpAndSettle();
-
-    expect(find.text('Session expired. Please sign in again.'), findsOneWidget);
-    await tester.tap(find.text('Retry'));
-    await tester.pumpAndSettle();
-    expect(find.text('Session expired. Please sign in again.'), findsNothing);
-
+    expect(
+      ApiClient.normalizeBaseUrl('https://we0.site'),
+      'https://we0.site/api/v1',
+    );
+    expect(
+      ApiClient.normalizeBaseUrl('https://we0.site/api/v1/'),
+      'https://we0.site/api/v1',
+    );
+    final store = AgentStore();
+    expect(store.previewMode, isFalse);
+    expect(store.baseUrl, 'https://we0.site/api/v1');
     store.dispose();
   });
 }

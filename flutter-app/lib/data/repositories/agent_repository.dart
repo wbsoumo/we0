@@ -29,7 +29,7 @@ class AgentRepository {
   );
   int _nextId = 600;
 
-  AgentRepository({required this.apiClient, this.previewMode = true});
+  AgentRepository({required this.apiClient, this.previewMode = false});
 
   Future<String?> requestOtp(String identifier) async {
     if (previewMode) {

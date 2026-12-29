@@ -69,11 +69,16 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
       usePreview: widget.store.previewMode,
       url: _urlCtrl.text,
     );
+    _urlCtrl.text = widget.store.baseUrl;
     if (!widget.store.previewMode) {
       await widget.store.refreshAll();
     }
     if (mounted) {
-      AppToast.show(context, 'Backend settings saved', isSuccess: true);
+      AppToast.show(
+        context,
+        'Endpoint set to ${widget.store.baseUrl}',
+        isSuccess: true,
+      );
     }
   }
 

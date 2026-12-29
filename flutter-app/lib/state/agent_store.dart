@@ -158,7 +158,7 @@ class AgentStore extends ChangeNotifier {
     onboardingSeen = prefs.getBool('onboarding_seen') ?? false;
     final savedUrl = prefs.getString('api_base_url');
     if (savedUrl != null && savedUrl.isNotEmpty) {
-      apiClient.baseUrl = savedUrl;
+      apiClient.baseUrl = ApiClient.normalizeBaseUrl(savedUrl);
     }
     repository.previewMode = prefs.getBool('preview_mode') ?? false;
 
@@ -209,7 +209,9 @@ class AgentStore extends ChangeNotifier {
     required String url,
   }) async {
     repository.previewMode = usePreview;
-    apiClient.baseUrl = url.trim().isEmpty ? apiClient.baseUrl : url.trim();
+    apiClient.baseUrl = url.trim().isEmpty
+        ? apiClient.baseUrl
+        : ApiClient.normalizeBaseUrl(url);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('preview_mode', usePreview);
     await prefs.setString('api_base_url', apiClient.baseUrl);
