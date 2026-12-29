@@ -4,10 +4,12 @@ $(function () {
 
     let currentTab = 'overview';
     let pollTimer = null;
-    let pollMs = 3000;
+    let pollMs = 6000;
     let lastQueueSyncToken = '';
     let lastQueueRowsSig = '';
     let lastAdminChatSyncToken = '';
+    let lastDashSig = '';
+    let lastCampaignChartSig = '';
     let campaignChart = null;
     let activeAppId = 0;
     let activeAgentDetailId = 0;
@@ -63,12 +65,21 @@ $(function () {
         PF.api('POST', 'auth/logout', {}).always(() => location.reload());
     });
 
-    $('#mobileSidebarBtn').on('click', () => $('#adminSidebar').toggleClass('open'));
+    $('#mobileSidebarBtn').on('click', () => {
+        $('#adminSidebar').toggleClass('open');
+        $('#adminSidebarBackdrop').toggleClass('show', $('#adminSidebar').hasClass('open'));
+    });
+
+    $('#adminSidebarBackdrop').on('click', () => {
+        $('#adminSidebar').removeClass('open');
+        $('#adminSidebarBackdrop').removeClass('show');
+    });
 
     $('#adminNav a').on('click', function (e) {
         e.preventDefault();
         switchTab($(this).data('tab'));
         $('#adminSidebar').removeClass('open');
+        $('#adminSidebarBackdrop').removeClass('show');
     });
 
     $(document).on('click', '[data-jump]', function () {
@@ -150,27 +161,49 @@ $(function () {
         setBadge('#admNavNotifBadge', c.unread_notifications);
     }
 
+    function getAdminPollInterval() {
+        if (currentTab === 'application-workspace' && activeAppId > 0) return 3000;
+        if (currentTab === 'queue') return Math.max(5000, pollMs);
+        return 30000; // Dashboard & background refresh every 30s (never spam every 1-3s)
+    }
+
     function scheduleNextPoll() {
         if (pollTimer) clearTimeout(pollTimer);
         pollTimer = setTimeout(() => {
+            if (!document.hidden) {
+                if (currentTab === 'queue') loadQueue(true);
+                else if (currentTab === 'application-workspace' && activeAppId > 0) refreshAdminAppWorkspace(true);
+                else if (currentTab === 'overview') loadDashboard();
+            }
+            scheduleNextPoll();
+        }, getAdminPollInterval());
+    }
+
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && $('#portalShell').is(':visible')) {
             if (currentTab === 'queue') loadQueue(true);
             else if (currentTab === 'application-workspace' && activeAppId > 0) refreshAdminAppWorkspace(true);
             else if (currentTab === 'overview') loadDashboard();
             scheduleNextPoll();
-        }, currentTab === 'application-workspace' ? 2000 : pollMs);
-    }
+        }
+    });
 
     function startQueuePolling() {
-        pollMs = 3000;
+        pollMs = 6000;
         scheduleNextPoll();
     }
 
     // ------------------------------------------------------------------
     // Dashboard & Reports
     // ------------------------------------------------------------------
-    function loadDashboard() {
+    function loadDashboard(force = false) {
         PF.api('GET', 'dashboard').done(res => {
             updateSidebarCounters(res.sidebar_counts);
+            const sig = JSON.stringify([res.kpis, res.campaign_report, res.agent_report, res.manager_report]);
+            if (!force && sig === lastDashSig) {
+                return;
+            }
+            lastDashSig = sig;
             const k = res.kpis || {};
             const cards = [
                 ['Total Campaigns', k.total_campaigns, 'bi-megaphone', 'kpi-blue'],
@@ -187,7 +220,7 @@ $(function () {
                             <span class="small text-muted fw-semibold">${PF.esc(label)}</span>
                             <span class="kpi-icon ${cls}"><i class="bi ${icon}"></i></span>
                         </div>
-                        <div class="fs-4 fw-bold">${val ?? 0}</div>
+                        <div class="fs-4 fw-bold tabular-nums">${val ?? 0}</div>
                     </div>
                 </div>`).join(''));
 
@@ -205,7 +238,7 @@ $(function () {
 
             $('#reportAgentsBody').html((res.agent_report || []).map(a => `
                 <tr>
-                    <td><div class="fw-semibold">${PF.esc(a.full_name)}</div><div class="text-muted">${PF.esc(a.mobile)}</div></td>
+                    <td><div class="d-flex align-items-center gap-2">${PF.avatar(a.full_name)}<div><div class="fw-semibold">${PF.esc(a.full_name)}</div><div class="text-muted small">${PF.esc(a.mobile)}</div></div></div></td>
                     <td>${a.total_submitted}</td>
                     <td>${a.approved_count || 0}</td>
                     <td class="fw-semibold">${PF.money(a.earned_total)}</td>
@@ -213,7 +246,7 @@ $(function () {
 
             $('#reportManagersBody').html((res.manager_report || []).map(m => `
                 <tr>
-                    <td><div class="fw-semibold">${PF.esc(m.full_name)}</div><div class="text-muted">${PF.statusBadge(m.availability_status || 'offline')}</div></td>
+                    <td><div class="d-flex align-items-center gap-2">${PF.avatar(m.full_name)}<div><div class="fw-semibold">${PF.esc(m.full_name)}</div><div class="mt-1">${PF.statusBadge(m.availability_status || 'offline')}</div></div></div></td>
                     <td>${m.today_completed || 0} / <strong>${m.daily_target || 10}</strong> <span class="badge text-bg-light border">${m.daily_progress_pct || 0}%</span></td>
                     <td>${m.month_completed || 0} / <strong>${m.monthly_target || 200}</strong> <span class="badge text-bg-light border">${m.monthly_progress_pct || 0}%</span></td>
                     <td><span class="text-success fw-semibold">${m.approved_count || 0}</span> / <span class="text-muted">${m.on_hold_count || 0}</span> / <span class="text-danger">${m.rejected_count || 0}</span></td>
@@ -224,21 +257,42 @@ $(function () {
 
     function renderCampaignChart(rows) {
         const ctx = document.getElementById('campaignChart');
-        if (!ctx) return;
-        const labels = rows.slice(0, 8).map(r => r.title);
-        const total = rows.slice(0, 8).map(r => Number(r.total_apps || 0));
-        const approved = rows.slice(0, 8).map(r => Number(r.approved_apps || 0));
-        if (campaignChart) campaignChart.destroy();
+        if (!ctx || typeof Chart === 'undefined') return;
+        const slice = rows.slice(0, 8);
+        const labels = slice.map(r => r.title);
+        const total = slice.map(r => Number(r.total_apps || 0));
+        const approved = slice.map(r => Number(r.approved_apps || 0));
+        const chartSig = JSON.stringify([labels, total, approved]);
+        if (campaignChart && chartSig === lastCampaignChartSig) {
+            return;
+        }
+        lastCampaignChartSig = chartSig;
+        if (campaignChart) {
+            campaignChart.data.labels = labels;
+            campaignChart.data.datasets[0].data = total;
+            campaignChart.data.datasets[1].data = approved;
+            campaignChart.update('none');
+            return;
+        }
         campaignChart = new Chart(ctx, {
             type: 'bar',
             data: {
                 labels,
                 datasets: [
-                    { label: 'Submitted', data: total, backgroundColor: 'rgba(37, 99, 235, 0.72)', borderRadius: 6 },
-                    { label: 'Approved', data: approved, backgroundColor: 'rgba(16, 185, 129, 0.80)', borderRadius: 6 }
+                    { label: 'Submitted', data: total, backgroundColor: 'rgba(79, 70, 229, 0.82)', borderRadius: 6, barPercentage: 0.56 },
+                    { label: 'Approved', data: approved, backgroundColor: 'rgba(16, 185, 129, 0.85)', borderRadius: 6, barPercentage: 0.56 }
                 ]
             },
-            options: { responsive: true, plugins: { legend: { position: 'bottom' } }, scales: { y: { beginAtZero: true } } }
+            options: {
+                responsive: true,
+                maintainAspectRatio: true,
+                animation: { duration: 280 },
+                plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8 } } },
+                scales: {
+                    x: { grid: { display: false } },
+                    y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: 'rgba(15, 23, 42, 0.05)' } }
+                }
+            }
         });
     }
 
@@ -273,12 +327,17 @@ $(function () {
                     <td>${c.total_applications} (${c.queued_count} queued)</td>
                     <td>${PF.statusBadge(c.status)}</td>
                     <td class="text-end text-nowrap">
-                        <div class="btn-group btn-group-sm">
-                            <button class="btn btn-outline-primary btn-edit-camp" data-id="${c.id}">Edit</button>
-                            <button class="btn btn-outline-secondary btn-dup-camp" data-id="${c.id}">Duplicate</button>
-                            ${c.status !== 'published' ? `<button class="btn btn-outline-success btn-status-camp" data-id="${c.id}" data-status="published">Publish</button>` : ''}
-                            ${c.status === 'published' ? `<button class="btn btn-outline-warning btn-status-camp" data-id="${c.id}" data-status="paused">Pause</button>` : ''}
-                            ${c.status !== 'closed' ? `<button class="btn btn-outline-danger btn-status-camp" data-id="${c.id}" data-status="closed">Close</button>` : ''}
+                        <div class="d-inline-flex align-items-center gap-1">
+                            <button class="btn btn-xs btn-outline-primary btn-edit-camp" data-id="${c.id}">Edit</button>
+                            <div class="dropdown">
+                                <button class="btn btn-xs btn-outline-secondary" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="More actions"><i class="bi bi-three-dots"></i></button>
+                                <ul class="dropdown-menu dropdown-menu-end shadow-sm small">
+                                    <li><button class="dropdown-item btn-dup-camp" data-id="${c.id}"><i class="bi bi-copy me-2"></i>Duplicate</button></li>
+                                    ${c.status !== 'published' ? `<li><button class="dropdown-item text-success btn-status-camp" data-id="${c.id}" data-status="published"><i class="bi bi-play-circle me-2"></i>Publish Live</button></li>` : ''}
+                                    ${c.status === 'published' ? `<li><button class="dropdown-item text-warning btn-status-camp" data-id="${c.id}" data-status="paused"><i class="bi bi-pause-circle me-2"></i>Pause</button></li>` : ''}
+                                    ${c.status !== 'closed' ? `<li><hr class="dropdown-divider"></li><li><button class="dropdown-item text-danger btn-status-camp" data-id="${c.id}" data-status="closed"><i class="bi bi-x-circle me-2"></i>Close</button></li>` : ''}
+                                </ul>
+                            </div>
                         </div>
                     </td>
                 </tr>`;
@@ -757,8 +816,8 @@ $(function () {
                         <div class="doc-preview-tile text-center">
                             <a href="#" class="btn-adm-doc-preview text-decoration-none" data-url="${PF.esc(url)}" data-name="${PF.esc(d.original_name)}" data-img="${isImg ? '1' : '0'}">
                                 ${isImg
-                                    ? `<img src="${PF.esc(url)}" class="img-fluid rounded mb-1" style="height:78px;width:100%;object-fit:cover;">`
-                                    : `<div class="py-3 text-primary"><i class="bi bi-file-earmark-pdf fs-3"></i></div>`}
+                        ? `<img src="${PF.esc(url)}" class="img-fluid rounded mb-1" style="height:78px;width:100%;object-fit:cover;">`
+                        : `<div class="py-3 text-primary"><i class="bi bi-file-earmark-pdf fs-3"></i></div>`}
                                 <div class="small fw-semibold text-truncate text-dark">${PF.esc(d.field_key)}</div>
                                 <div class="text-muted text-truncate" style="font-size:0.7rem;">${PF.esc(d.original_name)}</div>
                             </a>
@@ -913,37 +972,57 @@ $(function () {
         const decision = $(this).data('decision');
         const creditAttr = $(this).attr('data-credit');
         const creditBalance = creditAttr !== '0';
-        let note = $('#admWsDecisionNote').val().trim();
+        const initialNote = $('#admWsDecisionNote').val().trim();
 
-        if (decision === 'Rejected' && !note) {
-            note = (prompt('Enter rejection reason (required):') || '').trim();
-            if (!note) {
-                PF.toast('Rejection reason is required.', 'warning');
-                return;
-            }
-        } else if (['On Hold', 'Documents Required'].includes(decision) && !note) {
-            const p = prompt(`Add note for "${decision}" (optional):`);
-            if (p === null) return;
-            note = p.trim();
+        const runDecision = (finalNote) => {
+            PF.api('POST', `applications/${activeAppId}/decision`, {
+                decision,
+                note: finalNote,
+                credit_balance: decision === 'Approved' ? creditBalance : false
+            }).done(res => {
+                $('#admWsDecisionNote').val('');
+                PF.toast(`Application marked ${decision}${decision === 'Approved' && creditBalance ? ' & credited' : ''}.`);
+                if (res.application) renderAdminAppWorkspace(res.application);
+                loadDashboard(true);
+                loadApplications();
+            }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Decision action failed.', 'error'));
+        };
+
+        if (decision === 'Rejected') {
+            PF.confirmDialog({
+                title: 'Reject Application',
+                message: 'Are you sure you want to reject this lead?',
+                tone: 'danger',
+                showInput: !initialNote,
+                requireInput: !initialNote,
+                inputLabel: 'Rejection Reason',
+                placeholder: 'Enter clear rejection reason...',
+                confirmText: 'Reject Lead'
+            }).done(val => runDecision(initialNote || val));
+            return;
         }
-
+        if (['On Hold', 'Documents Required'].includes(decision) && !initialNote) {
+            PF.confirmDialog({
+                title: decision,
+                message: `Move lead to "${decision}"?`,
+                showInput: true,
+                requireInput: false,
+                inputLabel: 'Reason / Note (optional)',
+                placeholder: 'Optional guidance...',
+                confirmText: 'Update Status'
+            }).done(val => runDecision(val));
+            return;
+        }
         if (decision === 'Approved' && creditBalance) {
-            if (!confirm('Approve this lead and credit campaign commission to agent wallet?')) return;
-        } else if (decision === 'Rejected') {
-            if (!confirm(`Confirm rejecting this lead? Reason: ${note}`)) return;
+            PF.confirmDialog({
+                title: 'Approve & Credit Commission',
+                message: 'Approve this lead and credit the campaign commission to the agent wallet?',
+                tone: 'emerald',
+                confirmText: 'Approve & Credit'
+            }).done(() => runDecision(initialNote));
+            return;
         }
-
-        PF.api('POST', `applications/${activeAppId}/decision`, {
-            decision,
-            note,
-            credit_balance: decision === 'Approved' ? creditBalance : false
-        }).done(res => {
-            $('#admWsDecisionNote').val('');
-            PF.toast(`Application marked ${decision}${decision === 'Approved' && creditBalance ? ' & credited' : ''}.`);
-            if (res.application) renderAdminAppWorkspace(res.application);
-            loadDashboard();
-            loadApplications();
-        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Decision action failed.', 'error'));
+        runDecision(initialNote);
     });
 
     // ------------------------------------------------------------------
@@ -1103,7 +1182,7 @@ $(function () {
         $('#agentsTableBody').html(filtered.map(u => `
             <tr>
                 <td class="mono fw-bold text-primary">${PF.esc(u.agent_code || ('AG' + String(u.id).padStart(4, '0')))}</td>
-                <td class="fw-semibold">${PF.esc(u.full_name)}</td>
+                <td><div class="d-flex align-items-center gap-2">${PF.avatar(u.full_name)}<span class="fw-semibold">${PF.esc(u.full_name)}</span></div></td>
                 <td class="mono">${PF.esc(u.mobile)}</td>
                 <td>${PF.esc(u.email || '-')}</td>
                 <td>${u.submitted_apps}</td>
@@ -1126,7 +1205,7 @@ $(function () {
             } else {
                 $(targetSelector).html(list.map(u => `
                     <tr>
-                        <td class="fw-semibold">${PF.esc(u.full_name)}</td>
+                        <td><div class="d-flex align-items-center gap-2">${PF.avatar(u.full_name)}<span class="fw-semibold">${PF.esc(u.full_name)}</span></div></td>
                         <td class="mono">${PF.esc(u.mobile)}</td>
                         <td>${PF.esc(u.email || '-')}</td>
                         <td><span class="badge text-bg-light border">${u.active_leads ?? 0} / ${u.max_active_leads ?? 5}</span></td>
@@ -1246,21 +1325,27 @@ $(function () {
     $(document).on('click', '.btn-ag-quick-status', function () {
         if (!activeAgentProfile) return;
         const nextStatus = $(this).data('status');
-        if (!confirm(`Change agent status to "${nextStatus}"?`)) return;
         const u = activeAgentProfile;
-        PF.api('POST', 'users', {
-            id: Number(u.id),
-            role: 'field_agent',
-            agent_code: u.agent_code || '',
-            full_name: u.full_name,
-            mobile: u.mobile,
-            email: u.email || '',
-            status: nextStatus
+        PF.confirmDialog({
+            title: 'Update Agent Status',
+            message: `Change ${u.full_name}'s account status to "${nextStatus}"?`,
+            tone: nextStatus === 'suspended' ? 'danger' : 'primary',
+            confirmText: `Set ${nextStatus}`
         }).done(() => {
-            PF.toast(`Agent status updated to ${nextStatus}.`);
-            loadAgentDetail(u.id);
-            loadUsers('field_agent', '#agentsTableBody');
-        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to update status.', 'error'));
+            PF.api('POST', 'users', {
+                id: Number(u.id),
+                role: 'field_agent',
+                agent_code: u.agent_code || '',
+                full_name: u.full_name,
+                mobile: u.mobile,
+                email: u.email || '',
+                status: nextStatus
+            }).done(() => {
+                PF.toast(`Agent status updated to ${nextStatus}.`);
+                loadAgentDetail(u.id);
+                loadUsers('field_agent', '#agentsTableBody');
+            }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to update status.', 'error'));
+        });
     });
 
     $(document).on('click', '.btn-ag-offer-act', function () {
@@ -1500,13 +1585,32 @@ $(function () {
     $(document).on('click', '.btn-wdr-act', function () {
         const id = $(this).data('id');
         const action = $(this).data('act');
-        let paymentRef = '';
+        const submitWdr = (paymentRef) => {
+            PF.api('POST', `withdrawals/${id}/process`, { action, payment_reference: paymentRef || '' })
+                .done(() => { PF.toast('Withdrawal updated.'); loadWalletAndWithdrawals(); loadDashboard(true); })
+                .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
+        };
         if (action === 'mark_paid') {
-            paymentRef = prompt('Enter payment reference ID (optional):') || '';
+            PF.confirmDialog({
+                title: 'Mark Withdrawal Paid',
+                message: 'Record payment reference / UTR to debit agent wallet:',
+                tone: 'emerald',
+                showInput: true,
+                requireInput: false,
+                inputLabel: 'Payment Reference (optional)',
+                placeholder: 'e.g. UTR123456789',
+                confirmText: 'Mark Paid'
+            }).done(val => submitWdr(val));
+        } else if (action === 'reject') {
+            PF.confirmDialog({
+                title: 'Reject Withdrawal',
+                message: 'Reject this payout request and release reserved balance back to agent wallet?',
+                tone: 'danger',
+                confirmText: 'Reject'
+            }).done(() => submitWdr(''));
+        } else {
+            submitWdr('');
         }
-        PF.api('POST', `withdrawals/${id}/process`, { action, payment_reference: paymentRef })
-            .done(() => { PF.toast('Withdrawal updated.'); loadWalletAndWithdrawals(); loadDashboard(); })
-            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
     });
 
     // ------------------------------------------------------------------

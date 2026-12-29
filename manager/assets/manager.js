@@ -6,11 +6,13 @@ $(function () {
     let currentUser = null;
     let pollTimer = null;
     let heartbeatTimer = null;
-    let pollMs = 5000;
+    let pollMs = 6000;
     let lastSyncToken = '';
     let lastQueueRowsSig = '';
     let lastChatSyncToken = '';
     let lastMyAppsSig = '';
+    let lastDashSig = '';
+    let lastTrendChartSig = '';
     let activeAppId = 0;
     let activeLockVersion = 0;
     let mgrTrendChart = null;
@@ -59,7 +61,14 @@ $(function () {
     });
 
     $('#managerLogoutBtn').on('click', () => PF.api('POST', 'auth/logout', {}).always(() => location.reload()));
-    $('#mobileSidebarBtn').on('click', () => $('#managerSidebar').toggleClass('open'));
+    $('#mobileSidebarBtn').on('click', () => {
+        $('#managerSidebar').toggleClass('open');
+        $('#managerSidebarBackdrop').toggleClass('show', $('#managerSidebar').hasClass('open'));
+    });
+    $('#managerSidebarBackdrop').on('click', () => {
+        $('#managerSidebar').removeClass('open');
+        $('#managerSidebarBackdrop').removeClass('show');
+    });
 
     function switchManagerTab(tab) {
         currentTab = tab;
@@ -70,10 +79,12 @@ $(function () {
         $('#managerKpiRow').toggleClass('d-none', tab !== 'dashboard');
         $('#pageHeading').text($(`#managerNav a[data-tab="${tab}"]`).find('span').first().text().trim() || $(`#managerNav a[data-tab="${tab}"]`).text().trim() || 'Workspace');
         $('#managerSidebar').removeClass('open');
+        $('#managerSidebarBackdrop').removeClass('show');
         if (tab === 'workspace') {
-            pollMs = 2000;
+            scheduleNextPoll();
         } else {
             loadAll();
+            scheduleNextPoll();
         }
     }
 
@@ -116,22 +127,41 @@ $(function () {
         setTimeout(() => { lastSyncToken = ''; loadAll(); }, 300);
     });
 
+    function getMgrPollInterval() {
+        if (currentTab === 'workspace' && activeAppId > 0) return 3000;
+        if (currentTab === 'queue') return Math.max(5000, pollMs);
+        if (currentTab === 'mine') return 10000;
+        return 30000; // Dashboard refreshes every 30s without resetting Chart.js
+    }
+
     function scheduleNextPoll() {
         if (pollTimer) clearTimeout(pollTimer);
         pollTimer = setTimeout(() => {
-            if (currentTab === 'workspace' && activeAppId > 0) {
-                refreshWorkspace(true);
-            } else {
-                loadDashboard();
-                if (currentTab === 'queue') loadQueue(true);
-                if (currentTab === 'mine') loadMyApplications(true);
+            if (!document.hidden) {
+                if (currentTab === 'workspace' && activeAppId > 0) {
+                    refreshWorkspace(true);
+                } else {
+                    if (currentTab === 'dashboard') loadDashboard();
+                    if (currentTab === 'queue') loadQueue(true);
+                    if (currentTab === 'mine') loadMyApplications(true);
+                }
             }
             scheduleNextPoll();
-        }, currentTab === 'workspace' ? 2000 : pollMs);
+        }, getMgrPollInterval());
     }
 
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && $('#portalShell').is(':visible')) {
+            if (currentTab === 'workspace' && activeAppId > 0) refreshWorkspace(true);
+            else if (currentTab === 'queue') loadQueue(true);
+            else if (currentTab === 'mine') loadMyApplications(true);
+            else if (currentTab === 'dashboard') loadDashboard();
+            scheduleNextPoll();
+        }
+    });
+
     function startPolling() {
-        pollMs = 3000;
+        pollMs = 6000;
         scheduleNextPoll();
     }
 
@@ -147,11 +177,16 @@ $(function () {
         setBadge('#mgrNavNotifBadge', c.unread_notifications);
     }
 
-    function loadDashboard() {
+    function loadDashboard(force = false) {
         PF.api('GET', 'dashboard').done(res => {
             const m = res.metrics || {};
             const p = res.profile || {};
             updateMgrSidebarCounters(res.sidebar_counts, res.assigned_active, p.max_active_leads);
+            const sig = JSON.stringify([res.assigned_active, res.pending_queue, m, res.daily_trend, res.assigned_campaigns, res.recent_applications]);
+            if (!force && sig === lastDashSig) {
+                return;
+            }
+            lastDashSig = sig;
             const cards = [
                 ['Assigned Active', `${res.assigned_active ?? 0} / ${p.max_active_leads ?? 5}`, 'bi-briefcase', 'kpi-blue'],
                 ['Pending Queue', res.pending_queue, 'bi-layers', 'kpi-amber'],
@@ -165,7 +200,7 @@ $(function () {
                             <span class="small text-muted fw-semibold">${PF.esc(label)}</span>
                             <span class="kpi-icon ${cls}"><i class="bi ${icon}"></i></span>
                         </div>
-                        <div class="fs-4 fw-bold">${PF.esc(val ?? 0)}</div>
+                        <div class="fs-4 fw-bold tabular-nums">${PF.esc(val ?? 0)}</div>
                     </div>
                 </div>`).join(''));
 
@@ -230,17 +265,37 @@ $(function () {
         const labels = rows.map(r => r.label);
         const completed = rows.map(r => Number(r.completed || 0));
         const target = rows.map(r => Number(r.target || 0));
-        if (mgrTrendChart) mgrTrendChart.destroy();
+        const chartSig = JSON.stringify([labels, completed, target]);
+        if (mgrTrendChart && chartSig === lastTrendChartSig) {
+            return;
+        }
+        lastTrendChartSig = chartSig;
+        if (mgrTrendChart) {
+            mgrTrendChart.data.labels = labels;
+            mgrTrendChart.data.datasets[0].data = completed;
+            mgrTrendChart.data.datasets[1].data = target;
+            mgrTrendChart.update('none');
+            return;
+        }
         mgrTrendChart = new Chart(ctx, {
             type: 'bar',
             data: {
                 labels,
                 datasets: [
-                    { label: 'Completed', data: completed, backgroundColor: 'rgba(16, 185, 129, 0.8)', borderRadius: 6 },
-                    { label: 'Daily Target', data: target, type: 'line', borderColor: 'rgba(37, 99, 235, 0.85)', borderDash: [5, 4], pointRadius: 2, tension: 0.2 }
+                    { label: 'Completed', data: completed, backgroundColor: 'rgba(16, 185, 129, 0.84)', borderRadius: 6, barPercentage: 0.56 },
+                    { label: 'Daily Target', data: target, type: 'line', borderColor: '#4f46e5', borderDash: [5, 4], pointRadius: 2.5, tension: 0.25 }
                 ]
             },
-            options: { responsive: true, plugins: { legend: { position: 'bottom' } }, scales: { y: { beginAtZero: true } } }
+            options: {
+                responsive: true,
+                maintainAspectRatio: true,
+                animation: { duration: 280 },
+                plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8 } } },
+                scales: {
+                    x: { grid: { display: false } },
+                    y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: 'rgba(15, 23, 42, 0.05)' } }
+                }
+            }
         });
     }
 
@@ -428,8 +483,8 @@ $(function () {
                             <div class="doc-preview-tile text-center">
                                 <a href="#" class="btn-doc-preview text-decoration-none" data-url="${PF.esc(url)}" data-name="${PF.esc(d.original_name)}" data-img="${isImg ? '1' : '0'}">
                                     ${isImg
-                                        ? `<img src="${PF.esc(url)}" class="img-fluid rounded mb-1" style="height:78px;width:100%;object-fit:cover;">`
-                                        : `<div class="py-3 text-primary"><i class="bi bi-file-earmark-pdf fs-3"></i></div>`}
+                            ? `<img src="${PF.esc(url)}" class="img-fluid rounded mb-1" style="height:78px;width:100%;object-fit:cover;">`
+                            : `<div class="py-3 text-primary"><i class="bi bi-file-earmark-pdf fs-3"></i></div>`}
                                     <div class="small fw-semibold text-truncate text-dark">${PF.esc(d.field_key)}</div>
                                     <div class="text-muted text-truncate" style="font-size:0.7rem;">${PF.esc(d.original_name)}</div>
                                 </a>
@@ -582,39 +637,64 @@ $(function () {
     $(document).on('click', '.btn-final-action', function () {
         if (!activeAppId) return;
         const action = $(this).data('action');
-        let note = $('#wsInternalNoteInput').val().trim();
-        if (action === 'reject' && !note) {
-            note = (prompt('Enter rejection reason (required):') || '').trim();
-            if (!note) {
-                PF.toast('Rejection reason is required.', 'warning');
-                return;
-            }
-        } else if (action === 'hold' && !note) {
-            const p = prompt('Enter reason for putting On Hold (optional):');
-            if (p === null) return;
-            note = p.trim();
-        }
+        const initialNote = $('#wsInternalNoteInput').val().trim();
 
-        if (action === 'approve_with_credit' && !confirm('Approve this lead AND credit campaign commission to the agent wallet?')) {
-            return;
-        }
-        if (action === 'direct_approve' && !confirm('Directly approve this lead without wallet credit?')) {
-            return;
-        }
-        if (action === 'reject' && !confirm(`Confirm rejecting this lead? Reason: ${note}`)) {
-            return;
-        }
+        const runFinal = (finalNote) => {
+            PF.api('POST', `applications/${activeAppId}/final-action`, {
+                action,
+                note: finalNote,
+                lock_version: activeLockVersion
+            }).done(res => {
+                $('#wsInternalNoteInput').val('');
+                PF.toast('Lead final action recorded.');
+                renderWorkspace(res.application);
+                loadDashboard(true);
+            }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
+        };
 
-        PF.api('POST', `applications/${activeAppId}/final-action`, {
-            action,
-            note,
-            lock_version: activeLockVersion
-        }).done(res => {
-            $('#wsInternalNoteInput').val('');
-            PF.toast('Lead final action recorded.');
-            renderWorkspace(res.application);
-            loadDashboard();
-        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
+        if (action === 'reject') {
+            PF.confirmDialog({
+                title: 'Reject Application',
+                message: 'Are you sure you want to reject this lead?',
+                tone: 'danger',
+                showInput: !initialNote,
+                requireInput: !initialNote,
+                inputLabel: 'Rejection Reason',
+                placeholder: 'Enter clear rejection reason...',
+                confirmText: 'Reject Lead'
+            }).done(val => runFinal(initialNote || val));
+            return;
+        }
+        if (action === 'hold' && !initialNote) {
+            PF.confirmDialog({
+                title: 'Put Lead On Hold',
+                message: 'Place this lead on hold?',
+                showInput: true,
+                requireInput: false,
+                inputLabel: 'Hold Reason (optional)',
+                placeholder: 'Optional note...',
+                confirmText: 'Put On Hold'
+            }).done(val => runFinal(val));
+            return;
+        }
+        if (action === 'approve_with_credit') {
+            PF.confirmDialog({
+                title: 'Approve & Credit Commission',
+                message: 'Approve this lead and credit the campaign commission to the agent wallet?',
+                tone: 'emerald',
+                confirmText: 'Approve & Credit'
+            }).done(() => runFinal(initialNote));
+            return;
+        }
+        if (action === 'direct_approve') {
+            PF.confirmDialog({
+                title: 'Direct Approve Lead',
+                message: 'Directly approve this lead without wallet credit?',
+                confirmText: 'Direct Approve'
+            }).done(() => runFinal(initialNote));
+            return;
+        }
+        runFinal(initialNote);
     });
 
     $('#btnRequestCustomerOtp').on('click', function () {
@@ -631,13 +711,24 @@ $(function () {
     $(document).on('click', '.btn-otp-wrong', function () {
         if (!activeAppId) return;
         const reqId = Number($(this).data('req-id'));
-        const reason = (prompt('Reason for Wrong OTP (optional):') || 'Incorrect OTP').trim();
-        PF.api('POST', `applications/${activeAppId}/otp-requests/${reqId}/wrong`, { reason, auto_reissue: true })
-            .done(res => {
-                PF.toast('Wrong OTP alert + retry request sent to Agent.');
-                renderWorkspace(res.application);
-            })
-            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
+        PF.confirmDialog({
+            title: 'Mark OTP Incorrect',
+            message: 'Notify the agent and automatically issue a fresh OTP retry request?',
+            tone: 'danger',
+            showInput: true,
+            requireInput: false,
+            defaultValue: 'Incorrect OTP',
+            inputLabel: 'Reason',
+            placeholder: 'e.g. OTP expired or mismatch',
+            confirmText: 'Flag & Reissue'
+        }).done(val => {
+            PF.api('POST', `applications/${activeAppId}/otp-requests/${reqId}/wrong`, { reason: val || 'Incorrect OTP', auto_reissue: true })
+                .done(res => {
+                    PF.toast('Wrong OTP alert + retry request sent to Agent.');
+                    renderWorkspace(res.application);
+                })
+                .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
+        });
     });
 
     $(document).on('click', '.btn-otp-verify', function () {

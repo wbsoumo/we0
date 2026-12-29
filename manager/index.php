@@ -30,58 +30,86 @@ if ($basePath === '.' || $basePath === '/') {
 <div class="toast-container position-fixed bottom-0 end-0 p-3" id="toastContainer"></div>
 
 <!-- Auth Gate -->
-<div id="authGate" class="container py-5 d-none" style="max-width:420px;">
-    <div class="glass-card p-4 p-md-5 mt-5">
-        <div class="text-center mb-4">
-            <div class="kpi-icon kpi-violet mx-auto mb-3"><i class="bi bi-inboxes"></i></div>
-            <h1 class="h5 fw-bold mb-1">Manager Portal Sign In</h1>
+<div id="authGate" class="container py-5 d-none pf-auth-shell">
+    <div class="glass-card overflow-hidden mt-4">
+        <div class="row g-0">
+            <div class="col-md-5 pf-auth-aside p-4 p-md-5 d-flex flex-column justify-content-between">
+                <div>
+                    <div class="d-inline-flex align-items-center gap-2 px-2 py-1 rounded-pill bg-white bg-opacity-10 small mb-4">
+                        <span class="pf-live-dot"></span><span>Processing Desk</span>
+                    </div>
+                    <h2 class="h4 fw-bold text-white mb-2">PulseFlow Manager</h2>
+                    <p class="small text-white-50 mb-0">Claim live leads atomically, verify KYC documents, chat with field agents, and manage OTP approvals.</p>
+                </div>
+                <div class="small text-white-50 mt-4 pt-3 border-top border-white border-opacity-10">
+                    Real-time queue • Atomic locks
+                </div>
+            </div>
+            <div class="col-md-7 p-4 p-md-5 bg-white">
+                <div class="mb-4">
+                    <span class="badge badge-status pf-pill-sky mb-2">Backend Manager</span>
+                    <h1 class="h5 fw-bold mb-1">Sign in to Manager Desk</h1>
+                </div>
+                <form id="managerLoginForm">
+                    <div class="mb-3"><label class="form-label small fw-semibold text-secondary">Email or Mobile</label><input type="text" class="form-control" id="loginIdentifier" placeholder="manager@pulseflow.in" required></div>
+                    <div class="mb-4"><label class="form-label small fw-semibold text-secondary">Password</label><input type="password" class="form-control" id="loginPassword" placeholder="Enter password" required></div>
+                    <button type="submit" class="btn btn-gradient-primary w-100 py-2">Sign In <i class="bi bi-arrow-right ms-1"></i></button>
+                </form>
+            </div>
         </div>
-        <form id="managerLoginForm">
-            <div class="mb-3"><label class="form-label small fw-semibold">Email or Mobile</label><input type="text" class="form-control" id="loginIdentifier" required></div>
-            <div class="mb-3"><label class="form-label small fw-semibold">Password</label><input type="password" class="form-control" id="loginPassword" required></div>
-            <button type="submit" class="btn btn-gradient-primary w-100">Sign In</button>
-        </form>
     </div>
 </div>
+
+<div class="pf-sidebar-backdrop" id="managerSidebarBackdrop"></div>
 
 <!-- Main Shell -->
 <div id="portalShell" class="d-none d-flex">
     <aside class="glass-sidebar p-3 d-flex flex-column" id="managerSidebar">
-        <div class="d-flex align-items-center justify-content-between mb-4 px-2">
-            <span class="fw-bold fs-5 brand-gradient">PulseFlow</span>
-            <span class="badge text-bg-secondary">Manager</span>
+        <div class="d-flex align-items-center justify-content-between mb-3 px-2 py-1">
+            <div class="d-flex align-items-center gap-2">
+                <span class="kpi-icon kpi-violet" style="width:30px;height:30px;font-size:0.9rem;"><i class="bi bi-inboxes"></i></span>
+                <span class="fw-bold fs-5 brand-gradient pf-heading">PulseFlow</span>
+            </div>
+            <span class="badge badge-status pf-pill-sky">Manager</span>
         </div>
         <ul class="nav nav-pills flex-column gap-1 mb-auto" id="managerNav">
+            <li class="pf-nav-section">Workspace</li>
             <li><a href="#dashboard" class="nav-link active" data-tab="dashboard"><i class="bi bi-speedometer2"></i><span>Dashboard</span></a></li>
-            <li><a href="#queue" class="nav-link d-flex justify-content-between align-items-center" data-tab="queue"><span><i class="bi bi-layers"></i>Live Queue</span><span class="badge text-bg-warning d-none" id="mgrNavQueueBadge">0</span></a></li>
-            <li><a href="#mine" class="nav-link d-flex justify-content-between align-items-center" data-tab="mine"><span><i class="bi bi-briefcase"></i>My Applications</span><span class="badge text-bg-primary d-none" id="mgrNavMineBadge">0</span></a></li>
+            <li><a href="#queue" class="nav-link d-flex justify-content-between align-items-center" data-tab="queue"><span><i class="bi bi-layers"></i>Live Queue</span><span class="badge rounded-pill text-bg-warning d-none" id="mgrNavQueueBadge">0</span></a></li>
+            <li><a href="#mine" class="nav-link d-flex justify-content-between align-items-center" data-tab="mine"><span><i class="bi bi-briefcase"></i>My Applications</span><span class="badge rounded-pill text-bg-primary d-none" id="mgrNavMineBadge">0</span></a></li>
             <li class="d-none" id="mgrWorkspaceNavItem"><a href="#workspace" class="nav-link" data-tab="workspace"><i class="bi bi-chat-square-text"></i><span>Active Workspace</span></a></li>
+            <li class="pf-nav-section">Directory</li>
             <li><a href="#campaigns" class="nav-link" data-tab="campaigns"><i class="bi bi-megaphone"></i><span>Live Campaigns</span></a></li>
-            <li><a href="#notifications" class="nav-link d-flex justify-content-between align-items-center" data-tab="notifications"><span><i class="bi bi-bell"></i>Notifications</span><span class="badge text-bg-danger d-none" id="mgrNavNotifBadge">0</span></a></li>
+            <li><a href="#notifications" class="nav-link d-flex justify-content-between align-items-center" data-tab="notifications"><span><i class="bi bi-bell"></i>Notifications</span><span class="badge rounded-pill text-bg-danger d-none" id="mgrNavNotifBadge">0</span></a></li>
         </ul>
         <div class="pt-3 border-top mt-3">
-            <div class="small fw-semibold px-2 text-truncate" id="managerUserName">-</div>
-            <button id="managerLogoutBtn" class="btn btn-sm btn-outline-danger w-100 mt-2"><i class="bi bi-box-arrow-right me-1"></i>Sign Out</button>
+            <div class="d-flex align-items-center gap-2 px-2 mb-2">
+                <span class="pf-avatar">BM</span>
+                <div class="small fw-semibold text-truncate" id="managerUserName">-</div>
+            </div>
+            <button id="managerLogoutBtn" class="btn btn-sm btn-outline-secondary w-100"><i class="bi bi-box-arrow-right me-1"></i>Sign Out</button>
         </div>
     </aside>
 
-    <div class="flex-grow-1 p-3 p-lg-4" style="min-width:0;">
-        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-            <div class="d-flex align-items-center gap-2">
+    <div class="flex-grow-1 d-flex flex-column" style="min-width:0;">
+        <header class="pf-topbar d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div class="d-flex align-items-center gap-2 min-width-0">
                 <button class="btn btn-sm btn-outline-secondary d-lg-none" id="mobileSidebarBtn"><i class="bi bi-list"></i></button>
-                <h1 class="h4 fw-bold mb-0" id="pageHeading">Dashboard</h1>
+                <span class="text-muted small d-none d-sm-inline">Manager /</span>
+                <h1 class="h5 fw-bold mb-0 text-truncate" id="pageHeading">Dashboard</h1>
             </div>
-            <div class="d-flex align-items-center gap-2">
-                <span class="badge text-bg-light border mono" id="mgrLoadBadge">Load: 0/5</span>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <span class="badge badge-status pf-pill-slate mono" id="mgrLoadBadge">Load: 0/5</span>
                 <select class="form-select form-select-sm" id="managerAvailabilitySelect" style="width:auto;">
                     <option value="online">Online</option>
                     <option value="busy">Busy</option>
                     <option value="offline">Offline</option>
                 </select>
                 <button class="btn btn-sm btn-gradient-primary" id="claimNextBtn"><i class="bi bi-lightning-charge me-1"></i>Claim Next</button>
-                <button class="btn btn-sm btn-outline-primary" id="refreshBtn"><i class="bi bi-arrow-clockwise"></i></button>
+                <button class="btn btn-sm btn-outline-secondary" id="refreshBtn" title="Refresh view"><i class="bi bi-arrow-clockwise"></i></button>
             </div>
-        </div>
+        </header>
+        <div class="p-3 p-lg-4">
 
         <!-- KPIs -->
         <div class="row g-3 mb-4" id="managerKpiRow"></div>
@@ -340,6 +368,7 @@ if ($basePath === '.' || $basePath === '/') {
                 </div>
             </div>
         </section>
+        </div>
     </div>
 </div>
 

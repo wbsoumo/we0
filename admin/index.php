@@ -30,64 +30,93 @@ if ($basePath === '.' || $basePath === '/') {
 <div class="toast-container position-fixed bottom-0 end-0 p-3" id="toastContainer"></div>
 
 <!-- Auth Gate -->
-<div id="authGate" class="container py-5 d-none" style="max-width:420px;">
-    <div class="glass-card p-4 p-md-5 mt-5">
-        <div class="text-center mb-4">
-            <div class="kpi-icon kpi-blue mx-auto mb-3"><i class="bi bi-shield-lock"></i></div>
-            <h1 class="h5 fw-bold mb-1">Super Admin Sign In</h1>
+<div id="authGate" class="container py-5 d-none pf-auth-shell">
+    <div class="glass-card overflow-hidden mt-4">
+        <div class="row g-0">
+            <div class="col-md-5 pf-auth-aside p-4 p-md-5 d-flex flex-column justify-content-between">
+                <div>
+                    <div class="d-inline-flex align-items-center gap-2 px-2 py-1 rounded-pill bg-white bg-opacity-10 small mb-4">
+                        <span class="pf-live-dot"></span><span>Control Plane</span>
+                    </div>
+                    <h2 class="h4 fw-bold text-white mb-2">PulseFlow Admin</h2>
+                    <p class="small text-white-50 mb-0">Orchestrate campaigns, manager permissions, live lead queues, and wallet payouts from one unified console.</p>
+                </div>
+                <div class="small text-white-50 mt-4 pt-3 border-top border-white border-opacity-10">
+                    Role-based access • Audit logged
+                </div>
+            </div>
+            <div class="col-md-7 p-4 p-md-5 bg-white">
+                <div class="mb-4">
+                    <span class="badge badge-status pf-pill-indigo mb-2">Super Admin</span>
+                    <h1 class="h5 fw-bold mb-1">Sign in to your workspace</h1>
+                </div>
+                <form id="adminLoginForm">
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold text-secondary">Email or Mobile</label>
+                        <input type="text" class="form-control" id="loginIdentifier" placeholder="admin@pulseflow.in" required>
+                    </div>
+                    <div class="mb-4">
+                        <label class="form-label small fw-semibold text-secondary">Password</label>
+                        <input type="password" class="form-control" id="loginPassword" placeholder="Enter password" required>
+                    </div>
+                    <button type="submit" class="btn btn-gradient-primary w-100 py-2">Sign In <i class="bi bi-arrow-right ms-1"></i></button>
+                </form>
+            </div>
         </div>
-        <form id="adminLoginForm">
-            <div class="mb-3">
-                <label class="form-label small fw-semibold">Email or Mobile</label>
-                <input type="text" class="form-control" id="loginIdentifier" required>
-            </div>
-            <div class="mb-3">
-                <label class="form-label small fw-semibold">Password</label>
-                <input type="password" class="form-control" id="loginPassword" required>
-            </div>
-            <button type="submit" class="btn btn-gradient-primary w-100">Sign In</button>
-        </form>
     </div>
 </div>
+
+<div class="pf-sidebar-backdrop" id="adminSidebarBackdrop"></div>
 
 <!-- Main Portal Shell -->
 <div id="portalShell" class="d-none d-flex">
     <aside class="glass-sidebar p-3 d-flex flex-column" id="adminSidebar">
-        <div class="d-flex align-items-center justify-content-between mb-4 px-2">
-            <span class="fw-bold fs-5 brand-gradient">PulseFlow</span>
-            <span class="badge text-bg-primary">Admin</span>
+        <div class="d-flex align-items-center justify-content-between mb-3 px-2 py-1">
+            <div class="d-flex align-items-center gap-2">
+                <span class="kpi-icon kpi-blue" style="width:30px;height:30px;font-size:0.9rem;"><i class="bi bi-layers-half"></i></span>
+                <span class="fw-bold fs-5 brand-gradient pf-heading">PulseFlow</span>
+            </div>
+            <span class="badge badge-status pf-pill-indigo">Admin</span>
         </div>
         <ul class="nav nav-pills flex-column gap-1 mb-auto" id="adminNav">
+            <li class="pf-nav-section">Operations</li>
             <li><a href="#overview" class="nav-link active" data-tab="overview"><i class="bi bi-grid-1x2"></i><span>Dashboard</span></a></li>
-            <li><a href="#campaigns" class="nav-link d-flex justify-content-between align-items-center" data-tab="campaigns"><span><i class="bi bi-megaphone"></i>Campaigns</span><span class="badge text-bg-warning d-none" id="admNavCampBadge">0</span></a></li>
-            <li><a href="#applications" class="nav-link d-flex justify-content-between align-items-center" data-tab="applications"><span><i class="bi bi-file-earmark-check"></i>Applications</span><span class="badge text-bg-primary d-none" id="admNavAppsBadge">0</span></a></li>
+            <li><a href="#campaigns" class="nav-link d-flex justify-content-between align-items-center" data-tab="campaigns"><span><i class="bi bi-megaphone"></i>Campaigns</span><span class="badge rounded-pill text-bg-warning d-none" id="admNavCampBadge">0</span></a></li>
+            <li><a href="#applications" class="nav-link d-flex justify-content-between align-items-center" data-tab="applications"><span><i class="bi bi-file-earmark-check"></i>Applications</span><span class="badge rounded-pill text-bg-primary d-none" id="admNavAppsBadge">0</span></a></li>
             <li class="d-none" id="admAppWsNavItem"><a href="#application-workspace" class="nav-link" data-tab="application-workspace"><i class="bi bi-window-sidebar"></i><span>Lead Review</span></a></li>
-            <li><a href="#queue" class="nav-link d-flex justify-content-between align-items-center" data-tab="queue"><span><i class="bi bi-layers"></i>Live Queue</span><span class="badge text-bg-info d-none" id="admNavQueueBadge">0</span></a></li>
+            <li><a href="#queue" class="nav-link d-flex justify-content-between align-items-center" data-tab="queue"><span><i class="bi bi-layers"></i>Live Queue</span><span class="badge rounded-pill text-bg-info d-none" id="admNavQueueBadge">0</span></a></li>
+            <li class="pf-nav-section">People</li>
             <li><a href="#agents" class="nav-link" data-tab="agents"><i class="bi bi-people"></i><span>Agents</span></a></li>
             <li class="d-none" id="admAgentWsNavItem"><a href="#agent-detail" class="nav-link" data-tab="agent-detail"><i class="bi bi-person-vcard"></i><span>Agent Profile</span></a></li>
             <li><a href="#managers" class="nav-link" data-tab="managers"><i class="bi bi-person-badge"></i><span>Managers</span></a></li>
-            <li><a href="#wallet" class="nav-link d-flex justify-content-between align-items-center" data-tab="wallet"><span><i class="bi bi-wallet2"></i>Wallets &amp; Payouts</span><span class="badge text-bg-danger d-none" id="admNavWalletBadge">0</span></a></li>
+            <li class="pf-nav-section">Finance &amp; System</li>
+            <li><a href="#wallet" class="nav-link d-flex justify-content-between align-items-center" data-tab="wallet"><span><i class="bi bi-wallet2"></i>Wallets &amp; Payouts</span><span class="badge rounded-pill text-bg-danger d-none" id="admNavWalletBadge">0</span></a></li>
             <li><a href="#reports" class="nav-link" data-tab="reports"><i class="bi bi-bar-chart"></i><span>Reports</span></a></li>
-            <li><a href="#notifications" class="nav-link d-flex justify-content-between align-items-center" data-tab="notifications"><span><i class="bi bi-bell"></i>Notifications</span><span class="badge text-bg-danger d-none" id="admNavNotifBadge">0</span></a></li>
+            <li><a href="#notifications" class="nav-link d-flex justify-content-between align-items-center" data-tab="notifications"><span><i class="bi bi-bell"></i>Notifications</span><span class="badge rounded-pill text-bg-danger d-none" id="admNavNotifBadge">0</span></a></li>
             <li><a href="#settings" class="nav-link" data-tab="settings"><i class="bi bi-gear"></i><span>Settings &amp; RBAC</span></a></li>
         </ul>
         <div class="pt-3 border-top mt-3">
-            <div class="small fw-semibold px-2 text-truncate" id="adminUserName">-</div>
-            <button id="adminLogoutBtn" class="btn btn-sm btn-outline-danger w-100 mt-2"><i class="bi bi-box-arrow-right me-1"></i>Sign Out</button>
+            <div class="d-flex align-items-center gap-2 px-2 mb-2">
+                <span class="pf-avatar">SA</span>
+                <div class="small fw-semibold text-truncate" id="adminUserName">-</div>
+            </div>
+            <button id="adminLogoutBtn" class="btn btn-sm btn-outline-secondary w-100"><i class="bi bi-box-arrow-right me-1"></i>Sign Out</button>
         </div>
     </aside>
 
-    <div class="flex-grow-1 p-3 p-lg-4" style="min-width:0;">
-        <div class="d-flex justify-content-between align-items-center mb-4">
-            <div class="d-flex align-items-center gap-2">
+    <div class="flex-grow-1 d-flex flex-column" style="min-width:0;">
+        <header class="pf-topbar d-flex justify-content-between align-items-center gap-2">
+            <div class="d-flex align-items-center gap-2 min-width-0">
                 <button class="btn btn-sm btn-outline-secondary d-lg-none" id="mobileSidebarBtn"><i class="bi bi-list"></i></button>
-                <h1 class="h4 fw-bold mb-0" id="pageHeading">Dashboard</h1>
+                <span class="text-muted small d-none d-sm-inline">Admin /</span>
+                <h1 class="h5 fw-bold mb-0 text-truncate" id="pageHeading">Dashboard</h1>
             </div>
-            <div class="d-flex align-items-center gap-2">
-                <span class="badge text-bg-light border"><i class="bi bi-broadcast text-success me-1"></i>Live Sync</span>
-                <button class="btn btn-sm btn-outline-primary" id="refreshAllBtn"><i class="bi bi-arrow-clockwise"></i></button>
+            <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                <span class="pf-live-pill"><span class="pf-live-dot"></span><span>Live Sync</span></span>
+                <button class="btn btn-sm btn-outline-secondary" id="refreshAllBtn" title="Refresh active view"><i class="bi bi-arrow-clockwise"></i></button>
             </div>
-        </div>
+        </header>
+        <div class="p-3 p-lg-4">
 
         <!-- TAB: OVERVIEW -->
         <section class="admin-tab" id="tab-overview">
@@ -771,6 +800,7 @@ if ($basePath === '.' || $basePath === '/') {
                 </div>
             </div>
         </section>
+        </div>
     </div>
 </div>
 
