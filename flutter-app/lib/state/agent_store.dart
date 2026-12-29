@@ -31,7 +31,10 @@ class AgentStore extends ChangeNotifier {
   List<AppNotification> notifications = [];
 
   Timer? _pollTimer;
-  int pollIntervalSeconds = 5;
+  int pollIntervalSeconds = 6;
+  bool _inForeground = true;
+  bool _isRefreshing = false;
+  String? sessionNotice;
   String _lastSyncToken = '';
   String? pendingDeepLink;
   void Function(String deepLink)? onDeepLinkRequested;
@@ -44,9 +47,14 @@ class AgentStore extends ChangeNotifier {
   final Set<int> _autoOpenedAssignedAppIds = {};
 
   AgentStore({bool previewMode = false, SecureTokenStore? tokenStoreOverride})
-      : apiClient = ApiClient(),
-        tokenStore = tokenStoreOverride ?? SecureTokenStore(usePlatformStorage: !previewMode) {
-    repository = AgentRepository(apiClient: apiClient, previewMode: previewMode);
+    : apiClient = ApiClient(),
+      tokenStore =
+          tokenStoreOverride ??
+          SecureTokenStore(usePlatformStorage: !previewMode) {
+    repository = AgentRepository(
+      apiClient: apiClient,
+      previewMode: previewMode,
+    );
     FcmService.instance.onTokenRegistered = (token) => syncDeviceToken(token);
     FcmService.instance.onForegroundMessage = () => refreshAll(silent: true);
     FcmService.instance.onLiveBannerEvent = (data) {
@@ -79,26 +87,29 @@ class AgentStore extends ChangeNotifier {
   bool get previewMode => repository.previewMode;
   String get baseUrl => apiClient.baseUrl;
 
-  int get unreadNotificationCount => notifications.where((n) => !n.isRead).length;
+  int get unreadNotificationCount =>
+      notifications.where((n) => !n.isRead).length;
   List<ApplicationRecord> get draftApplications =>
       applications.where((a) => a.status == 'Draft').toList();
   List<ApplicationRecord> get queuedAndActiveApplications => applications
-      .where((a) => const [
-            'New',
-            'Submitted',
-            'Queued',
-            'Assigned',
-            'Processing',
-            'OTP Required',
-            'Documents Required',
-            'Processing Completed',
-            'Pending Admin Review',
-            'On Hold',
-            'Verification Pending',
-            'Verification Successful',
-            'Verification Failed',
-            'In Review',
-          ].contains(a.status))
+      .where(
+        (a) => const [
+          'New',
+          'Submitted',
+          'Queued',
+          'Assigned',
+          'Processing',
+          'OTP Required',
+          'Documents Required',
+          'Processing Completed',
+          'Pending Admin Review',
+          'On Hold',
+          'Verification Pending',
+          'Verification Successful',
+          'Verification Failed',
+          'In Review',
+        ].contains(a.status),
+      )
       .toList();
 
   void dismissOtpPrompt() {
@@ -116,7 +127,12 @@ class AgentStore extends ChangeNotifier {
       if (hadBaseline &&
           prevStatus != null &&
           const ['New', 'Submitted', 'Queued'].contains(prevStatus) &&
-          const ['Assigned', 'Processing', 'OTP Required', 'Documents Required'].contains(app.status) &&
+          const [
+            'Assigned',
+            'Processing',
+            'OTP Required',
+            'Documents Required',
+          ].contains(app.status) &&
           !_autoOpenedAssignedAppIds.contains(app.id)) {
         _autoOpenedAssignedAppIds.add(app.id);
         onAutoOpenChatRequested?.call(app);
@@ -150,6 +166,7 @@ class AgentStore extends ChangeNotifier {
     if (savedToken != null && savedToken.isNotEmpty) {
       apiClient.bearerToken = savedToken;
       authenticated = true;
+      sessionNotice = null;
       user = AgentUser(
         id: prefs.getInt('user_id') ?? 101,
         agentCode: prefs.getString('user_agent_code') ?? 'AG0101',
@@ -187,7 +204,10 @@ class AgentStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> updateBackendConfig({required bool usePreview, required String url}) async {
+  Future<void> updateBackendConfig({
+    required bool usePreview,
+    required String url,
+  }) async {
     repository.previewMode = usePreview;
     apiClient.baseUrl = url.trim().isEmpty ? apiClient.baseUrl : url.trim();
     final prefs = await SharedPreferences.getInstance();
@@ -202,10 +222,16 @@ class AgentStore extends ChangeNotifier {
 
   Future<void> verifyOtp(String identifier, String otp) async {
     final fcm = await FcmService.instance.fetchToken();
-    final (token, loggedUser) = await repository.verifyOtp(identifier, otp, fcmToken: fcm);
+    final (token, loggedUser) = await repository.verifyOtp(
+      identifier,
+      otp,
+      fcmToken: fcm,
+    );
     apiClient.bearerToken = token;
     user = loggedUser;
     authenticated = true;
+    sessionNotice = null;
+    errorMessage = null;
 
     await tokenStore.writeToken(token);
     final prefs = await SharedPreferences.getInstance();
@@ -225,17 +251,19 @@ class AgentStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> logout() async {
+  Future<void> logout({String? notice}) async {
     stopPolling();
     await repository.logout();
     authenticated = false;
     user = null;
+    sessionNotice = notice;
     await tokenStore.clearToken();
     notifyListeners();
   }
 
   Future<void> refreshAll({bool silent = false}) async {
-    if (!authenticated) return;
+    if (!authenticated || _isRefreshing) return;
+    _isRefreshing = true;
     if (!silent) {
       loading = true;
       errorMessage = null;
@@ -270,7 +298,8 @@ class AgentStore extends ChangeNotifier {
     final nRes = await nFuture;
 
     if (unauthorized && !repository.previewMode) {
-      await logout();
+      _isRefreshing = false;
+      await logout(notice: 'Session expired. Please sign in again.');
       loading = false;
       notifyListeners();
       return;
@@ -291,10 +320,13 @@ class AgentStore extends ChangeNotifier {
       // Show Uber-style bottom alert for newly arrived unread campaign launch/approval
       for (final n in notifications) {
         if (!n.isRead &&
-            (n.eventType == 'campaign_published' || n.eventType == 'campaign_access_approved') &&
+            (n.eventType == 'campaign_published' ||
+                n.eventType == 'campaign_access_approved') &&
             !_seenBannerNotifIds.contains(n.id)) {
           _seenBannerNotifIds.add(n.id);
-          if (activeLiveBanner == null && n.deepLink != null && n.deepLink!.isNotEmpty) {
+          if (activeLiveBanner == null &&
+              n.deepLink != null &&
+              n.deepLink!.isNotEmpty) {
             activeLiveBanner = {
               'title': n.title,
               'body': n.body,
@@ -311,6 +343,7 @@ class AgentStore extends ChangeNotifier {
     errorMessage = firstError;
     _updateAdaptiveInterval();
     loading = false;
+    _isRefreshing = false;
     notifyListeners();
   }
 
@@ -320,8 +353,14 @@ class AgentStore extends ChangeNotifier {
     return status;
   }
 
-  Future<ApplicationRecord> fetchApplicationDetail(int appId, {bool markRead = false}) async {
-    final detail = await repository.fetchApplicationDetail(appId, markRead: markRead);
+  Future<ApplicationRecord> fetchApplicationDetail(
+    int appId, {
+    bool markRead = false,
+  }) async {
+    final detail = await repository.fetchApplicationDetail(
+      appId,
+      markRead: markRead,
+    );
     final idx = applications.indexWhere((a) => a.id == appId);
     if (idx != -1) {
       applications = [
@@ -341,7 +380,12 @@ class AgentStore extends ChangeNotifier {
     String? filePath,
     String? fileName,
   }) async {
-    final detail = await repository.sendChatMessage(appId, message, filePath: filePath, fileName: fileName);
+    final detail = await repository.sendChatMessage(
+      appId,
+      message,
+      filePath: filePath,
+      fileName: fileName,
+    );
     final idx = applications.indexWhere((a) => a.id == appId);
     if (idx != -1) {
       applications = [
@@ -354,7 +398,11 @@ class AgentStore extends ChangeNotifier {
     return detail;
   }
 
-  Future<ApplicationRecord> submitOtpRequest(int appId, int reqId, String otp) async {
+  Future<ApplicationRecord> submitOtpRequest(
+    int appId,
+    int reqId,
+    String otp,
+  ) async {
     final detail = await repository.submitOtpRequest(appId, reqId, otp);
     final idx = applications.indexWhere((a) => a.id == appId);
     if (idx != -1) {
@@ -388,7 +436,19 @@ class AgentStore extends ChangeNotifier {
   }
 
   void _updateAdaptiveInterval() {
-    pollIntervalSeconds = 5;
+    pollIntervalSeconds = 6;
+  }
+
+  void setForegroundState(bool inForeground) {
+    if (_inForeground == inForeground) return;
+    _inForeground = inForeground;
+    if (!authenticated || repository.previewMode) return;
+    if (inForeground) {
+      unawaited(refreshAll(silent: true));
+      startPolling();
+    } else {
+      stopPolling();
+    }
   }
 
   Future<ApplicationRecord> submitApplication({
@@ -430,7 +490,11 @@ class AgentStore extends ChangeNotifier {
     return updated;
   }
 
-  Future<void> requestWithdrawal(double amount, String method, String account) async {
+  Future<void> requestWithdrawal(
+    double amount,
+    String method,
+    String account,
+  ) async {
     await repository.requestWithdrawal(amount, method, account);
     await refreshAll(silent: true);
   }
@@ -452,16 +516,19 @@ class AgentStore extends ChangeNotifier {
 
   void _schedulePoll() {
     stopPolling();
+    if (!_inForeground) return;
     _pollTimer = Timer(Duration(seconds: pollIntervalSeconds), () async {
-      await _adaptiveQueueTick();
-      if (authenticated && !repository.previewMode) {
+      if (_inForeground) {
+        await _adaptiveQueueTick();
+      }
+      if (authenticated && !repository.previewMode && _inForeground) {
         _schedulePoll();
       }
     });
   }
 
   void startPolling() {
-    if (!authenticated || repository.previewMode) return;
+    if (!authenticated || repository.previewMode || !_inForeground) return;
     _updateAdaptiveInterval();
     _schedulePoll();
   }

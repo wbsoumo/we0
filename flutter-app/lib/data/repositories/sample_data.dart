@@ -20,7 +20,8 @@ class SamplePreviewData {
       id: 1,
       title: 'Zero-Balance Digital Savings',
       category: 'Banking',
-      description: 'Instant digital savings account opening with KYC verification.',
+      description:
+          'Instant digital savings account opening with KYC verification.',
       status: 'published',
       allowDirectPublic: true,
       agentAccessStatus: 'approved',
@@ -28,7 +29,14 @@ class SamplePreviewData {
       duplicateMobileScope: 'campaign',
       providerOtpEnabled: true,
       providerCode: 'finbank_ekyc',
-      stages: ['Submitted', 'Queued', 'Assigned', 'Processing', 'Verification Pending', 'Approved'],
+      stages: [
+        'Submitted',
+        'Queued',
+        'Assigned',
+        'Processing',
+        'Verification Pending',
+        'Approved',
+      ],
       fields: [
         CampaignField(
           id: 11,
@@ -74,14 +82,22 @@ class SamplePreviewData {
       id: 2,
       title: 'Merchant QR & Soundbox Onboarding',
       category: 'Merchant',
-      description: 'Onboard retail merchants with shop photo and GST/Trade details.',
+      description:
+          'Onboard retail merchants with shop photo and GST/Trade details.',
       status: 'published',
       allowDirectPublic: true,
       agentAccessStatus: 'approved',
       commissionAmount: 450.0,
       duplicateMobileScope: 'global',
       providerOtpEnabled: false,
-      stages: ['Submitted', 'Queued', 'Assigned', 'Processing', 'In Review', 'Approved'],
+      stages: [
+        'Submitted',
+        'Queued',
+        'Assigned',
+        'Processing',
+        'In Review',
+        'Approved',
+      ],
       fields: [
         CampaignField(
           id: 21,
@@ -96,7 +112,13 @@ class SamplePreviewData {
           label: 'Business Category',
           fieldType: CampaignFieldType.dropdown,
           isRequired: true,
-          options: ['Grocery', 'Pharmacy', 'Electronics', 'Restaurant', 'Apparel'],
+          options: [
+            'Grocery',
+            'Pharmacy',
+            'Electronics',
+            'Restaurant',
+            'Apparel',
+          ],
         ),
         CampaignField(
           id: 23,
@@ -142,7 +164,8 @@ class SamplePreviewData {
       id: 4,
       title: 'Platinum Credit Card Promo',
       category: 'Finance',
-      description: 'Premium lifetime free credit card offer. Request Admin approval to unlock.',
+      description:
+          'Premium lifetime free credit card offer. Request Admin approval to unlock.',
       status: 'published',
       visibility: 'public',
       allowDirectPublic: false,
@@ -151,7 +174,13 @@ class SamplePreviewData {
       duplicateMobileScope: 'campaign',
       providerOtpEnabled: false,
       fields: [
-        CampaignField(id: 41, fieldKey: 'pan_number', label: 'PAN Number', fieldType: CampaignFieldType.text, isRequired: true),
+        CampaignField(
+          id: 41,
+          fieldKey: 'pan_number',
+          label: 'PAN Number',
+          fieldType: CampaignFieldType.text,
+          isRequired: true,
+        ),
       ],
     ),
   ];
@@ -173,12 +202,41 @@ class SamplePreviewData {
       commissionSnapshot: 320.0,
       managerName: 'Priya Nair',
       createdAt: '2026-12-11 11:20:00',
-      formData: {'pan_number': 'ABCDE1234F', 'dob': '1996-05-14', 'city': 'Kolkata'},
-      documents: [ApplicationDocument(id: 1, fieldKey: 'kyc_front', originalName: 'pan_front.jpg', mimeType: 'image/jpeg')],
+      formData: {
+        'pan_number': 'ABCDE1234F',
+        'dob': '1996-05-14',
+        'city': 'Kolkata',
+      },
+      documents: [
+        ApplicationDocument(
+          id: 1,
+          fieldKey: 'kyc_front',
+          originalName: 'pan_front.jpg',
+          mimeType: 'image/jpeg',
+        ),
+      ],
       history: [
-        ApplicationHistoryItem(fromStatus: 'Processing', toStatus: 'Verification Pending', actorName: 'Priya Nair', note: 'Provider OTP initiated', createdAt: '11:28 AM'),
-        ApplicationHistoryItem(fromStatus: 'Queued', toStatus: 'Assigned', actorName: 'Priya Nair', note: 'Claimed from queue', createdAt: '11:24 AM'),
-        ApplicationHistoryItem(fromStatus: 'Submitted', toStatus: 'Queued', actorName: 'Aarav Sen', note: 'Queued at #1', createdAt: '11:20 AM'),
+        ApplicationHistoryItem(
+          fromStatus: 'Processing',
+          toStatus: 'Verification Pending',
+          actorName: 'Priya Nair',
+          note: 'Provider OTP initiated',
+          createdAt: '11:28 AM',
+        ),
+        ApplicationHistoryItem(
+          fromStatus: 'Queued',
+          toStatus: 'Assigned',
+          actorName: 'Priya Nair',
+          note: 'Claimed from queue',
+          createdAt: '11:24 AM',
+        ),
+        ApplicationHistoryItem(
+          fromStatus: 'Submitted',
+          toStatus: 'Queued',
+          actorName: 'Aarav Sen',
+          note: 'Queued at #1',
+          createdAt: '11:20 AM',
+        ),
       ],
     ),
     const ApplicationRecord(
@@ -194,9 +252,18 @@ class SamplePreviewData {
       providerOtpEnabled: false,
       commissionSnapshot: 450.0,
       createdAt: '2026-12-11 11:42:00',
-      formData: {'shop_name': 'Karan Electronics', 'business_type': 'Electronics'},
+      formData: {
+        'shop_name': 'Karan Electronics',
+        'business_type': 'Electronics',
+      },
       history: [
-        ApplicationHistoryItem(fromStatus: 'Submitted', toStatus: 'Queued', actorName: 'Aarav Sen', note: 'Queued at #2', createdAt: '11:42 AM'),
+        ApplicationHistoryItem(
+          fromStatus: 'Submitted',
+          toStatus: 'Queued',
+          actorName: 'Aarav Sen',
+          note: 'Queued at #2',
+          createdAt: '11:42 AM',
+        ),
       ],
     ),
     const ApplicationRecord(
@@ -212,10 +279,26 @@ class SamplePreviewData {
       commissionSnapshot: 320.0,
       managerName: 'Vikram Rao',
       createdAt: '2026-12-10 16:15:00',
-      formData: {'pan_number': 'XYZPK9012M', 'dob': '1993-09-02', 'city': 'Kolkata'},
+      formData: {
+        'pan_number': 'XYZPK9012M',
+        'dob': '1993-09-02',
+        'city': 'Kolkata',
+      },
       history: [
-        ApplicationHistoryItem(fromStatus: 'Completed', toStatus: 'Approved', actorName: 'Super Admin', note: 'Approved & commission credited', createdAt: 'Yesterday'),
-        ApplicationHistoryItem(fromStatus: 'Verification Successful', toStatus: 'Completed', actorName: 'Vikram Rao', note: 'KYC verified', createdAt: 'Yesterday'),
+        ApplicationHistoryItem(
+          fromStatus: 'Completed',
+          toStatus: 'Approved',
+          actorName: 'Super Admin',
+          note: 'Approved & commission credited',
+          createdAt: 'Yesterday',
+        ),
+        ApplicationHistoryItem(
+          fromStatus: 'Verification Successful',
+          toStatus: 'Completed',
+          actorName: 'Vikram Rao',
+          note: 'KYC verified',
+          createdAt: 'Yesterday',
+        ),
       ],
     ),
   ];

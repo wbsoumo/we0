@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/app_feedback.dart';
 import '../../core/widgets/glass_card.dart';
 import '../../data/models/application_record.dart';
 import '../../state/agent_store.dart';
@@ -11,7 +12,8 @@ class ApplicationHistoryScreen extends StatefulWidget {
   const ApplicationHistoryScreen({super.key, required this.store});
 
   @override
-  State<ApplicationHistoryScreen> createState() => _ApplicationHistoryScreenState();
+  State<ApplicationHistoryScreen> createState() =>
+      _ApplicationHistoryScreenState();
 }
 
 class _ApplicationHistoryScreenState extends State<ApplicationHistoryScreen> {
@@ -21,11 +23,19 @@ class _ApplicationHistoryScreenState extends State<ApplicationHistoryScreen> {
   @override
   Widget build(BuildContext context) {
     final apps = widget.store.applications;
-    final statuses = ['All', 'Queued', 'Processing', 'Verification Pending', 'Approved', 'Rejected'];
+    final statuses = [
+      'All',
+      'Queued',
+      'Processing',
+      'Verification Pending',
+      'Approved',
+      'Rejected',
+    ];
     final filtered = apps.where((a) {
       final matchesStatus = _statusFilter == 'All' || a.status == _statusFilter;
       final q = _search.toLowerCase();
-      final matchesQuery = q.isEmpty ||
+      final matchesQuery =
+          q.isEmpty ||
           a.appUid.toLowerCase().contains(q) ||
           a.customerName.toLowerCase().contains(q) ||
           a.customerMobile.contains(q) ||
@@ -55,7 +65,10 @@ class _ApplicationHistoryScreenState extends State<ApplicationHistoryScreen> {
                   child: ChoiceChip(
                     label: Text(s),
                     selected: _statusFilter == s,
-                    onSelected: (_) => setState(() => _statusFilter = s),
+                    onSelected: (_) {
+                      AppHaptics.tap();
+                      setState(() => _statusFilter = s);
+                    },
                   ),
                 );
               }).toList(),
@@ -63,39 +76,78 @@ class _ApplicationHistoryScreenState extends State<ApplicationHistoryScreen> {
           ),
           const SizedBox(height: 12),
           if (filtered.isEmpty)
-            const GlassCard(child: EmptyStateView(icon: Icons.history_rounded, title: 'No applications found'))
+            const EmptyStateView(
+              icon: Icons.history_rounded,
+              title: 'No applications found',
+            )
           else
-            ...filtered.map(
-              (a) => Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: GlassCard(
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => ApplicationDetailScreen(store: widget.store, application: a)),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(a.appUid, style: const TextStyle(fontWeight: FontWeight.w800)),
-                            Text(a.campaignTitle, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                            Text('${a.customerName} • ${a.customerMobile}', style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
-                          ],
+            SectionListGroup(
+              children: filtered.map((a) {
+                return InkWell(
+                  onTap: () {
+                    AppHaptics.tap();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => ApplicationDetailScreen(
+                          store: widget.store,
+                          application: a,
                         ),
                       ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          StatusBadge(status: a.status),
-                          const SizedBox(height: 6),
-                          Text('+${a.commissionSnapshot.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.emerald)),
-                        ],
-                      ),
-                    ],
+                    );
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                a.appUid,
+                                style: AppTypography.tabular.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                a.campaignTitle,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                '${a.customerName} • ${a.customerMobile}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            StatusBadge(status: a.status),
+                            const SizedBox(height: 6),
+                            Text(
+                              '+${a.commissionSnapshot.toStringAsFixed(0)}',
+                              style: AppTypography.tabular.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.emerald,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ),
+                );
+              }).toList(),
             ),
         ],
       ),
@@ -112,6 +164,100 @@ class ApplicationDetailScreen extends StatelessWidget {
     required this.store,
     required this.application,
   });
+
+  void _previewDoc(BuildContext context, ApplicationDocument doc) {
+    final cleanBase = store.apiClient.baseUrl.replaceAll(RegExp(r'/+$'), '');
+    final docUrl = '$cleanBase/documents/${doc.id}';
+    final token = store.apiClient.bearerToken;
+    final isImg = doc.mimeType.startsWith('image/');
+
+    AppHaptics.tap();
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        insetPadding: const EdgeInsets.all(16),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      doc.originalName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (isImg && !store.previewMode && token != null)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.of(ctx).size.height * 0.55,
+                    ),
+                    child: InteractiveViewer(
+                      child: Image.network(
+                        docUrl,
+                        headers: {'Authorization': 'Bearer $token'},
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) => const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Center(
+                            child: Text('Unable to load image preview'),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              else
+                Container(
+                  padding: const EdgeInsets.all(24),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    children: [
+                      Icon(
+                        isImg ? Icons.image_rounded : Icons.description_rounded,
+                        size: 42,
+                        color: AppColors.blue,
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        store.previewMode
+                            ? 'Document preview unavailable in Preview Mode'
+                            : '${doc.mimeType} • ${(doc.fileSize / 1024).toStringAsFixed(1)} KB',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -132,116 +278,217 @@ class ApplicationDetailScreen extends StatelessWidget {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Expanded(child: Text(current.campaignTitle, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
+                    Expanded(
+                      child: Text(
+                        current.campaignTitle,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
                     StatusBadge(status: current.status),
                   ],
                 ),
                 const SizedBox(height: 10),
-                Text('${current.customerName} • ${current.customerMobile}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                Text(
+                  '${current.customerName} • ${current.customerMobile}',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
                 if (current.managerName != null) ...[
                   const SizedBox(height: 4),
-                  Text('Assigned Manager: ${current.managerName}', style: const TextStyle(color: AppColors.blue, fontSize: 13)),
-                ],
-                const SizedBox(height: 4),
-                Text('Commission: ${current.commissionSnapshot.toStringAsFixed(2)}', style: const TextStyle(color: AppColors.emerald, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => ApplicationChatScreen(store: store, application: current),
+                  Text(
+                    'Assigned Manager: ${current.managerName}',
+                    style: const TextStyle(
+                      color: AppColors.blue,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
-                  label: const Text('Open Processing Chat'),
+                ],
+                const SizedBox(height: 4),
+                Text(
+                  'Commission: ${current.commissionSnapshot.toStringAsFixed(2)}',
+                  style: AppTypography.tabular.copyWith(
+                    color: AppColors.emerald,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      AppHaptics.tap();
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => ApplicationChatScreen(
+                            store: store,
+                            application: current,
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.chat_rounded, size: 18),
+                    label: const Text('Open Processing Chat'),
+                  ),
                 ),
               ],
             ),
           ),
-          if (current.status == 'Verification Pending' && current.providerOtpEnabled) ...[
+          if (current.status == 'Verification Pending' &&
+              current.providerOtpEnabled) ...[
             const SizedBox(height: 12),
             GradientButton(
               label: 'Enter Provider OTP',
               icon: Icons.verified_user_rounded,
               onPressed: () => showDialog(
                 context: context,
-                builder: (_) => ProviderOtpDialog(store: store, application: current),
+                builder: (_) =>
+                    ProviderOtpDialog(store: store, application: current),
               ),
             ),
           ],
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
+          const SectionHeader(title: 'Submitted Fields'),
+          const SizedBox(height: 8),
           GlassCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Submitted Fields', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                const SizedBox(height: 8),
                 if (current.formData.isEmpty)
-                  const Text('No custom fields', style: TextStyle(color: AppColors.textMuted))
+                  const Text(
+                    'No custom fields',
+                    style: TextStyle(color: AppColors.textMuted),
+                  )
                 else
                   ...current.formData.entries.map(
                     (e) => Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      padding: const EdgeInsets.symmetric(vertical: 5),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(e.key, style: const TextStyle(color: AppColors.textMuted, fontSize: 13)),
-                          Text('${e.value}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                        ],
-                      ),
-                    ),
-                  ),
-                if (current.documents.isNotEmpty) ...[
-                  const Divider(height: 20),
-                  const Text('Documents', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                  const SizedBox(height: 6),
-                  ...current.documents.map(
-                    (d) => ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.description_outlined, color: AppColors.blue),
-                      title: Text(d.originalName),
-                      subtitle: Text(d.fieldKey),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          GlassCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Status Timeline', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                const SizedBox(height: 10),
-                if (current.history.isEmpty)
-                  const Text('Submitted to processing queue', style: TextStyle(color: AppColors.textMuted))
-                else
-                  ...current.history.map(
-                    (h) => Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(Icons.fiber_manual_record, size: 11, color: AppColors.blue),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(h.toStatus, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                                if (h.note != null && h.note!.isNotEmpty)
-                                  Text(h.note!, style: const TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
-                                Text('${h.actorName ?? 'System'} • ${h.createdAt}', style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted)),
-                              ],
+                          Text(
+                            e.key,
+                            style: const TextStyle(
+                              color: AppColors.textMuted,
+                              fontSize: 13,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Flexible(
+                            child: Text(
+                              '${e.value}',
+                              textAlign: TextAlign.end,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 13,
+                              ),
                             ),
                           ),
                         ],
                       ),
                     ),
                   ),
+                if (current.documents.isNotEmpty) ...[
+                  const Divider(height: 22),
+                  const Text(
+                    'Documents',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
+                  const SizedBox(height: 6),
+                  ...current.documents.map(
+                    (d) => ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      onTap: () => _previewDoc(context, d),
+                      leading: Icon(
+                        d.mimeType.startsWith('image/')
+                            ? Icons.image_rounded
+                            : Icons.description_rounded,
+                        color: AppColors.blue,
+                      ),
+                      title: Text(
+                        d.originalName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(d.fieldKey),
+                      trailing: const Icon(
+                        Icons.visibility_rounded,
+                        size: 18,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
+          ),
+          const SizedBox(height: 16),
+          const SectionHeader(title: 'Status Timeline'),
+          const SizedBox(height: 8),
+          GlassCard(
+            child: current.history.isEmpty
+                ? const Text(
+                    'Submitted to processing queue',
+                    style: TextStyle(color: AppColors.textMuted),
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: current.history
+                        .map(
+                          (h) => Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  width: 8,
+                                  height: 8,
+                                  margin: const EdgeInsets.only(top: 5),
+                                  decoration: const BoxDecoration(
+                                    color: AppColors.blue,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        h.toStatus,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 13.5,
+                                        ),
+                                      ),
+                                      if (h.note != null && h.note!.isNotEmpty)
+                                        Text(
+                                          h.note!,
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            color: AppColors.textSecondary,
+                                          ),
+                                        ),
+                                      Text(
+                                        '${h.actorName ?? 'System'} • ${h.createdAt}',
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          color: AppColors.textMuted,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                        .toList(),
+                  ),
           ),
         ],
       ),

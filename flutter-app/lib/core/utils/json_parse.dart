@@ -11,7 +11,8 @@ int? parseIntOrNull(dynamic v) {
   if (v == null || v.toString().trim().isEmpty) return null;
   if (v is int) return v;
   if (v is num) return v.toInt();
-  return int.tryParse(v.toString().trim()) ?? double.tryParse(v.toString().trim())?.toInt();
+  return int.tryParse(v.toString().trim()) ??
+      double.tryParse(v.toString().trim())?.toInt();
 }
 
 double parseDouble(dynamic v, [double fallback = 0.0]) {

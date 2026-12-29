@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/app_feedback.dart';
 import '../../core/widgets/glass_card.dart';
 import '../../data/models/application_record.dart';
 import '../../data/models/campaign.dart';
@@ -26,10 +27,14 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
   int? _selectedDraftId;
   bool _launchingDraft = false;
 
-  Future<void> _openDraftLeadPicker(BuildContext context, List<ApplicationRecord> drafts) async {
+  Future<void> _openDraftLeadPicker(
+    BuildContext context,
+    List<ApplicationRecord> drafts,
+  ) async {
     if (drafts.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No saved Draft leads yet. Prepare one from any approved campaign.')),
+      AppToast.show(
+        context,
+        'No saved Draft leads yet. Prepare one from any approved campaign.',
       );
       return;
     }
@@ -44,7 +49,9 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
       builder: (ctx) {
         return SafeArea(
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.72),
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.72,
+            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -62,7 +69,13 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text('Choose Lead to Proceed', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                      Text(
+                        'Choose Lead to Proceed',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -74,7 +87,9 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
                     separatorBuilder: (_, _) => const SizedBox(height: 10),
                     itemBuilder: (_, i) {
                       final d = drafts[i];
-                      final camp = widget.store.campaigns.cast<Campaign?>().firstWhere(
+                      final camp = widget.store.campaigns
+                          .cast<Campaign?>()
+                          .firstWhere(
                             (c) => c?.id == d.campaignId,
                             orElse: () => null,
                           );
@@ -87,17 +102,35 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(d.customerName, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-                                  Text('${d.campaignTitle} • ${d.customerMobile}', style: const TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
+                                  Text(
+                                    d.customerName,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 15,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${d.campaignTitle} • ${d.customerMobile}',
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      color: AppColors.textMuted,
+                                    ),
+                                  ),
                                   const SizedBox(height: 4),
                                   Text(
                                     '${d.formData.length} fields • ${d.documents.length} images',
-                                    style: const TextStyle(fontSize: 11.5, color: AppColors.blue, fontWeight: FontWeight.w600),
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      color: AppColors.blue,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                 ],
                               ),
                             ),
-                            StatusBadge(status: campLive ? 'published' : 'paused'),
+                            StatusBadge(
+                              status: campLive ? 'published' : 'paused',
+                            ),
                           ],
                         ),
                       );
@@ -121,18 +154,23 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
   }
 
   Future<void> _sendDraftToQueue(ApplicationRecord draft) async {
+    if (_launchingDraft) return;
     setState(() => _launchingDraft = true);
     try {
       final launched = await widget.store.launchDraftApplication(draft.id);
       if (!mounted) return;
       setState(() => _selectedDraftId = null);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${launched.appUid} sent to Queue (#${launched.queuePosition ?? 1})')),
+      AppToast.show(
+        context,
+        '${launched.appUid} sent to Queue (#${launched.queuePosition ?? 1})',
+        isSuccess: true,
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        AppToast.show(
+          context,
+          e.toString().replaceFirst('Exception: ', ''),
+          isError: true,
         );
       }
     } finally {
@@ -146,9 +184,9 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
     final drafts = widget.store.draftApplications;
     final selectedDraft = _selectedDraftId != null
         ? drafts.cast<ApplicationRecord?>().firstWhere(
-              (d) => d?.id == _selectedDraftId,
-              orElse: () => null,
-            )
+            (d) => d?.id == _selectedDraftId,
+            orElse: () => null,
+          )
         : null;
 
     return RefreshIndicator(
@@ -159,11 +197,17 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Live Queue', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+              const Text(
+                'Live Queue',
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+              ),
               Row(
                 children: [
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
                     decoration: BoxDecoration(
                       color: AppColors.emerald.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(999),
@@ -172,12 +216,22 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
                       children: [
                         Icon(Icons.circle, size: 8, color: AppColors.emerald),
                         SizedBox(width: 5),
-                        Text('Live', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.emerald)),
+                        Text(
+                          'Live',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.emerald,
+                          ),
+                        ),
                       ],
                     ),
                   ),
                   const SizedBox(width: 8),
-                  TextButton(onPressed: widget.onOpenHistory, child: const Text('History')),
+                  TextButton(
+                    onPressed: widget.onOpenHistory,
+                    child: const Text('History'),
+                  ),
                 ],
               ),
             ],
@@ -194,32 +248,50 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
                     gradient: AppColors.primaryGradient,
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(Icons.playlist_add_check_rounded, color: Colors.white),
+                  child: const Icon(
+                    Icons.playlist_add_check_rounded,
+                    color: Colors.white,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Proceed Saved Draft Lead', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
+                      const Text(
+                        'Proceed Saved Draft Lead',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14.5,
+                        ),
+                      ),
                       Text(
                         drafts.isEmpty
                             ? 'Save leads on approved campaigns for one-tap launch'
                             : '${drafts.length} saved lead(s) ready — tap to choose & inspect',
-                        style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
+                        style: const TextStyle(
+                          color: AppColors.textMuted,
+                          fontSize: 12,
+                        ),
                       ),
                     ],
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
                   decoration: BoxDecoration(
                     color: AppColors.blue.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
                     '${drafts.length}',
-                    style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.blue),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.blue,
+                    ),
                   ),
                 ),
               ],
@@ -236,12 +308,17 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
             ),
           ],
           const SizedBox(height: 14),
+          if (widget.store.errorMessage != null) ...[
+            ErrorBannerCard(
+              message: widget.store.errorMessage!,
+              onRetry: () => widget.store.refreshAll(),
+            ),
+            const SizedBox(height: 12),
+          ],
           if (active.isEmpty)
-            const GlassCard(
-              child: EmptyStateView(
-                icon: Icons.layers_clear_rounded,
-                title: 'No active applications in queue',
-              ),
+            const EmptyStateView(
+              icon: Icons.layers_clear_rounded,
+              title: 'No active applications in queue',
             )
           else
             ...active.map(
@@ -252,18 +329,27 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
                   app: app,
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => ApplicationChatScreen(store: widget.store, application: app),
+                      builder: (_) => ApplicationChatScreen(
+                        store: widget.store,
+                        application: app,
+                      ),
                     ),
                   ),
                   onOpenDetail: () => Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => ApplicationDetailScreen(store: widget.store, application: app),
+                      builder: (_) => ApplicationDetailScreen(
+                        store: widget.store,
+                        application: app,
+                      ),
                     ),
                   ),
                   onVerifyOtp: () async {
                     final res = await showDialog<ApplicationRecord>(
                       context: context,
-                      builder: (_) => ProviderOtpDialog(store: widget.store, application: app),
+                      builder: (_) => ProviderOtpDialog(
+                        store: widget.store,
+                        application: app,
+                      ),
                     );
                     if (res != null && context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -311,19 +397,43 @@ class _DraftPreviewPanel extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('${draft.customerName} (${draft.appUid})', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-                    Text('${draft.campaignTitle} • ${draft.customerMobile}', style: const TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
+                    Text(
+                      '${draft.customerName} (${draft.appUid})',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16,
+                      ),
+                    ),
+                    Text(
+                      '${draft.campaignTitle} • ${draft.customerMobile}',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
                   ],
                 ),
               ),
-              IconButton(icon: const Icon(Icons.close_rounded), onPressed: onClear),
+              IconButton(
+                icon: const Icon(Icons.close_rounded),
+                onPressed: onClear,
+              ),
             ],
           ),
           if (draft.customerEmail != null && draft.customerEmail!.isNotEmpty)
-            Text('Email: ${draft.customerEmail}', style: const TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
+            Text(
+              'Email: ${draft.customerEmail}',
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: AppColors.textMuted,
+              ),
+            ),
           const Divider(height: 18),
           if (draft.formData.isEmpty)
-            const Text('No custom fields captured', style: TextStyle(fontSize: 12.5, color: AppColors.textMuted))
+            const Text(
+              'No custom fields captured',
+              style: TextStyle(fontSize: 12.5, color: AppColors.textMuted),
+            )
           else
             ...draft.formData.entries.map(
               (e) => Padding(
@@ -331,12 +441,21 @@ class _DraftPreviewPanel extends StatelessWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(e.key, style: const TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
+                    Text(
+                      e.key,
+                      style: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 12.5,
+                      ),
+                    ),
                     Flexible(
                       child: Text(
                         '${e.value}',
                         textAlign: TextAlign.end,
-                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
                       ),
                     ),
                   ],
@@ -345,7 +464,10 @@ class _DraftPreviewPanel extends StatelessWidget {
             ),
           if (draft.documents.isNotEmpty) ...[
             const SizedBox(height: 10),
-            const Text('Uploaded Documents', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+            const Text(
+              'Uploaded Documents',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+            ),
             const SizedBox(height: 8),
             SizedBox(
               height: 88,
@@ -368,7 +490,10 @@ class _DraftPreviewPanel extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Expanded(
-                          child: (!store.previewMode && token != null && d.mimeType.startsWith('image/'))
+                          child:
+                              (!store.previewMode &&
+                                  token != null &&
+                                  d.mimeType.startsWith('image/'))
                               ? ClipRRect(
                                   borderRadius: BorderRadius.circular(8),
                                   child: Image.network(
@@ -376,17 +501,27 @@ class _DraftPreviewPanel extends StatelessWidget {
                                     headers: {'Authorization': 'Bearer $token'},
                                     fit: BoxFit.cover,
                                     width: double.infinity,
-                                    errorBuilder: (_, _, _) => const Icon(Icons.image_outlined, color: AppColors.blue),
+                                    errorBuilder: (_, _, _) => const Icon(
+                                      Icons.image_rounded,
+                                      color: AppColors.blue,
+                                    ),
                                   ),
                                 )
-                              : const Icon(Icons.insert_drive_file_rounded, color: AppColors.blue, size: 28),
+                              : const Icon(
+                                  Icons.insert_drive_file_rounded,
+                                  color: AppColors.blue,
+                                  size: 28,
+                                ),
                         ),
                         const SizedBox(height: 4),
                         Text(
                           d.originalName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600),
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ],
                     ),
@@ -423,7 +558,13 @@ class _QueueCard extends StatelessWidget {
     required this.onVerifyOtp,
   });
 
-  static const _steps = ['Queued', 'Assigned', 'Processing', 'Verification', 'Approved'];
+  static const _steps = [
+    'Queued',
+    'Assigned',
+    'Processing',
+    'Verification',
+    'Approved',
+  ];
 
   int _stepIndex(String status) {
     return switch (status) {
@@ -460,25 +601,48 @@ class _QueueCard extends StatelessWidget {
                   if (app.queuePosition != null)
                     Container(
                       margin: const EdgeInsets.only(right: 8),
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 4,
+                      ),
                       decoration: BoxDecoration(
                         gradient: AppColors.primaryGradient,
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: Text('#${app.queuePosition}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12)),
+                      child: Text(
+                        '#${app.queuePosition}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 12,
+                        ),
+                      ),
                     ),
-                  Text(app.appUid, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                  Text(
+                    app.appUid,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 15,
+                    ),
+                  ),
                   if (app.priority > 1) ...[
                     const SizedBox(width: 6),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: AppColors.violet.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
                         'P${app.priority}',
-                        style: const TextStyle(color: AppColors.violet, fontSize: 11, fontWeight: FontWeight.w700),
+                        style: const TextStyle(
+                          color: AppColors.violet,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ],
@@ -488,11 +652,24 @@ class _QueueCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 8),
-          Text(app.campaignTitle, style: const TextStyle(fontWeight: FontWeight.w600)),
-          Text('${app.customerName} • ${app.customerMobile}', style: const TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
+          Text(
+            app.campaignTitle,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          Text(
+            '${app.customerName} • ${app.customerMobile}',
+            style: const TextStyle(color: AppColors.textMuted, fontSize: 12.5),
+          ),
           if (app.managerName != null) ...[
             const SizedBox(height: 4),
-            Text('Manager: ${app.managerName}', style: const TextStyle(color: AppColors.blue, fontSize: 12, fontWeight: FontWeight.w600)),
+            Text(
+              'Manager: ${app.managerName}',
+              style: const TextStyle(
+                color: AppColors.blue,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ],
           const SizedBox(height: 12),
           Row(
@@ -514,7 +691,11 @@ class _QueueCard extends StatelessWidget {
                       _steps[i],
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 9.5, fontWeight: reached ? FontWeight.w700 : FontWeight.w500, color: reached ? AppColors.blue : AppColors.textMuted),
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: reached ? FontWeight.w700 : FontWeight.w500,
+                        color: reached ? AppColors.blue : AppColors.textMuted,
+                      ),
                     ),
                   ],
                 ),
@@ -528,7 +709,9 @@ class _QueueCard extends StatelessWidget {
                 final req = app.pendingOtpRequest!;
                 final wrong = app.latestWrongOtpRequest;
                 return GradientButton(
-                  label: wrong != null ? 'Wrong OTP — Enter Fresh OTP' : 'Enter Requested OTP',
+                  label: wrong != null
+                      ? 'Wrong OTP — Enter Fresh OTP'
+                      : 'Enter Requested OTP',
                   icon: Icons.pin_rounded,
                   onPressed: () {
                     showDialog<ApplicationRecord>(
@@ -545,7 +728,8 @@ class _QueueCard extends StatelessWidget {
                 );
               },
             ),
-          ] else if (app.status == 'Verification Pending' && app.providerOtpEnabled) ...[
+          ] else if (app.status == 'Verification Pending' &&
+              app.providerOtpEnabled) ...[
             const SizedBox(height: 12),
             GradientButton(
               label: 'Verify Provider OTP',
@@ -559,7 +743,7 @@ class _QueueCard extends StatelessWidget {
               Expanded(
                 child: OutlinedButton.icon(
                   onPressed: onTap,
-                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: 17),
+                  icon: const Icon(Icons.chat_rounded, size: 17),
                   label: const Text('Open Chat'),
                 ),
               ),

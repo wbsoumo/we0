@@ -33,7 +33,8 @@ class PulseFlowAgentApp extends StatefulWidget {
   State<PulseFlowAgentApp> createState() => _PulseFlowAgentAppState();
 }
 
-class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
+class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
+    with WidgetsBindingObserver {
   final _navigatorKey = GlobalKey<NavigatorState>();
   late final AgentStore _store;
   late bool _splashDone;
@@ -43,6 +44,7 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _store = widget.storeOverride ?? AgentStore();
     _store.onDeepLinkRequested = _handleDeepLink;
     _store.onAutoOpenChatRequested = _handleAutoOpenChat;
@@ -53,13 +55,19 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
     }
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _store.setForegroundState(state == AppLifecycleState.resumed);
+  }
+
   void _handleAutoOpenChat(ApplicationRecord app) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final nav = _navigatorKey.currentState;
       if (nav == null || !_store.authenticated) return;
       nav.push(
         MaterialPageRoute(
-          builder: (_) => ApplicationChatScreen(store: _store, application: app),
+          builder: (_) =>
+              ApplicationChatScreen(store: _store, application: app),
         ),
       );
     });
@@ -69,9 +77,13 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
     if (_store.authenticated && _store.pendingDeepLink != null) {
       final link = _store.pendingDeepLink!;
       _store.pendingDeepLink = null;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _handleDeepLink(link));
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _handleDeepLink(link),
+      );
     }
-    if (_store.authenticated && _store.activeOtpPrompt != null && !_otpDialogOpen) {
+    if (_store.authenticated &&
+        _store.activeOtpPrompt != null &&
+        !_otpDialogOpen) {
       final prompt = _store.activeOtpPrompt!;
       _otpDialogOpen = true;
       FcmService.instance.playAlertBell();
@@ -100,7 +112,9 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
     final uri = Uri.tryParse(rawLink);
     if (uri == null || uri.scheme != 'pulseflow') return;
     final host = uri.host;
-    final seg = uri.pathSegments.isNotEmpty ? int.tryParse(uri.pathSegments.first) : null;
+    final seg = uri.pathSegments.isNotEmpty
+        ? int.tryParse(uri.pathSegments.first)
+        : null;
     final sub = uri.pathSegments.length > 1 ? uri.pathSegments[1] : null;
     final nav = _navigatorKey.currentState;
     if (nav == null) return;
@@ -118,7 +132,10 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
         if (match.isNotEmpty) {
           nav.push(
             MaterialPageRoute(
-              builder: (_) => ApplicationChatScreen(store: _store, application: match.first),
+              builder: (_) => ApplicationChatScreen(
+                store: _store,
+                application: match.first,
+              ),
             ),
           );
         }
@@ -126,7 +143,9 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
       return;
     }
     if (host == 'notifications') {
-      nav.push(MaterialPageRoute(builder: (_) => NotificationsScreen(store: _store)));
+      nav.push(
+        MaterialPageRoute(builder: (_) => NotificationsScreen(store: _store)),
+      );
       return;
     }
     if (host == 'campaign' && seg != null) {
@@ -168,8 +187,14 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
         nav.push(
           MaterialPageRoute(
             builder: (_) => sub == 'detail'
-                ? ApplicationDetailScreen(store: _store, application: match.first)
-                : ApplicationChatScreen(store: _store, application: match.first),
+                ? ApplicationDetailScreen(
+                    store: _store,
+                    application: match.first,
+                  )
+                : ApplicationChatScreen(
+                    store: _store,
+                    application: match.first,
+                  ),
           ),
         );
       }
@@ -178,6 +203,7 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _store.removeListener(_onStoreChanged);
     if (_store.onDeepLinkRequested == _handleDeepLink) {
       _store.onDeepLinkRequested = null;
@@ -226,10 +252,14 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
           home: Builder(
             builder: (navContext) {
               if (!_splashDone || !_store.initialized) {
-                return SplashScreen(onReady: () => setState(() => _splashDone = true));
+                return SplashScreen(
+                  onReady: () => setState(() => _splashDone = true),
+                );
               }
               if (!_store.onboardingSeen) {
-                return OnboardingScreen(onFinish: () => _store.completeOnboarding());
+                return OnboardingScreen(
+                  onFinish: () => _store.completeOnboarding(),
+                );
               }
               if (!_store.authenticated) {
                 return LoginOtpScreen(store: _store);
@@ -242,7 +272,9 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
                   onOpenQueue: () => setState(() => _tabIndex = 2),
                   onOpenWallet: () => setState(() => _tabIndex = 3),
                   onOpenNotifications: () => Navigator.of(navContext).push(
-                    MaterialPageRoute(builder: (_) => NotificationsScreen(store: _store)),
+                    MaterialPageRoute(
+                      builder: (_) => NotificationsScreen(store: _store),
+                    ),
                   ),
                   onOpenCampaignDetail: (c) => _openCampaignFlow(navContext, c),
                 ),
@@ -253,7 +285,9 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
                 LiveQueueScreen(
                   store: _store,
                   onOpenHistory: () => Navigator.of(navContext).push(
-                    MaterialPageRoute(builder: (_) => ApplicationHistoryScreen(store: _store)),
+                    MaterialPageRoute(
+                      builder: (_) => ApplicationHistoryScreen(store: _store),
+                    ),
                   ),
                 ),
                 WalletScreen(store: _store),
@@ -273,34 +307,118 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
                                   children: [
                                     NavigationRail(
                                       selectedIndex: _tabIndex,
-                                      onDestinationSelected: (i) => setState(() => _tabIndex = i),
+                                      onDestinationSelected: (i) =>
+                                          setState(() => _tabIndex = i),
                                       labelType: NavigationRailLabelType.all,
-                                      backgroundColor: Colors.white.withValues(alpha: 0.75),
+                                      backgroundColor: AppColors.surface,
+                                      indicatorColor: AppColors.blue.withValues(
+                                        alpha: 0.11,
+                                      ),
                                       destinations: const [
-                                        NavigationRailDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded), label: Text('Home')),
-                                        NavigationRailDestination(icon: Icon(Icons.campaign_outlined), selectedIcon: Icon(Icons.campaign_rounded), label: Text('Campaigns')),
-                                        NavigationRailDestination(icon: Icon(Icons.layers_outlined), selectedIcon: Icon(Icons.layers_rounded), label: Text('Queue')),
-                                        NavigationRailDestination(icon: Icon(Icons.account_balance_wallet_outlined), selectedIcon: Icon(Icons.account_balance_wallet_rounded), label: Text('Wallet')),
-                                        NavigationRailDestination(icon: Icon(Icons.person_outline_rounded), selectedIcon: Icon(Icons.person_rounded), label: Text('Profile')),
+                                        NavigationRailDestination(
+                                          icon: Icon(Icons.home_rounded),
+                                          selectedIcon: Icon(
+                                            Icons.home_rounded,
+                                          ),
+                                          label: Text('Home'),
+                                        ),
+                                        NavigationRailDestination(
+                                          icon: Icon(Icons.campaign_rounded),
+                                          selectedIcon: Icon(
+                                            Icons.campaign_rounded,
+                                          ),
+                                          label: Text('Campaigns'),
+                                        ),
+                                        NavigationRailDestination(
+                                          icon: Icon(Icons.layers_rounded),
+                                          selectedIcon: Icon(
+                                            Icons.layers_rounded,
+                                          ),
+                                          label: Text('Queue'),
+                                        ),
+                                        NavigationRailDestination(
+                                          icon: Icon(
+                                            Icons
+                                                .account_balance_wallet_rounded,
+                                          ),
+                                          selectedIcon: Icon(
+                                            Icons
+                                                .account_balance_wallet_rounded,
+                                          ),
+                                          label: Text('Wallet'),
+                                        ),
+                                        NavigationRailDestination(
+                                          icon: Icon(Icons.person_rounded),
+                                          selectedIcon: Icon(
+                                            Icons.person_rounded,
+                                          ),
+                                          label: Text('Profile'),
+                                        ),
                                       ],
                                     ),
-                                    Expanded(child: IndexedStack(index: _tabIndex, children: screens)),
+                                    const VerticalDivider(
+                                      width: 1,
+                                      thickness: 1,
+                                    ),
+                                    Expanded(
+                                      child: IndexedStack(
+                                        index: _tabIndex,
+                                        children: screens,
+                                      ),
+                                    ),
                                   ],
                                 )
-                              : IndexedStack(index: _tabIndex, children: screens),
+                              : IndexedStack(
+                                  index: _tabIndex,
+                                  children: screens,
+                                ),
                         ),
                         bottomNavigationBar: wide
                             ? null
-                            : NavigationBar(
-                                selectedIndex: _tabIndex,
-                                onDestinationSelected: (i) => setState(() => _tabIndex = i),
-                                destinations: const [
-                                  NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded), label: 'Home'),
-                                  NavigationDestination(icon: Icon(Icons.campaign_outlined), selectedIcon: Icon(Icons.campaign_rounded), label: 'Campaigns'),
-                                  NavigationDestination(icon: Icon(Icons.layers_outlined), selectedIcon: Icon(Icons.layers_rounded), label: 'Queue'),
-                                  NavigationDestination(icon: Icon(Icons.account_balance_wallet_outlined), selectedIcon: Icon(Icons.account_balance_wallet_rounded), label: 'Wallet'),
-                                  NavigationDestination(icon: Icon(Icons.person_outline_rounded), selectedIcon: Icon(Icons.person_rounded), label: 'Profile'),
-                                ],
+                            : DecoratedBox(
+                                decoration: const BoxDecoration(
+                                  border: Border(
+                                    top: BorderSide(color: AppColors.border),
+                                  ),
+                                ),
+                                child: NavigationBar(
+                                  selectedIndex: _tabIndex,
+                                  onDestinationSelected: (i) =>
+                                      setState(() => _tabIndex = i),
+                                  destinations: const [
+                                    NavigationDestination(
+                                      icon: Icon(Icons.home_rounded),
+                                      selectedIcon: Icon(Icons.home_rounded),
+                                      label: 'Home',
+                                    ),
+                                    NavigationDestination(
+                                      icon: Icon(Icons.campaign_rounded),
+                                      selectedIcon: Icon(
+                                        Icons.campaign_rounded,
+                                      ),
+                                      label: 'Campaigns',
+                                    ),
+                                    NavigationDestination(
+                                      icon: Icon(Icons.layers_rounded),
+                                      selectedIcon: Icon(Icons.layers_rounded),
+                                      label: 'Queue',
+                                    ),
+                                    NavigationDestination(
+                                      icon: Icon(
+                                        Icons.account_balance_wallet_rounded,
+                                      ),
+                                      selectedIcon: Icon(
+                                        Icons.account_balance_wallet_rounded,
+                                      ),
+                                      label: 'Wallet',
+                                    ),
+                                    NavigationDestination(
+                                      icon: Icon(Icons.person_rounded),
+                                      selectedIcon: Icon(Icons.person_rounded),
+                                      label: 'Profile',
+                                    ),
+                                  ],
+                                ),
                               ),
                       ),
                       if (banner != null)
@@ -311,10 +429,12 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp> {
                           child: SafeArea(
                             top: false,
                             child: _UberLiveBannerCard(
-                              title: (banner['title'] ?? 'Campaign Live Now').toString(),
+                              title: (banner['title'] ?? 'Campaign Live Now')
+                                  .toString(),
                               body: (banner['body'] ?? '').toString(),
                               onAccept: () {
-                                final link = (banner['deep_link'] ?? '').toString();
+                                final link = (banner['deep_link'] ?? '')
+                                    .toString();
                                 _store.dismissLiveBanner();
                                 if (link.isNotEmpty) {
                                   _handleDeepLink(link);
@@ -366,7 +486,10 @@ class _UberLiveBannerCard extends StatelessWidget {
             Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: AppColors.emerald,
                     borderRadius: BorderRadius.circular(999),
@@ -374,11 +497,19 @@ class _UberLiveBannerCard extends StatelessWidget {
                   child: const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.notifications_active_rounded, size: 13, color: Colors.white),
+                      Icon(
+                        Icons.notifications_active_rounded,
+                        size: 13,
+                        color: Colors.white,
+                      ),
                       SizedBox(width: 5),
                       Text(
                         'LIVE NOW',
-                        style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800),
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ],
                   ),
@@ -389,7 +520,11 @@ class _UberLiveBannerCard extends StatelessWidget {
                     title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14.5),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 14.5,
+                    ),
                   ),
                 ),
               ],
@@ -400,7 +535,10 @@ class _UberLiveBannerCard extends StatelessWidget {
                 body,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 12.5),
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.78),
+                  fontSize: 12.5,
+                ),
               ),
             ],
             const SizedBox(height: 12),
@@ -411,8 +549,12 @@ class _UberLiveBannerCard extends StatelessWidget {
                     onPressed: onSkip,
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.white70,
-                      side: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      side: BorderSide(
+                        color: Colors.white.withValues(alpha: 0.25),
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                     child: const Text('Skip'),
                   ),
@@ -425,10 +567,15 @@ class _UberLiveBannerCard extends StatelessWidget {
                     style: FilledButton.styleFrom(
                       backgroundColor: AppColors.emerald,
                       foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                     icon: const Icon(Icons.bolt_rounded, size: 18),
-                    label: const Text('Accept & Start', style: TextStyle(fontWeight: FontWeight.w800)),
+                    label: const Text(
+                      'Accept & Start',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
                   ),
                 ),
               ],

@@ -22,8 +22,11 @@ class FcmService {
   static final FcmService instance = FcmService._();
   FcmService._();
 
-  static const MethodChannel _soundChannel = MethodChannel('com.pulseflow.in/alert_sound');
-  final FlutterLocalNotificationsPlugin _localNotifications = FlutterLocalNotificationsPlugin();
+  static const MethodChannel _soundChannel = MethodChannel(
+    'com.pulseflow.in/alert_sound',
+  );
+  final FlutterLocalNotificationsPlugin _localNotifications =
+      FlutterLocalNotificationsPlugin();
   bool _initialized = false;
   bool _firebaseAvailable = false;
   String? currentToken;
@@ -32,21 +35,25 @@ class FcmService {
   void Function(String token)? onTokenRegistered;
   VoidCallback? onForegroundMessage;
 
-  static final AndroidNotificationChannel _uberChannel = AndroidNotificationChannel(
-    'pulseflow_uber_live_v1',
-    'PulseFlow Live Campaign Alerts',
-    description: 'High-priority loud alerts when approved campaigns go live.',
-    importance: Importance.max,
-    sound: const RawResourceAndroidNotificationSound('pulse_bell'),
-    playSound: true,
-    enableVibration: true,
-    vibrationPattern: Int64List.fromList([0, 450, 180, 450, 180, 500]),
-  );
+  static final AndroidNotificationChannel _uberChannel =
+      AndroidNotificationChannel(
+        'pulseflow_uber_live_v1',
+        'PulseFlow Live Campaign Alerts',
+        description:
+            'High-priority loud alerts when approved campaigns go live.',
+        importance: Importance.max,
+        sound: const RawResourceAndroidNotificationSound('pulse_bell'),
+        playSound: true,
+        enableVibration: true,
+        vibrationPattern: Int64List.fromList([0, 450, 180, 450, 180, 500]),
+      );
 
-  static const AndroidNotificationChannel _standardChannel = AndroidNotificationChannel(
+  static const AndroidNotificationChannel
+  _standardChannel = AndroidNotificationChannel(
     'pulseflow_high_priority',
     'PulseFlow Queue & Wallet Updates',
-    description: 'Queue positions, chat messages, OTP verification alerts and payouts.',
+    description:
+        'Queue positions, chat messages, OTP verification alerts and payouts.',
     importance: Importance.high,
   );
 
@@ -98,7 +105,9 @@ class FcmService {
     });
 
     try {
-      final initialOverlayLink = await _soundChannel.invokeMethod<String>('consumeInitialDeepLink');
+      final initialOverlayLink = await _soundChannel.invokeMethod<String>(
+        'consumeInitialDeepLink',
+      );
       if (initialOverlayLink != null && initialOverlayLink.isNotEmpty) {
         onDeepLink?.call(initialOverlayLink);
       }
@@ -123,7 +132,9 @@ class FcmService {
       );
 
       final androidPlugin = _localNotifications
-          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
       await androidPlugin?.createNotificationChannel(_uberChannel);
       await androidPlugin?.createNotificationChannel(_standardChannel);
     } catch (_) {}
@@ -157,12 +168,17 @@ class FcmService {
 
       FirebaseMessaging.onMessage.listen((msg) {
         final ev = msg.data['event_type']?.toString() ?? '';
-        final isLiveAlert = ev == 'campaign_published' || ev == 'campaign_access_approved';
+        final isLiveAlert =
+            ev == 'campaign_published' || ev == 'campaign_access_approved';
         if (isLiveAlert) {
           playAlertBell();
           onLiveBannerEvent?.call({
-            'title': msg.notification?.title ?? msg.data['title']?.toString() ?? 'Campaign Live Now',
-            'body': msg.notification?.body ?? msg.data['body']?.toString() ?? '',
+            'title':
+                msg.notification?.title ??
+                msg.data['title']?.toString() ??
+                'Campaign Live Now',
+            'body':
+                msg.notification?.body ?? msg.data['body']?.toString() ?? '',
             'deep_link': msg.data['deep_link']?.toString() ?? '',
             'entity_id': msg.data['entity_id']?.toString() ?? '',
             'event_type': ev,
@@ -203,8 +219,14 @@ class FcmService {
     }
   }
 
-  Future<void> _showForegroundLocalNotification(RemoteMessage msg, {bool isLiveAlert = false}) async {
-    final title = msg.notification?.title ?? msg.data['title']?.toString() ?? 'PulseFlow Update';
+  Future<void> _showForegroundLocalNotification(
+    RemoteMessage msg, {
+    bool isLiveAlert = false,
+  }) async {
+    final title =
+        msg.notification?.title ??
+        msg.data['title']?.toString() ??
+        'PulseFlow Update';
     final body = msg.notification?.body ?? msg.data['body']?.toString() ?? '';
     final ch = isLiveAlert ? _uberChannel : _standardChannel;
     try {
@@ -220,10 +242,16 @@ class FcmService {
             importance: isLiveAlert ? Importance.max : Importance.high,
             priority: isLiveAlert ? Priority.max : Priority.high,
             fullScreenIntent: isLiveAlert,
-            sound: isLiveAlert ? const RawResourceAndroidNotificationSound('pulse_bell') : null,
+            sound: isLiveAlert
+                ? const RawResourceAndroidNotificationSound('pulse_bell')
+                : null,
             actions: isLiveAlert
                 ? const [
-                    AndroidNotificationAction('accept_live', 'Accept & Open Form', showsUserInterface: true),
+                    AndroidNotificationAction(
+                      'accept_live',
+                      'Accept & Open Form',
+                      showsUserInterface: true,
+                    ),
                   ]
                 : null,
           ),

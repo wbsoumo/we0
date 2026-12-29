@@ -1,6 +1,6 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
+import '../utils/app_feedback.dart';
 
 class GlassScaffold extends StatelessWidget {
   final PreferredSizeWidget? appBar;
@@ -18,25 +18,25 @@ class GlassScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(gradient: AppColors.pageBackdrop),
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: appBar,
-        body: body,
-        bottomNavigationBar: bottomNavigationBar,
-        floatingActionButton: floatingActionButton,
-      ),
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: appBar,
+      body: body,
+      bottomNavigationBar: bottomNavigationBar,
+      floatingActionButton: floatingActionButton,
     );
   }
 }
 
+/// Lightweight SaaS card surface without expensive BackdropFilter blur overhead.
 class GlassCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
   final VoidCallback? onTap;
   final Gradient? gradient;
   final double radius;
+  final Color? backgroundColor;
+  final bool elevated;
 
   const GlassCard({
     super.key,
@@ -44,44 +44,190 @@ class GlassCard extends StatelessWidget {
     this.padding = const EdgeInsets.all(16),
     this.onTap,
     this.gradient,
-    this.radius = 20,
+    this.radius = 16,
+    this.backgroundColor,
+    this.elevated = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final borderRadius = BorderRadius.circular(radius);
-    return ClipRRect(
+    final isHero = gradient != null;
+    return Material(
+      color: Colors.transparent,
       borderRadius: borderRadius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: onTap,
+      child: InkWell(
+        onTap: onTap == null
+            ? null
+            : () {
+                AppHaptics.tap();
+                onTap!();
+              },
+        borderRadius: borderRadius,
+        child: Ink(
+          decoration: BoxDecoration(
+            gradient: gradient,
+            color: isHero ? null : (backgroundColor ?? AppColors.surface),
             borderRadius: borderRadius,
-            child: Ink(
-              decoration: BoxDecoration(
-                gradient: gradient,
-                color: gradient == null ? Colors.white.withValues(alpha: 0.82) : null,
-                borderRadius: borderRadius,
-                border: Border.all(
-                  color: gradient == null
-                      ? Colors.white.withValues(alpha: 0.9)
-                      : Colors.white.withValues(alpha: 0.25),
-                  width: 1.1,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF0F172A).withValues(alpha: 0.05),
-                    blurRadius: 20,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
-              ),
-              child: Padding(padding: padding, child: child),
+            border: Border.all(
+              color: isHero
+                  ? Colors.white.withValues(alpha: 0.14)
+                  : AppColors.border,
+              width: 1,
             ),
+            boxShadow: elevated || isHero
+                ? [
+                    BoxShadow(
+                      color: const Color(
+                        0xFF0F172A,
+                      ).withValues(alpha: isHero ? 0.14 : 0.05),
+                      blurRadius: isHero ? 20 : 12,
+                      offset: const Offset(0, 6),
+                    ),
+                  ]
+                : [
+                    BoxShadow(
+                      color: const Color(0xFF0F172A).withValues(alpha: 0.025),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+          ),
+          child: Padding(padding: padding, child: child),
+        ),
+      ),
+    );
+  }
+}
+
+/// Groups multiple list items inside one clean bordered surface with hairline dividers.
+class SectionListGroup extends StatelessWidget {
+  final List<Widget> children;
+  final double radius;
+
+  const SectionListGroup({super.key, required this.children, this.radius = 16});
+
+  @override
+  Widget build(BuildContext context) {
+    final items = <Widget>[];
+    for (var i = 0; i < children.length; i++) {
+      items.add(children[i]);
+      if (i < children.length - 1) {
+        items.add(
+          const Divider(height: 1, thickness: 1, indent: 16, endIndent: 16),
+        );
+      }
+    }
+    return Material(
+      color: AppColors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(radius),
+        side: const BorderSide(color: AppColors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(mainAxisSize: MainAxisSize.min, children: items),
+    );
+  }
+}
+
+class SectionHeader extends StatelessWidget {
+  final String title;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  const SectionHeader({
+    super.key,
+    required this.title,
+    this.actionLabel,
+    this.onAction,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          title,
+          style: const TextStyle(
+            fontSize: 15.5,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.2,
+            color: AppColors.textPrimary,
           ),
         ),
+        if (actionLabel != null && onAction != null)
+          TextButton(
+            onPressed: () {
+              AppHaptics.tap();
+              onAction!();
+            },
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(
+              actionLabel!,
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class ErrorBannerCard extends StatelessWidget {
+  final String message;
+  final VoidCallback onRetry;
+
+  const ErrorBannerCard({
+    super.key,
+    required this.message,
+    required this.onRetry,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.rose.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.rose.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.wifi_off_rounded, color: AppColors.rose, size: 19),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: AppColors.rose,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () {
+              AppHaptics.tap();
+              onRetry();
+            },
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.rose,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              minimumSize: Size.zero,
+            ),
+            child: const Text(
+              'Retry',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -107,49 +253,65 @@ class GradientButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final disabled = onPressed == null || loading;
     return SizedBox(
-      height: 50,
+      height: 48,
       width: double.infinity,
       child: DecoratedBox(
         decoration: BoxDecoration(
           gradient: disabled ? null : gradient,
           color: disabled ? const Color(0xFFCBD5E1) : null,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           boxShadow: disabled
               ? null
               : [
                   BoxShadow(
-                    color: AppColors.blue.withValues(alpha: 0.24),
-                    blurRadius: 14,
-                    offset: const Offset(0, 6),
+                    color: AppColors.blue.withValues(alpha: 0.22),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
                   ),
                 ],
         ),
         child: ElevatedButton(
-          onPressed: disabled ? null : onPressed,
+          onPressed: disabled
+              ? null
+              : () {
+                  AppHaptics.impact();
+                  onPressed!();
+                },
           style: ElevatedButton.styleFrom(
             backgroundColor: Colors.transparent,
             shadowColor: Colors.transparent,
             foregroundColor: Colors.white,
             padding: const EdgeInsets.symmetric(horizontal: 14),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
           ),
           child: loading
               ? const SizedBox(
                   height: 20,
                   width: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.2,
+                    color: Colors.white,
+                  ),
                 )
               : Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (icon != null) ...[Icon(icon, size: 19), const SizedBox(width: 8)],
+                    if (icon != null) ...[
+                      Icon(icon, size: 18),
+                      const SizedBox(width: 8),
+                    ],
                     Flexible(
                       child: Text(
                         label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14.5,
+                        ),
                       ),
                     ),
                   ],
@@ -167,49 +329,92 @@ class StatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (bg, fg) = _palette(status);
+    final (bg, fg, border) = _palette(status);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: border),
       ),
-      child: Text(
-        status,
-        style: TextStyle(color: fg, fontSize: 11.5, fontWeight: FontWeight.w700),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(color: fg, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            status,
+            style: TextStyle(
+              color: fg,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  (Color, Color) _palette(String s) {
+  (Color, Color, Color) _palette(String s) {
     switch (s) {
       case 'Approved':
       case 'Completed':
+      case 'Processing Completed':
       case 'Verification Successful':
       case 'published':
       case 'public':
       case 'paid':
-        return (const Color(0xFFD1FAE5), const Color(0xFF065F46));
+      case 'active':
+      case 'verified':
+        return (
+          const Color(0xFFECFDF5),
+          const Color(0xFF047857),
+          const Color(0xFFA7F3D0),
+        );
       case 'Queued':
       case 'Submitted':
       case 'Assigned':
       case 'Processing':
       case 'approved':
-        return (const Color(0xFFDBEAFE), const Color(0xFF1E40AF));
+      case 'submitted':
+        return (
+          const Color(0xFFEEF2FF),
+          const Color(0xFF4338CA),
+          const Color(0xFFC7D2FE),
+        );
       case 'Verification Pending':
+      case 'Pending Admin Review':
       case 'In Review':
-      case 'need_approval':
-      case 'pending':
+      case 'OTP Required':
+      case 'Documents Required':
       case 'paused':
-        return (const Color(0xFFFEF3C7), const Color(0xFF92400E));
+      case 'pending':
+      case 'need_approval':
+        return (
+          const Color(0xFFFFFBEB),
+          const Color(0xFFB45309),
+          const Color(0xFFFDE68A),
+        );
       case 'Rejected':
       case 'Verification Failed':
+      case 'wrong_otp':
       case 'rejected':
-        return (const Color(0xFFFFE4E6), const Color(0xFF9F1239));
-      case 'private':
-        return (const Color(0xFFEDE9FE), const Color(0xFF5B21B6));
+      case 'suspended':
+        return (
+          const Color(0xFFFEF2F2),
+          const Color(0xFFB91C1C),
+          const Color(0xFFFECACA),
+        );
       default:
-        return (const Color(0xFFF1F5F9), const Color(0xFF475569));
+        return (
+          const Color(0xFFF1F5F9),
+          const Color(0xFF475569),
+          const Color(0xFFCBD5E1),
+        );
     }
   }
 }
@@ -230,33 +435,47 @@ class EmptyStateView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 64,
-              height: 64,
-              decoration: BoxDecoration(
-                color: AppColors.blue.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Icon(icon, size: 30, color: AppColors.blue),
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: AppColors.surfaceSubtle,
+              borderRadius: BorderRadius.circular(14),
             ),
-            const SizedBox(height: 14),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15, color: AppColors.textPrimary),
+            child: Icon(icon, size: 24, color: AppColors.textMuted),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontWeight: FontWeight.w600,
+              fontSize: 13.5,
             ),
-            if (actionLabel != null && onAction != null) ...[
-              const SizedBox(height: 14),
-              FilledButton.tonal(onPressed: onAction, child: Text(actionLabel!)),
-            ],
+          ),
+          if (actionLabel != null && onAction != null) ...[
+            const SizedBox(height: 12),
+            OutlinedButton(
+              onPressed: () {
+                AppHaptics.tap();
+                onAction!();
+              },
+              child: Text(actionLabel!),
+            ),
           ],
-        ),
+        ],
       ),
     );
   }

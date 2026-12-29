@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/app_feedback.dart';
 import '../../core/widgets/glass_card.dart';
 import '../../data/models/application_record.dart';
 import '../../state/agent_store.dart';
@@ -30,8 +31,10 @@ class _ProviderOtpDialogState extends State<ProviderOtpDialog> {
   }
 
   Future<void> _verify() async {
+    if (_submitting) return;
     final otp = _otpCtrl.text.trim();
     if (otp.length < 4) {
+      AppHaptics.error();
       setState(() => _error = 'Enter a valid numeric OTP (4–8 digits).');
       return;
     }
@@ -40,9 +43,14 @@ class _ProviderOtpDialogState extends State<ProviderOtpDialog> {
       _error = null;
     });
     try {
-      final updated = await widget.store.confirmProviderOtp(widget.application.id, otp);
+      final updated = await widget.store.confirmProviderOtp(
+        widget.application.id,
+        otp,
+      );
+      AppHaptics.success();
       if (mounted) Navigator.of(context).pop(updated);
     } catch (e) {
+      AppHaptics.error();
       setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -53,41 +61,56 @@ class _ProviderOtpDialogState extends State<ProviderOtpDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      title: const Text('Provider OTP Verification', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+      title: const Text(
+        'Provider OTP Verification',
+        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+      ),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-          Text(
-            '${widget.application.appUid} • ${widget.application.customerName}',
-            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
-          ),
-          if (widget.application.providerRef != null) ...[
-            const SizedBox(height: 4),
             Text(
-              'Session: ${widget.application.providerRef}',
-              style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
+              '${widget.application.appUid} • ${widget.application.customerName}',
+              style: const TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 13.5,
+              ),
             ),
-          ],
-          const SizedBox(height: 14),
-          TextField(
-            controller: _otpCtrl,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Customer OTP',
-              prefixIcon: Icon(Icons.verified_user_outlined),
+            if (widget.application.providerRef != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Session: ${widget.application.providerRef}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textMuted,
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            TextField(
+              controller: _otpCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Customer OTP',
+                prefixIcon: Icon(Icons.verified_user_rounded),
+              ),
             ),
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: 8),
-            Text(_error!, style: const TextStyle(color: AppColors.rose, fontSize: 12.5)),
-          ],
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _error!,
+                style: const TextStyle(color: AppColors.rose, fontSize: 12.5),
+              ),
+            ],
           ],
         ),
       ),
       actions: [
-        TextButton(onPressed: _submitting ? null : () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        TextButton(
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
         SizedBox(
           width: 150,
           child: GradientButton(
@@ -118,7 +141,8 @@ class CustomerOtpRequestDialog extends StatefulWidget {
   });
 
   @override
-  State<CustomerOtpRequestDialog> createState() => _CustomerOtpRequestDialogState();
+  State<CustomerOtpRequestDialog> createState() =>
+      _CustomerOtpRequestDialogState();
 }
 
 class _CustomerOtpRequestDialogState extends State<CustomerOtpRequestDialog> {
@@ -133,8 +157,10 @@ class _CustomerOtpRequestDialogState extends State<CustomerOtpRequestDialog> {
   }
 
   Future<void> _submit() async {
+    if (_submitting) return;
     final otp = _otpCtrl.text.trim();
     if (otp.length < 4 || otp.length > 10) {
+      AppHaptics.error();
       setState(() => _error = 'Enter a valid 4–10 character OTP.');
       return;
     }
@@ -148,8 +174,10 @@ class _CustomerOtpRequestDialogState extends State<CustomerOtpRequestDialog> {
         widget.request.id,
         otp,
       );
+      AppHaptics.success();
       if (mounted) Navigator.of(context).pop(updated);
     } catch (e) {
+      AppHaptics.error();
       setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -158,19 +186,26 @@ class _CustomerOtpRequestDialogState extends State<CustomerOtpRequestDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final managerLabel = widget.request.requestedByName ?? widget.application.managerName ?? 'Processing Manager';
+    final managerLabel =
+        widget.request.requestedByName ??
+        widget.application.managerName ??
+        'Processing Manager';
     return AlertDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
       title: Row(
         children: [
           Icon(
-            widget.isWrongRetry ? Icons.warning_amber_rounded : Icons.pin_rounded,
+            widget.isWrongRetry
+                ? Icons.warning_amber_rounded
+                : Icons.pin_rounded,
             color: widget.isWrongRetry ? AppColors.rose : AppColors.blue,
           ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              widget.isWrongRetry ? 'Wrong OTP — Re-enter OTP' : 'OTP Requested',
+              widget.isWrongRetry
+                  ? 'Wrong OTP — Re-enter OTP'
+                  : 'OTP Requested',
               style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
             ),
           ),
@@ -189,13 +224,19 @@ class _CustomerOtpRequestDialogState extends State<CustomerOtpRequestDialog> {
                 decoration: BoxDecoration(
                   color: AppColors.rose.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppColors.rose.withValues(alpha: 0.35)),
+                  border: Border.all(
+                    color: AppColors.rose.withValues(alpha: 0.35),
+                  ),
                 ),
                 child: Text(
                   'Manager reported the previous OTP was incorrect'
                   '${widget.wrongReason != null && widget.wrongReason!.isNotEmpty ? ': ${widget.wrongReason}' : '.'} '
                   'Ask the customer for a fresh OTP and submit below.',
-                  style: const TextStyle(color: AppColors.rose, fontSize: 12, fontWeight: FontWeight.w600),
+                  style: const TextStyle(
+                    color: AppColors.rose,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             Container(
@@ -209,15 +250,37 @@ class _CustomerOtpRequestDialogState extends State<CustomerOtpRequestDialog> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Project: ${widget.application.campaignTitle}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                  Text(
+                    'Project: ${widget.application.campaignTitle}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                    ),
+                  ),
                   const SizedBox(height: 3),
-                  Text('Customer: ${widget.application.customerName}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                  Text(
+                    'Customer: ${widget.application.customerName}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
+                    ),
+                  ),
                   const SizedBox(height: 3),
-                  Text('Manager: $managerLabel', style: const TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                  Text(
+                    'Manager: $managerLabel',
+                    style: const TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 12,
+                    ),
+                  ),
                   const SizedBox(height: 3),
                   Text(
                     'Request: #${widget.request.sequenceNo} (${widget.request.requestUid}) • ${widget.request.purposeLabel}',
-                    style: const TextStyle(color: AppColors.blue, fontSize: 11.5, fontWeight: FontWeight.w600),
+                    style: const TextStyle(
+                      color: AppColors.blue,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ],
               ),
@@ -229,12 +292,15 @@ class _CustomerOtpRequestDialogState extends State<CustomerOtpRequestDialog> {
               autofocus: true,
               decoration: const InputDecoration(
                 labelText: 'Enter Customer OTP',
-                prefixIcon: Icon(Icons.lock_clock_outlined),
+                prefixIcon: Icon(Icons.lock_clock_rounded),
               ),
             ),
             if (_error != null) ...[
               const SizedBox(height: 8),
-              Text(_error!, style: const TextStyle(color: AppColors.rose, fontSize: 12.5)),
+              Text(
+                _error!,
+                style: const TextStyle(color: AppColors.rose, fontSize: 12.5),
+              ),
             ],
           ],
         ),

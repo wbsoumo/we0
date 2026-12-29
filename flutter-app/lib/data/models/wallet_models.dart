@@ -80,13 +80,16 @@ class WithdrawalRequest {
   });
 
   factory WithdrawalRequest.fromJson(Map<String, dynamic> json) {
-    final details = json['payout_details'] is Map ? (json['payout_details'] as Map).cast<String, dynamic>() : const {};
+    final details = json['payout_details'] is Map
+        ? (json['payout_details'] as Map).cast<String, dynamic>()
+        : const {};
     return WithdrawalRequest(
       id: parseInt(json['id']),
       requestUid: (json['request_uid'] ?? '').toString(),
       amount: parseDouble(json['amount']),
       payoutMethod: (json['payout_method'] ?? 'bank_transfer').toString(),
-      payoutAccount: (details['account'] ?? json['payout_account'] ?? '').toString(),
+      payoutAccount: (details['account'] ?? json['payout_account'] ?? '')
+          .toString(),
       status: (json['status'] ?? 'pending').toString(),
       paymentReference: json['payment_reference']?.toString(),
       createdAt: (json['created_at'] ?? '').toString(),

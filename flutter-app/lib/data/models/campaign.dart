@@ -33,7 +33,9 @@ class CampaignField {
       label: (json['label'] ?? '').toString(),
       fieldType: type,
       isRequired: parseBool(json['is_required'], true),
-      options: (json['options'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+      options:
+          (json['options'] as List?)?.map((e) => e.toString()).toList() ??
+          const [],
       validationRules: json['validation_rules'] is Map
           ? (json['validation_rules'] as Map).cast<String, dynamic>()
           : const {},
@@ -82,7 +84,9 @@ class Campaign {
     this.fields = const [],
   });
 
-  bool get canSubmitLeads => (visibility == 'public' && allowDirectPublic) || agentAccessStatus == 'approved';
+  bool get canSubmitLeads =>
+      (visibility == 'public' && allowDirectPublic) ||
+      agentAccessStatus == 'approved';
 
   String get brandingBadge {
     final s = (settings['branding_badge'] ?? '').toString().trim();
@@ -99,8 +103,9 @@ class Campaign {
     return s.isNotEmpty ? s : 'Submit to Queue';
   }
 
-  Map<String, dynamic> get coreFields =>
-      settings['core_fields'] is Map ? (settings['core_fields'] as Map).cast<String, dynamic>() : const {};
+  Map<String, dynamic> get coreFields => settings['core_fields'] is Map
+      ? (settings['core_fields'] as Map).cast<String, dynamic>()
+      : const {};
 
   Campaign copyWith({String? agentAccessStatus}) {
     return Campaign(
@@ -128,7 +133,10 @@ class Campaign {
   factory Campaign.fromJson(Map<String, dynamic> json) {
     final vis = (json['visibility'] ?? 'public').toString();
     final directPub = parseBool(json['allow_direct_public']);
-    final acc = (json['agent_access_status'] ?? ((vis == 'public' && directPub) ? 'approved' : 'none')).toString();
+    final acc =
+        (json['agent_access_status'] ??
+                ((vis == 'public' && directPub) ? 'approved' : 'none'))
+            .toString();
     final st = (json['status'] ?? 'published').toString();
     return Campaign(
       id: parseInt(json['id']),
@@ -141,15 +149,29 @@ class Campaign {
       allowDirectPublic: directPub,
       agentAccessStatus: acc,
       commissionAmount: parseDouble(json['commission_amount']),
-      duplicateMobileScope: (json['duplicate_mobile_scope'] ?? 'campaign').toString(),
+      duplicateMobileScope: (json['duplicate_mobile_scope'] ?? 'campaign')
+          .toString(),
       providerOtpEnabled: parseBool(json['provider_otp_enabled']),
       providerCode: json['provider_code']?.toString(),
       priorityWeight: parseInt(json['priority_weight'], 1),
-      isLive: json.containsKey('is_live') ? parseBool(json['is_live'], true) : st == 'published',
-      settings: json['settings'] is Map ? (json['settings'] as Map).cast<String, dynamic>() : const {},
-      stages: (json['stages'] as List?)?.map((e) => e.toString()).toList() ??
-          const ['Submitted', 'Queued', 'Assigned', 'Processing', 'In Review', 'Approved'],
-      fields: (json['fields'] as List?)
+      isLive: json.containsKey('is_live')
+          ? parseBool(json['is_live'], true)
+          : st == 'published',
+      settings: json['settings'] is Map
+          ? (json['settings'] as Map).cast<String, dynamic>()
+          : const {},
+      stages:
+          (json['stages'] as List?)?.map((e) => e.toString()).toList() ??
+          const [
+            'Submitted',
+            'Queued',
+            'Assigned',
+            'Processing',
+            'In Review',
+            'Approved',
+          ],
+      fields:
+          (json['fields'] as List?)
               ?.whereType<Map>()
               .map((e) => CampaignField.fromJson(e.cast<String, dynamic>()))
               .toList() ??

@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import '../queue/application_chat_screen.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/app_feedback.dart';
 import '../../core/widgets/glass_card.dart';
 import '../../data/models/application_record.dart';
 import '../../data/models/campaign.dart';
@@ -22,7 +23,8 @@ class DynamicRegistrationScreen extends StatefulWidget {
   });
 
   @override
-  State<DynamicRegistrationScreen> createState() => _DynamicRegistrationScreenState();
+  State<DynamicRegistrationScreen> createState() =>
+      _DynamicRegistrationScreenState();
 }
 
 class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
@@ -44,7 +46,8 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
   void initState() {
     super.initState();
     for (final f in widget.campaign.fields) {
-      if (f.fieldType != CampaignFieldType.dropdown && f.fieldType != CampaignFieldType.file) {
+      if (f.fieldType != CampaignFieldType.dropdown &&
+          f.fieldType != CampaignFieldType.file) {
         _controllers[f.fieldKey] = TextEditingController();
       }
     }
@@ -63,13 +66,17 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
 
   Future<void> _pickImage(String fieldKey, ImageSource source) async {
     try {
-      final picked = await _picker.pickImage(source: source, imageQuality: 80, maxWidth: 1600);
+      final picked = await _picker.pickImage(
+        source: source,
+        imageQuality: 80,
+        maxWidth: 1600,
+      );
       if (picked != null && mounted) {
         setState(() => _pickedFiles[fieldKey] = picked);
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Upload cancelled: $e')));
+        AppToast.show(context, 'Upload cancelled: $e', isError: true);
       }
     }
   }
@@ -82,7 +89,9 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
       lastDate: DateTime.now(),
     );
     if (picked != null) {
-      _controllers[field.fieldKey]?.text = DateFormat('yyyy-MM-dd').format(picked);
+      _controllers[field.fieldKey]?.text = DateFormat(
+        'yyyy-MM-dd',
+      ).format(picked);
     }
   }
 
@@ -90,14 +99,20 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
     if (!saveAsDraft) {
       if (!_formKey.currentState!.validate()) return;
       for (final f in widget.campaign.fields) {
-        if (f.fieldType == CampaignFieldType.file && f.isRequired && !_pickedFiles.containsKey(f.fieldKey)) {
+        if (f.fieldType == CampaignFieldType.file &&
+            f.isRequired &&
+            !_pickedFiles.containsKey(f.fieldKey)) {
           setState(() => _error = 'Please upload ${f.label}.');
           return;
         }
       }
     } else {
-      if (_nameCtrl.text.trim().isEmpty || _mobileCtrl.text.trim().length < 10) {
-        setState(() => _error = 'Enter customer name and valid 10-digit mobile to save draft.');
+      if (_nameCtrl.text.trim().isEmpty ||
+          _mobileCtrl.text.trim().length < 10) {
+        setState(
+          () => _error =
+              'Enter customer name and valid 10-digit mobile to save draft.',
+        );
         return;
       }
     }
@@ -126,22 +141,29 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
       };
       final previewDocs = <String, Map<String, String>>{
         if (widget.store.previewMode)
-          for (final entry in _pickedFiles.entries) entry.key: {'name': entry.value.name, 'data': 'preview'},
+          for (final entry in _pickedFiles.entries)
+            entry.key: {'name': entry.value.name, 'data': 'preview'},
       };
 
       final record = await widget.store.submitApplication(
         campaign: widget.campaign,
         customerName: _nameCtrl.text.trim(),
         customerMobile: _mobileCtrl.text.trim(),
-        customerEmail: _emailCtrl.text.trim().isEmpty ? null : _emailCtrl.text.trim(),
+        customerEmail: _emailCtrl.text.trim().isEmpty
+            ? null
+            : _emailCtrl.text.trim(),
         formData: formData,
         saveAsDraft: saveAsDraft,
         filePaths: filePaths,
         documentsBase64: previewDocs,
       );
 
-      if (mounted) setState(() => _submitted = record);
+      if (mounted) {
+        AppHaptics.success();
+        setState(() => _submitted = record);
+      }
     } catch (e) {
+      AppHaptics.error();
       setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -163,7 +185,8 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
           widget.onViewQueue();
           Navigator.of(context).push(
             MaterialPageRoute(
-              builder: (_) => ApplicationChatScreen(store: widget.store, application: rec),
+              builder: (_) =>
+                  ApplicationChatScreen(store: widget.store, application: rec),
             ),
           );
         },
@@ -195,31 +218,49 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
                         decoration: BoxDecoration(
                           color: Colors.white.withValues(alpha: 0.2),
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
                           widget.campaign.brandingBadge,
-                          style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
-                      StatusBadge(status: widget.campaign.isLive ? 'published' : widget.campaign.status),
+                      StatusBadge(
+                        status: widget.campaign.isLive
+                            ? 'published'
+                            : widget.campaign.status,
+                      ),
                     ],
                   ),
                   if (widget.campaign.brandingSubtitle.isNotEmpty) ...[
                     const SizedBox(height: 8),
                     Text(
                       widget.campaign.brandingSubtitle,
-                      style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontSize: 12.5),
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.9),
+                        fontSize: 12.5,
+                      ),
                     ),
                   ],
                   if (!widget.campaign.isLive) ...[
                     const SizedBox(height: 8),
                     Text(
                       'Campaign not live yet — fill details and tap Save for Later (Draft).',
-                      style: TextStyle(color: Colors.amber.shade100, fontSize: 12, fontWeight: FontWeight.w700),
+                      style: TextStyle(
+                        color: Colors.amber.shade100,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ],
                 ],
@@ -230,7 +271,13 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Customer Details', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5)),
+                  const Text(
+                    'Customer Details',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15.5,
+                    ),
+                  ),
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _nameCtrl,
@@ -239,7 +286,10 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
                     validator: (v) {
                       final s = v?.trim() ?? '';
                       if (s.isEmpty) return 'Required';
-                      if (enforceName && !RegExp(r"^[A-Za-z][A-Za-z\s.'-]{1,100}$").hasMatch(s)) {
+                      if (enforceName &&
+                          !RegExp(
+                            r"^[A-Za-z][A-Za-z\s.'-]{1,100}$",
+                          ).hasMatch(s)) {
                         return 'Enter valid alphabetic name';
                       }
                       return null;
@@ -250,11 +300,16 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
                     controller: _mobileCtrl,
                     keyboardType: TextInputType.phone,
                     maxLength: enforceMobile ? 10 : 15,
-                    decoration: InputDecoration(labelText: '$mobileLabel *', counterText: ''),
+                    decoration: InputDecoration(
+                      labelText: '$mobileLabel *',
+                      counterText: '',
+                    ),
                     validator: (v) {
                       final digits = (v ?? '').replaceAll(RegExp(r'\D'), '');
                       if (enforceMobile) {
-                        if (!RegExp(r'^[0-9]{10}$').hasMatch(digits)) return 'Enter valid 10-digit mobile';
+                        if (!RegExp(r'^[0-9]{10}$').hasMatch(digits)) {
+                          return 'Enter valid 10-digit mobile';
+                        }
                       } else if (digits.length < 10) {
                         return 'Valid 10+ digit mobile required';
                       }
@@ -266,11 +321,18 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
                     TextFormField(
                       controller: _emailCtrl,
                       keyboardType: TextInputType.emailAddress,
-                      decoration: InputDecoration(labelText: requireEmail ? '$emailLabel *' : emailLabel),
+                      decoration: InputDecoration(
+                        labelText: requireEmail ? '$emailLabel *' : emailLabel,
+                      ),
                       validator: (v) {
                         final s = v?.trim() ?? '';
-                        if (requireEmail && s.isEmpty) return 'Email is required';
-                        if (s.isNotEmpty && !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(s)) {
+                        if (requireEmail && s.isEmpty) {
+                          return 'Email is required';
+                        }
+                        if (s.isNotEmpty &&
+                            !RegExp(
+                              r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
+                            ).hasMatch(s)) {
                           return 'Enter valid email address';
                         }
                         return null;
@@ -285,7 +347,13 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Campaign Requirements', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5)),
+                  const Text(
+                    'Campaign Requirements',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15.5,
+                    ),
+                  ),
                   const SizedBox(height: 12),
                   ...widget.campaign.fields.map(_buildDynamicField),
                 ],
@@ -294,7 +362,13 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
             if (_error != null) ...[
               const SizedBox(height: 12),
               GlassCard(
-                child: Text(_error!, style: const TextStyle(color: AppColors.rose, fontWeight: FontWeight.w600)),
+                child: Text(
+                  _error!,
+                  style: const TextStyle(
+                    color: AppColors.rose,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
             ],
             const SizedBox(height: 18),
@@ -307,18 +381,22 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
               ),
               const SizedBox(height: 10),
               OutlinedButton.icon(
-                onPressed: _submitting ? null : () => _submit(saveAsDraft: true),
-                icon: const Icon(Icons.bookmark_add_outlined, size: 19),
+                onPressed: _submitting
+                    ? null
+                    : () => _submit(saveAsDraft: true),
+                icon: const Icon(Icons.bookmark_add_rounded, size: 19),
                 label: const Text('Save for Later (Draft)'),
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size.fromHeight(48),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
                 ),
               ),
             ] else
               GradientButton(
                 label: 'Save for Later (Draft)',
-                icon: Icons.bookmark_add_outlined,
+                icon: Icons.bookmark_add_rounded,
                 loading: _submitting,
                 onPressed: () => _submit(saveAsDraft: true),
               ),
@@ -338,14 +416,18 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
           child: DropdownButtonFormField<String>(
             initialValue: _dropdownValues[f.fieldKey],
             decoration: InputDecoration(labelText: '${f.label}$reqMark'),
-            items: f.options.map((o) => DropdownMenuItem(value: o, child: Text(o))).toList(),
+            items: f.options
+                .map((o) => DropdownMenuItem(value: o, child: Text(o)))
+                .toList(),
             onChanged: (v) => setState(() => _dropdownValues[f.fieldKey] = v),
-            validator: (v) => (f.isRequired && (v == null || v.isEmpty)) ? 'Required' : null,
+            validator: (v) =>
+                (f.isRequired && (v == null || v.isEmpty)) ? 'Required' : null,
           ),
         );
       case CampaignFieldType.file:
         final picked = _pickedFiles[f.fieldKey];
-        final uploadSrc = (f.validationRules['upload_source'] ?? 'both').toString();
+        final uploadSrc = (f.validationRules['upload_source'] ?? 'both')
+            .toString();
         final allowCamera = uploadSrc == 'both' || uploadSrc == 'camera';
         final allowGallery = uploadSrc == 'both' || uploadSrc == 'gallery';
         return Padding(
@@ -353,14 +435,21 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('${f.label}$reqMark', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+              Text(
+                '${f.label}$reqMark',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13.5,
+                ),
+              ),
               const SizedBox(height: 8),
               Row(
                 children: [
                   if (allowCamera)
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: () => _pickImage(f.fieldKey, ImageSource.camera),
+                        onPressed: () =>
+                            _pickImage(f.fieldKey, ImageSource.camera),
                         icon: const Icon(Icons.camera_alt_rounded, size: 18),
                         label: const Text('Camera'),
                       ),
@@ -369,7 +458,8 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
                   if (allowGallery)
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: () => _pickImage(f.fieldKey, ImageSource.gallery),
+                        onPressed: () =>
+                            _pickImage(f.fieldKey, ImageSource.gallery),
                         icon: const Icon(Icons.photo_library_rounded, size: 18),
                         label: const Text('Gallery'),
                       ),
@@ -383,19 +473,39 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
                   decoration: BoxDecoration(
                     color: AppColors.emerald.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppColors.emerald.withValues(alpha: 0.3)),
+                    border: Border.all(
+                      color: AppColors.emerald.withValues(alpha: 0.3),
+                    ),
                   ),
                   child: Row(
                     children: [
                       ClipRRect(
                         borderRadius: BorderRadius.circular(8),
-                        child: Image.file(File(picked.path), width: 44, height: 44, fit: BoxFit.cover, errorBuilder: (_, _, _) => const Icon(Icons.insert_drive_file)),
+                        child: Image.file(
+                          File(picked.path),
+                          width: 44,
+                          height: 44,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) =>
+                              const Icon(Icons.insert_drive_file_rounded),
+                        ),
                       ),
                       const SizedBox(width: 10),
-                      Expanded(child: Text(picked.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600))),
+                      Expanded(
+                        child: Text(
+                          picked.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
                       IconButton(
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: () => setState(() => _pickedFiles.remove(f.fieldKey)),
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        onPressed: () =>
+                            setState(() => _pickedFiles.remove(f.fieldKey)),
                       ),
                     ],
                   ),
@@ -415,18 +525,21 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
               labelText: '${f.label}$reqMark',
               suffixIcon: const Icon(Icons.calendar_today_rounded, size: 18),
             ),
-            validator: (v) => (f.isRequired && (v == null || v.isEmpty)) ? 'Required' : null,
+            validator: (v) =>
+                (f.isRequired && (v == null || v.isEmpty)) ? 'Required' : null,
           ),
         );
       default:
-        final preset = (f.validationRules['preset'] ?? '').toString().toLowerCase();
+        final preset = (f.validationRules['preset'] ?? '')
+            .toString()
+            .toLowerCase();
         final kb = switch (preset) {
           'aadhaar' || 'mobile' => TextInputType.number,
           _ => switch (f.fieldType) {
-              CampaignFieldType.number => TextInputType.number,
-              CampaignFieldType.email => TextInputType.emailAddress,
-              _ => TextInputType.text,
-            },
+            CampaignFieldType.number => TextInputType.number,
+            CampaignFieldType.email => TextInputType.emailAddress,
+            _ => TextInputType.text,
+          },
         };
         final maxLenRule = switch (preset) {
           'aadhaar' => 12,
@@ -441,7 +554,9 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
             maxLength: maxLenRule,
             textCapitalization: preset == 'pan'
                 ? TextCapitalization.characters
-                : (preset == 'name' ? TextCapitalization.words : TextCapitalization.none),
+                : (preset == 'name'
+                      ? TextCapitalization.words
+                      : TextCapitalization.none),
             decoration: InputDecoration(
               labelText: '${f.label}$reqMark',
               counterText: '',
@@ -451,23 +566,34 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
               if (f.isRequired && text.isEmpty) return 'Required';
               if (text.isEmpty) return null;
 
-              if (preset == 'aadhaar' && !RegExp(r'^\d{12}$').hasMatch(text.replaceAll(' ', ''))) {
+              if (preset == 'aadhaar' &&
+                  !RegExp(r'^\d{12}$').hasMatch(text.replaceAll(' ', ''))) {
                 return 'Enter exact 12-digit Aadhaar number';
               }
-              if (preset == 'pan' && !RegExp(r'^[A-Z]{5}[0-9]{4}[A-Z]$').hasMatch(text.toUpperCase())) {
+              if (preset == 'pan' &&
+                  !RegExp(
+                    r'^[A-Z]{5}[0-9]{4}[A-Z]$',
+                  ).hasMatch(text.toUpperCase())) {
                 return 'Enter valid PAN (e.g. ABCDE1234F)';
               }
-              if (preset == 'name' && !RegExp(r"^[A-Za-z][A-Za-z\s.'-]{1,100}$").hasMatch(text)) {
+              if (preset == 'name' &&
+                  !RegExp(r"^[A-Za-z][A-Za-z\s.'-]{1,100}$").hasMatch(text)) {
                 return 'Enter valid alphabetic name';
               }
-              if (preset == 'mobile' && !RegExp(r'^\d{10}$').hasMatch(text.replaceAll(RegExp(r'\D'), ''))) {
+              if (preset == 'mobile' &&
+                  !RegExp(
+                    r'^\d{10}$',
+                  ).hasMatch(text.replaceAll(RegExp(r'\D'), ''))) {
                 return 'Enter valid 10-digit mobile number';
               }
-              if (f.fieldType == CampaignFieldType.email && !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(text)) {
+              if (f.fieldType == CampaignFieldType.email &&
+                  !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(text)) {
                 return 'Invalid email';
               }
               final minLen = (f.validationRules['min_length'] as num?)?.toInt();
-              if (minLen != null && text.length < minLen) return 'Minimum $minLen characters';
+              if (minLen != null && text.length < minLen) {
+                return 'Minimum $minLen characters';
+              }
               return null;
             },
           ),
@@ -505,37 +631,60 @@ class _SubmissionSuccessScreen extends StatelessWidget {
                     color: AppColors.emerald.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(22),
                   ),
-                  child: const Icon(Icons.check_circle_rounded, size: 42, color: AppColors.emerald),
+                  child: const Icon(
+                    Icons.check_circle_rounded,
+                    size: 42,
+                    color: AppColors.emerald,
+                  ),
                 ),
                 const SizedBox(height: 18),
                 Text(
-                  record.status == 'Draft' ? 'Saved for Later (Draft)' : 'Application Queued',
-                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+                  record.status == 'Draft'
+                      ? 'Saved for Later (Draft)'
+                      : 'Application Queued',
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
                 const SizedBox(height: 8),
-                Text(record.appUid, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.blue)),
+                Text(
+                  record.appUid,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.blue,
+                  ),
+                ),
                 const SizedBox(height: 6),
                 Text(
                   record.status == 'Draft'
                       ? 'Go to Live Queue -> Proceed Draft Lead when campaign goes live.'
                       : 'Queue Position: #${record.queuePosition ?? 1}',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 14, color: AppColors.textMuted),
+                  style: const TextStyle(
+                    fontSize: 14,
+                    color: AppColors.textMuted,
+                  ),
                 ),
                 const SizedBox(height: 22),
                 GradientButton(
-                  label: record.status == 'Draft' ? 'Go to Queue & Drafts' : 'Track Live Queue',
+                  label: record.status == 'Draft'
+                      ? 'Go to Queue & Drafts'
+                      : 'Track Live Queue',
                   icon: Icons.layers_rounded,
                   onPressed: onTrackQueue,
                 ),
                 const SizedBox(height: 10),
                 OutlinedButton.icon(
                   onPressed: onOpenChat,
-                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+                  icon: const Icon(Icons.chat_rounded, size: 18),
                   label: const Text('Open Team Chat'),
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size.fromHeight(46),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                 ),
               ],

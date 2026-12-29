@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/app_feedback.dart';
 import '../../core/widgets/glass_card.dart';
 import '../../data/models/application_record.dart';
 import '../../state/agent_store.dart';
@@ -24,28 +25,54 @@ class ApplicationChatScreen extends StatefulWidget {
   State<ApplicationChatScreen> createState() => _ApplicationChatScreenState();
 }
 
-class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
+class _ApplicationChatScreenState extends State<ApplicationChatScreen>
+    with WidgetsBindingObserver {
   final _msgCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
   final _picker = ImagePicker();
   late ApplicationRecord _record;
   Timer? _pollTimer;
   bool _sending = false;
+  bool _refreshing = false;
+  bool _inForeground = true;
   String? _pendingFilePath;
   String? _pendingFileName;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _record = widget.application;
     _refresh();
-    if (!widget.store.previewMode) {
-      _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) => _refresh());
+    _startChatPoll();
+  }
+
+  void _startChatPoll() {
+    _pollTimer?.cancel();
+    if (!widget.store.previewMode && _inForeground) {
+      _pollTimer = Timer.periodic(
+        const Duration(seconds: 3),
+        (_) => _refresh(),
+      );
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final fg = state == AppLifecycleState.resumed;
+    if (_inForeground == fg) return;
+    _inForeground = fg;
+    if (fg) {
+      _refresh();
+      _startChatPoll();
+    } else {
+      _pollTimer?.cancel();
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
     _msgCtrl.dispose();
     _scrollCtrl.dispose();
@@ -53,12 +80,20 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
   }
 
   Future<void> _refresh() async {
+    if (_refreshing) return;
+    _refreshing = true;
     try {
-      final latest = await widget.store.fetchApplicationDetail(_record.id, markRead: true);
+      final latest = await widget.store.fetchApplicationDetail(
+        _record.id,
+        markRead: true,
+      );
       if (mounted) {
         setState(() => _record = latest);
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _refreshing = false;
+    }
   }
 
   Future<void> _pickAttachment() async {
@@ -75,17 +110,26 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
-                leading: const Icon(Icons.camera_alt_rounded, color: AppColors.blue),
+                leading: const Icon(
+                  Icons.camera_alt_rounded,
+                  color: AppColors.blue,
+                ),
                 title: const Text('Take Photo (Camera)'),
                 onTap: () => Navigator.of(ctx).pop('camera'),
               ),
               ListTile(
-                leading: const Icon(Icons.photo_library_rounded, color: AppColors.emerald),
+                leading: const Icon(
+                  Icons.photo_library_rounded,
+                  color: AppColors.emerald,
+                ),
                 title: const Text('Photo from Gallery'),
                 onTap: () => Navigator.of(ctx).pop('gallery'),
               ),
               ListTile(
-                leading: const Icon(Icons.picture_as_pdf_rounded, color: AppColors.rose),
+                leading: const Icon(
+                  Icons.picture_as_pdf_rounded,
+                  color: AppColors.rose,
+                ),
                 title: const Text('PDF or Document File'),
                 onTap: () => Navigator.of(ctx).pop('file'),
               ),
@@ -110,19 +154,23 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
         }
       } else {
         const docChannel = MethodChannel('com.pulseflow.in/alert_sound');
-        final res = await docChannel.invokeMapMethod<String, dynamic>('pickDocument');
+        final res = await docChannel.invokeMapMethod<String, dynamic>(
+          'pickDocument',
+        );
         final path = res?['path']?.toString();
         final name = res?['name']?.toString();
         if (path != null && path.isNotEmpty && mounted) {
           setState(() {
             _pendingFilePath = path;
-            _pendingFileName = (name != null && name.isNotEmpty) ? name : path.split('/').last;
+            _pendingFileName = (name != null && name.isNotEmpty)
+                ? name
+                : path.split('/').last;
           });
         }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Attachment failed: $e')));
+        AppToast.show(context, 'Attachment failed: $e', isError: true);
       }
     }
   }
@@ -131,7 +179,9 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
     final text = _msgCtrl.text.trim();
     final filePath = _pendingFilePath;
     final fileName = _pendingFileName;
-    if ((text.isEmpty && (filePath == null || filePath.isEmpty)) || _sending) return;
+    if ((text.isEmpty && (filePath == null || filePath.isEmpty)) || _sending) {
+      return;
+    }
     setState(() => _sending = true);
     try {
       final updated = await widget.store.sendChatMessage(
@@ -142,6 +192,7 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
       );
       _msgCtrl.clear();
       if (mounted) {
+        AppHaptics.success();
         setState(() {
           _record = updated;
           _pendingFilePath = null;
@@ -159,8 +210,10 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        AppToast.show(
+          context,
+          e.toString().replaceFirst('Exception: ', ''),
+          isError: true,
         );
       }
     } finally {
@@ -170,8 +223,12 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final liveFromStore = widget.store.applications.where((a) => a.id == _record.id).toList();
-    final cur = liveFromStore.isNotEmpty && liveFromStore.first.notes.length >= _record.notes.length
+    final liveFromStore = widget.store.applications
+        .where((a) => a.id == _record.id)
+        .toList();
+    final cur =
+        liveFromStore.isNotEmpty &&
+            liveFromStore.first.notes.length >= _record.notes.length
         ? liveFromStore.first
         : _record;
 
@@ -182,22 +239,34 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(cur.appUid, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+            Text(
+              cur.appUid,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+            ),
             Text(
               '${cur.campaignTitle}${cur.managerName != null ? ' • ${cur.managerName}' : ''}',
-              style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AppColors.textMuted,
+              ),
             ),
           ],
         ),
         actions: [
           IconButton(
             tooltip: 'Application Details',
-            icon: const Icon(Icons.info_outline_rounded),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => ApplicationDetailScreen(store: widget.store, application: cur),
-              ),
-            ),
+            icon: const Icon(Icons.info_rounded),
+            onPressed: () {
+              AppHaptics.tap();
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ApplicationDetailScreen(
+                    store: widget.store,
+                    application: cur,
+                  ),
+                ),
+              );
+            },
           ),
         ],
       ),
@@ -207,7 +276,10 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 8, 14, 6),
               child: GlassCard(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
                 radius: 16,
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -218,13 +290,19 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
                         children: [
                           Text(
                             cur.customerName,
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13.5,
+                            ),
                           ),
                           Text(
                             cur.queuePosition != null
                                 ? 'Queue #${cur.queuePosition} • ${cur.customerMobile}'
                                 : cur.customerMobile,
-                            style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
+                            style: const TextStyle(
+                              color: AppColors.textMuted,
+                              fontSize: 12,
+                            ),
                           ),
                         ],
                       ),
@@ -236,9 +314,14 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
             ),
             if (cur.pendingOtpRequest != null)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 4,
+                ),
                 child: GradientButton(
-                  label: cur.latestWrongOtpRequest != null ? 'Wrong OTP — Enter Fresh OTP' : 'Enter Requested OTP',
+                  label: cur.latestWrongOtpRequest != null
+                      ? 'Wrong OTP — Enter Fresh OTP'
+                      : 'Enter Requested OTP',
                   icon: Icons.pin_rounded,
                   onPressed: () async {
                     final req = cur.pendingOtpRequest!;
@@ -261,14 +344,20 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
               ),
             if (cur.status == 'Verification Pending' && cur.providerOtpEnabled)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 4,
+                ),
                 child: GradientButton(
                   label: 'Verify Provider OTP',
                   icon: Icons.verified_user_rounded,
                   onPressed: () async {
                     final updated = await showDialog<ApplicationRecord>(
                       context: context,
-                      builder: (_) => ProviderOtpDialog(store: widget.store, application: cur),
+                      builder: (_) => ProviderOtpDialog(
+                        store: widget.store,
+                        application: cur,
+                      ),
                     );
                     if (updated != null && mounted) {
                       setState(() => _record = updated);
@@ -285,14 +374,18 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
                         children: const [
                           SizedBox(height: 36),
                           EmptyStateView(
-                            icon: Icons.chat_bubble_outline_rounded,
-                            title: 'No messages yet. Message the processing manager here.',
+                            icon: Icons.chat_rounded,
+                            title:
+                                'No messages yet. Message the processing manager here.',
                           ),
                         ],
                       )
                     : ListView.builder(
                         controller: _scrollCtrl,
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
                         itemCount: messages.length,
                         itemBuilder: (_, i) {
                           final m = messages[i];
@@ -300,7 +393,10 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
                             return Center(
                               child: Container(
                                 margin: const EdgeInsets.only(bottom: 10),
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 6,
+                                ),
                                 decoration: BoxDecoration(
                                   color: m.messageType == 'otp_event'
                                       ? AppColors.blue.withValues(alpha: 0.12)
@@ -318,27 +414,42 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
                                   style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600,
-                                    color: m.messageType == 'otp_event' ? AppColors.blue : AppColors.textMuted,
+                                    color: m.messageType == 'otp_event'
+                                        ? AppColors.blue
+                                        : AppColors.textMuted,
                                   ),
                                 ),
                               ),
                             );
                           }
                           final mine = m.isAgent;
-                          final baseDocUrl = widget.store.apiClient.baseUrl.replaceAll(RegExp(r'/+$'), '');
+                          final baseDocUrl = widget.store.apiClient.baseUrl
+                              .replaceAll(RegExp(r'/+$'), '');
                           final token = widget.store.apiClient.bearerToken;
-                          final isImageAtt = m.documentId != null && (m.attachmentMime ?? '').startsWith('image/');
+                          final isImageAtt =
+                              m.documentId != null &&
+                              (m.attachmentMime ?? '').startsWith('image/');
                           return Align(
-                            alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+                            alignment: mine
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
                             child: Container(
                               constraints: BoxConstraints(
-                                maxWidth: MediaQuery.of(context).size.width * 0.78,
+                                maxWidth:
+                                    MediaQuery.of(context).size.width * 0.78,
                               ),
                               margin: const EdgeInsets.only(bottom: 10),
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
                               decoration: BoxDecoration(
-                                gradient: mine ? AppColors.primaryGradient : null,
-                                color: mine ? null : Colors.white.withValues(alpha: 0.92),
+                                gradient: mine
+                                    ? AppColors.primaryGradient
+                                    : null,
+                                color: mine
+                                    ? null
+                                    : Colors.white.withValues(alpha: 0.92),
                                 borderRadius: BorderRadius.only(
                                   topLeft: const Radius.circular(16),
                                   topRight: const Radius.circular(16),
@@ -347,7 +458,9 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
                                 ),
                                 border: mine
                                     ? null
-                                    : Border.all(color: const Color(0xFFE2E8F0)),
+                                    : Border.all(
+                                        color: const Color(0xFFE2E8F0),
+                                      ),
                                 boxShadow: [
                                   BoxShadow(
                                     color: Colors.black.withValues(alpha: 0.04),
@@ -357,8 +470,9 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
                                 ],
                               ),
                               child: Column(
-                                crossAxisAlignment:
-                                    mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                                crossAxisAlignment: mine
+                                    ? CrossAxisAlignment.end
+                                    : CrossAxisAlignment.start,
                                 children: [
                                   Text(
                                     mine ? 'You' : m.authorName,
@@ -377,35 +491,62 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
                                         borderRadius: BorderRadius.circular(10),
                                         child: Image.network(
                                           '$baseDocUrl/documents/${m.documentId}',
-                                          headers: token != null ? {'Authorization': 'Bearer $token'} : null,
+                                          headers: token != null
+                                              ? {
+                                                  'Authorization':
+                                                      'Bearer $token',
+                                                }
+                                              : null,
                                           height: 140,
                                           fit: BoxFit.cover,
                                           errorBuilder: (_, _, _) => Row(
                                             mainAxisSize: MainAxisSize.min,
                                             children: [
-                                              const Icon(Icons.image_rounded, size: 16),
+                                              const Icon(
+                                                Icons.image_rounded,
+                                                size: 16,
+                                              ),
                                               const SizedBox(width: 4),
-                                              Flexible(child: Text(m.attachmentName ?? 'Image', style: const TextStyle(fontSize: 12))),
+                                              Flexible(
+                                                child: Text(
+                                                  m.attachmentName ?? 'Image',
+                                                  style: const TextStyle(
+                                                    fontSize: 12,
+                                                  ),
+                                                ),
+                                              ),
                                             ],
                                           ),
                                         ),
                                       )
                                     else
                                       Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 6,
+                                        ),
                                         decoration: BoxDecoration(
                                           color: mine
-                                              ? Colors.white.withValues(alpha: 0.16)
+                                              ? Colors.white.withValues(
+                                                  alpha: 0.16,
+                                                )
                                               : const Color(0xFFF1F5F9),
-                                          borderRadius: BorderRadius.circular(10),
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
                                         ),
                                         child: Row(
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
                                             Icon(
-                                              isImageAtt ? Icons.image_rounded : Icons.picture_as_pdf_rounded,
+                                              isImageAtt
+                                                  ? Icons.image_rounded
+                                                  : Icons
+                                                        .picture_as_pdf_rounded,
                                               size: 16,
-                                              color: mine ? Colors.white : AppColors.rose,
+                                              color: mine
+                                                  ? Colors.white
+                                                  : AppColors.rose,
                                             ),
                                             const SizedBox(width: 6),
                                             Flexible(
@@ -416,7 +557,9 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
                                                 style: TextStyle(
                                                   fontSize: 12,
                                                   fontWeight: FontWeight.w600,
-                                                  color: mine ? Colors.white : AppColors.textPrimary,
+                                                  color: mine
+                                                      ? Colors.white
+                                                      : AppColors.textPrimary,
                                                 ),
                                               ),
                                             ),
@@ -429,7 +572,9 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
                                     m.note,
                                     style: TextStyle(
                                       fontSize: 14,
-                                      color: mine ? Colors.white : AppColors.textPrimary,
+                                      color: mine
+                                          ? Colors.white
+                                          : AppColors.textPrimary,
                                     ),
                                   ),
                                   const SizedBox(height: 4),
@@ -443,7 +588,9 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
                                         style: TextStyle(
                                           fontSize: 10,
                                           color: mine
-                                              ? Colors.white.withValues(alpha: 0.72)
+                                              ? Colors.white.withValues(
+                                                  alpha: 0.72,
+                                                )
                                               : AppColors.textMuted,
                                         ),
                                       ),
@@ -454,7 +601,9 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
                                           size: 15,
                                           color: m.isRead
                                               ? const Color(0xFF38BDF8)
-                                              : Colors.white.withValues(alpha: 0.75),
+                                              : Colors.white.withValues(
+                                                  alpha: 0.75,
+                                                ),
                                         ),
                                       ],
                                     ],
@@ -469,7 +618,10 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
             ),
             if (_pendingFilePath != null)
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 6,
+                ),
                 color: Colors.white.withValues(alpha: 0.95),
                 child: Row(
                   children: [
@@ -483,10 +635,14 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        _pendingFileName ?? File(_pendingFilePath!).uri.pathSegments.last,
+                        _pendingFileName ??
+                            File(_pendingFilePath!).uri.pathSegments.last,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                     IconButton(
@@ -509,7 +665,10 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
                 children: [
                   IconButton(
                     tooltip: 'Attach Image / PDF',
-                    icon: const Icon(Icons.attach_file_rounded, color: AppColors.blue),
+                    icon: const Icon(
+                      Icons.attach_file_rounded,
+                      color: AppColors.blue,
+                    ),
                     onPressed: _sending ? null : _pickAttachment,
                   ),
                   Expanded(
@@ -520,7 +679,10 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
                       decoration: const InputDecoration(
                         hintText: 'Write message to manager...',
                         isDense: true,
-                        contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
                       ),
                     ),
                   ),
@@ -528,14 +690,22 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen> {
                   FilledButton(
                     onPressed: _sending ? null : _send,
                     style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 14,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
                     ),
                     child: _sending
                         ? const SizedBox(
                             width: 18,
                             height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
                           )
                         : const Icon(Icons.send_rounded, size: 19),
                   ),

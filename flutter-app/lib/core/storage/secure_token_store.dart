@@ -11,16 +11,21 @@ class SecureTokenStore {
   final FlutterSecureStorage _secureStorage;
   final bool usePlatformStorage;
 
-  SecureTokenStore({FlutterSecureStorage? storage, this.usePlatformStorage = true})
-      : _secureStorage = storage ??
-            const FlutterSecureStorage(
-              aOptions: AndroidOptions(encryptedSharedPreferences: true),
-            );
+  SecureTokenStore({
+    FlutterSecureStorage? storage,
+    this.usePlatformStorage = true,
+  }) : _secureStorage =
+           storage ??
+           const FlutterSecureStorage(
+             aOptions: AndroidOptions(encryptedSharedPreferences: true),
+           );
 
   Future<String?> readToken() async {
     if (usePlatformStorage) {
       try {
-        final val = await _secureStorage.read(key: _tokenKey).timeout(const Duration(seconds: 1));
+        final val = await _secureStorage
+            .read(key: _tokenKey)
+            .timeout(const Duration(seconds: 1));
         if (val != null && val.isNotEmpty) return val;
       } on MissingPluginException {
         // Fallback for widget test VM
@@ -33,7 +38,9 @@ class SecureTokenStore {
   Future<void> writeToken(String token) async {
     if (usePlatformStorage) {
       try {
-        await _secureStorage.write(key: _tokenKey, value: token).timeout(const Duration(seconds: 1));
+        await _secureStorage
+            .write(key: _tokenKey, value: token)
+            .timeout(const Duration(seconds: 1));
         final prefs = await SharedPreferences.getInstance();
         await prefs.remove('bearer_token'); // Migrate away from plaintext prefs
         return;
@@ -48,7 +55,9 @@ class SecureTokenStore {
   Future<void> clearToken() async {
     if (usePlatformStorage) {
       try {
-        await _secureStorage.delete(key: _tokenKey).timeout(const Duration(seconds: 1));
+        await _secureStorage
+            .delete(key: _tokenKey)
+            .timeout(const Duration(seconds: 1));
       } on MissingPluginException {
         // Fallback
       } catch (_) {}
@@ -60,7 +69,9 @@ class SecureTokenStore {
   Future<String> getOrCreateDeviceUuid() async {
     if (usePlatformStorage) {
       try {
-        final existing = await _secureStorage.read(key: _deviceUuidKey).timeout(const Duration(seconds: 1));
+        final existing = await _secureStorage
+            .read(key: _deviceUuidKey)
+            .timeout(const Duration(seconds: 1));
         if (existing != null && existing.isNotEmpty) return existing;
       } on MissingPluginException {
         // Fallback
@@ -74,7 +85,9 @@ class SecureTokenStore {
     final generated = 'pf-and-${DateTime.now().microsecondsSinceEpoch}';
     if (usePlatformStorage) {
       try {
-        await _secureStorage.write(key: _deviceUuidKey, value: generated).timeout(const Duration(seconds: 1));
+        await _secureStorage
+            .write(key: _deviceUuidKey, value: generated)
+            .timeout(const Duration(seconds: 1));
         return generated;
       } catch (_) {}
     }

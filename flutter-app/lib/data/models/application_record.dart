@@ -133,12 +133,14 @@ class ApplicationDocument {
   final String fieldKey;
   final String originalName;
   final String mimeType;
+  final int fileSize;
 
   const ApplicationDocument({
     required this.id,
     required this.fieldKey,
     required this.originalName,
     required this.mimeType,
+    this.fileSize = 0,
   });
 
   factory ApplicationDocument.fromJson(Map<String, dynamic> json) {
@@ -147,6 +149,7 @@ class ApplicationDocument {
       fieldKey: (json['field_key'] ?? '').toString(),
       originalName: (json['original_name'] ?? '').toString(),
       mimeType: (json['mime_type'] ?? 'image/jpeg').toString(),
+      fileSize: parseInt(json['file_size']),
     );
   }
 }
@@ -230,23 +233,36 @@ class ApplicationRecord {
       commissionSnapshot: parseDouble(json['commission_snapshot']),
       managerName: json['manager_name']?.toString(),
       createdAt: (json['created_at'] ?? '').toString(),
-      formData: json['form_data'] is Map ? (json['form_data'] as Map).cast<String, dynamic>() : const {},
-      documents: (json['documents'] as List?)
+      formData: json['form_data'] is Map
+          ? (json['form_data'] as Map).cast<String, dynamic>()
+          : const {},
+      documents:
+          (json['documents'] as List?)
               ?.whereType<Map>()
-              .map((e) => ApplicationDocument.fromJson(e.cast<String, dynamic>()))
+              .map(
+                (e) => ApplicationDocument.fromJson(e.cast<String, dynamic>()),
+              )
               .toList() ??
           const [],
-      history: (json['history'] as List?)
+      history:
+          (json['history'] as List?)
               ?.whereType<Map>()
-              .map((e) => ApplicationHistoryItem.fromJson(e.cast<String, dynamic>()))
+              .map(
+                (e) =>
+                    ApplicationHistoryItem.fromJson(e.cast<String, dynamic>()),
+              )
               .toList() ??
           const [],
-      notes: (json['notes'] as List?)
+      notes:
+          (json['notes'] as List?)
               ?.whereType<Map>()
-              .map((e) => ApplicationChatNote.fromJson(e.cast<String, dynamic>()))
+              .map(
+                (e) => ApplicationChatNote.fromJson(e.cast<String, dynamic>()),
+              )
               .toList() ??
           const [],
-      otpRequests: (json['otp_requests'] as List?)
+      otpRequests:
+          (json['otp_requests'] as List?)
               ?.whereType<Map>()
               .map((e) => OtpRequestItem.fromJson(e.cast<String, dynamic>()))
               .toList() ??

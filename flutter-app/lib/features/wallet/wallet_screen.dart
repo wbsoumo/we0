@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/app_feedback.dart';
 import '../../core/widgets/glass_card.dart';
 import '../../state/agent_store.dart';
 import 'withdrawal_request_sheet.dart';
@@ -16,50 +17,89 @@ class _WalletScreenState extends State<WalletScreen> {
   String _txFilter = 'all';
 
   Future<void> _openWithdraw() async {
+    AppHaptics.tap();
     final submitted = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (_) => WithdrawalRequestSheet(store: widget.store),
     );
     if (submitted == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Withdrawal request submitted')));
+      AppToast.show(context, 'Withdrawal request submitted', isSuccess: true);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final summary = widget.store.walletSummary;
-    final txs = widget.store.transactions.where((t) => _txFilter == 'all' || t.txType == _txFilter).toList();
+    final txs = widget.store.transactions
+        .where((t) => _txFilter == 'all' || t.txType == _txFilter)
+        .toList();
     final withdrawals = widget.store.withdrawals;
 
     return RefreshIndicator(
-      onRefresh: () => widget.store.refreshAll(),
+      onRefresh: () async {
+        AppHaptics.tap();
+        await widget.store.refreshAll();
+      },
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: [
-          const Text('Wallet & Earnings', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+          const Text(
+            'Wallet & Earnings',
+            style: TextStyle(
+              fontSize: 21,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.4,
+            ),
+          ),
           const SizedBox(height: 12),
+          if (widget.store.errorMessage != null) ...[
+            ErrorBannerCard(
+              message: widget.store.errorMessage!,
+              onRetry: () => widget.store.refreshAll(),
+            ),
+            const SizedBox(height: 12),
+          ],
           GlassCard(
             gradient: AppColors.fintechGradient,
             padding: const EdgeInsets.all(20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Available Balance', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                const Text(
+                  'Available Balance',
+                  style: TextStyle(
+                    color: Colors.white70,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
                 const SizedBox(height: 6),
                 Text(
                   '${summary?.currency ?? 'INR'} ${(summary?.availableBalance ?? 0).toStringAsFixed(2)}',
-                  style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800),
+                  style: AppTypography.tabular.copyWith(
+                    color: Colors.white,
+                    fontSize: 28,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.6,
+                  ),
                 ),
                 const SizedBox(height: 14),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    _BalanceCol('Credits', (summary?.totalCredits ?? 0).toStringAsFixed(2)),
-                    _BalanceCol('Debits', (summary?.totalDebits ?? 0).toStringAsFixed(2)),
-                    _BalanceCol('Pending', (summary?.pendingWithdrawals ?? 0).toStringAsFixed(2)),
+                    _BalanceCol(
+                      'Credits',
+                      (summary?.totalCredits ?? 0).toStringAsFixed(2),
+                    ),
+                    _BalanceCol(
+                      'Debits',
+                      (summary?.totalDebits ?? 0).toStringAsFixed(2),
+                    ),
+                    _BalanceCol(
+                      'Pending',
+                      (summary?.pendingWithdrawals ?? 0).toStringAsFixed(2),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 16),
@@ -69,58 +109,100 @@ class _WalletScreenState extends State<WalletScreen> {
                     onPressed: _openWithdraw,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.white,
-                      foregroundColor: AppColors.blue,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      foregroundColor: AppColors.blueDark,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(11),
+                      ),
                     ),
                     icon: const Icon(Icons.arrow_upward_rounded, size: 18),
-                    label: const Text('Withdraw Funds', style: TextStyle(fontWeight: FontWeight.w700)),
+                    label: const Text(
+                      'Withdraw Funds',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 20),
 
-          const Text('Withdrawal Requests', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+          const SectionHeader(title: 'Withdrawal Requests'),
           const SizedBox(height: 8),
           if (withdrawals.isEmpty)
-            const GlassCard(child: EmptyStateView(icon: Icons.payments_outlined, title: 'No withdrawal requests'))
+            const EmptyStateView(
+              icon: Icons.payments_rounded,
+              title: 'No withdrawal requests',
+            )
           else
-            ...withdrawals.map(
-              (w) => Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: GlassCard(
+            SectionListGroup(
+              children: withdrawals.map((w) {
+                return Padding(
+                  padding: const EdgeInsets.all(14),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(w.requestUid, style: const TextStyle(fontWeight: FontWeight.w800)),
-                          Text('${w.payoutMethod} • ${w.payoutAccount}', style: const TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
-                          if (w.paymentReference != null)
-                            Text('Ref: ${w.paymentReference}', style: const TextStyle(fontSize: 11.5, color: AppColors.blue)),
-                        ],
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              w.requestUid,
+                              style: AppTypography.tabular.copyWith(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                            Text(
+                              '${w.payoutMethod} • ${w.payoutAccount}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textMuted,
+                              ),
+                            ),
+                            if (w.paymentReference != null)
+                              Text(
+                                'Ref: ${w.paymentReference}',
+                                style: AppTypography.tabular.copyWith(
+                                  fontSize: 11.5,
+                                  color: AppColors.blue,
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          Text(w.amount.toStringAsFixed(2), style: const TextStyle(fontWeight: FontWeight.w800)),
+                          Text(
+                            w.amount.toStringAsFixed(2),
+                            style: AppTypography.tabular.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                           const SizedBox(height: 4),
                           StatusBadge(status: w.status),
                         ],
                       ),
                     ],
                   ),
-                ),
-              ),
+                );
+              }).toList(),
             ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 20),
 
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Transactions', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+              const Text(
+                'Transactions',
+                style: TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.2,
+                ),
+              ),
               SegmentedButton<String>(
                 segments: const [
                   ButtonSegment(value: 'all', label: Text('All')),
@@ -128,30 +210,43 @@ class _WalletScreenState extends State<WalletScreen> {
                   ButtonSegment(value: 'debit', label: Text('Out')),
                 ],
                 selected: {_txFilter},
-                onSelectionChanged: (s) => setState(() => _txFilter = s.first),
+                onSelectionChanged: (s) {
+                  AppHaptics.tap();
+                  setState(() => _txFilter = s.first);
+                },
               ),
             ],
           ),
           const SizedBox(height: 10),
           if (txs.isEmpty)
-            const GlassCard(child: EmptyStateView(icon: Icons.receipt_long_rounded, title: 'No transactions yet'))
+            const EmptyStateView(
+              icon: Icons.receipt_long_rounded,
+              title: 'No transactions yet',
+            )
           else
-            ...txs.map(
-              (t) => Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: GlassCard(
+            SectionListGroup(
+              children: txs.map((t) {
+                final isCredit = t.txType == 'credit';
+                return Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
                   child: Row(
                     children: [
                       Container(
-                        width: 38,
-                        height: 38,
+                        width: 36,
+                        height: 36,
                         decoration: BoxDecoration(
-                          color: (t.txType == 'credit' ? AppColors.emerald : AppColors.rose).withValues(alpha: 0.12),
+                          color: (isCredit ? AppColors.emerald : AppColors.rose)
+                              .withValues(alpha: 0.10),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Icon(
-                          t.txType == 'credit' ? Icons.south_west_rounded : Icons.north_east_rounded,
-                          color: t.txType == 'credit' ? AppColors.emerald : AppColors.rose,
+                          isCredit
+                              ? Icons.south_west_rounded
+                              : Icons.north_east_rounded,
+                          color: isCredit ? AppColors.emerald : AppColors.rose,
                           size: 18,
                         ),
                       ),
@@ -160,22 +255,35 @@ class _WalletScreenState extends State<WalletScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(t.description, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-                            Text('${t.referenceId} • ${t.createdAt}', style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted)),
+                            Text(
+                              t.description,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                            Text(
+                              '${t.referenceId} • ${t.createdAt}',
+                              style: AppTypography.tabular.copyWith(
+                                fontSize: 11.5,
+                                color: AppColors.textMuted,
+                              ),
+                            ),
                           ],
                         ),
                       ),
+                      const SizedBox(width: 8),
                       Text(
-                        '${t.txType == 'credit' ? '+' : '-'}${t.amount.toStringAsFixed(2)}',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          color: t.txType == 'credit' ? AppColors.emerald : AppColors.rose,
+                        '${isCredit ? '+' : '-'}${t.amount.toStringAsFixed(2)}',
+                        style: AppTypography.tabular.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: isCredit ? AppColors.emerald : AppColors.rose,
                         ),
                       ),
                     ],
                   ),
-                ),
-              ),
+                );
+              }).toList(),
             ),
         ],
       ),
@@ -193,8 +301,19 @@ class _BalanceCol extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
-        Text(val, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
+        Text(
+          label,
+          style: const TextStyle(color: Colors.white70, fontSize: 11),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          val,
+          style: AppTypography.tabular.copyWith(
+            color: Colors.white,
+            fontWeight: FontWeight.w700,
+            fontSize: 14,
+          ),
+        ),
       ],
     );
   }

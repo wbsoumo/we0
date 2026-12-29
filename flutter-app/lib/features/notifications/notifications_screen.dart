@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/app_feedback.dart';
 import '../../core/widgets/glass_card.dart';
 import '../../state/agent_store.dart';
 
@@ -16,63 +17,113 @@ class NotificationsScreen extends StatelessWidget {
         actions: [
           if (notifs.isNotEmpty)
             TextButton(
-              onPressed: () => store.markAllNotificationsRead(),
+              onPressed: () {
+                AppHaptics.tap();
+                store.markAllNotificationsRead();
+              },
               child: const Text('Mark All Read'),
             ),
         ],
       ),
       body: notifs.isEmpty
-          ? const EmptyStateView(icon: Icons.notifications_off_outlined, title: 'No notifications yet')
-          : ListView.separated(
+          ? const Padding(
+              padding: EdgeInsets.all(16),
+              child: EmptyStateView(
+                icon: Icons.notifications_off_rounded,
+                title: 'No notifications yet',
+              ),
+            )
+          : ListView(
               padding: const EdgeInsets.all(16),
-              itemCount: notifs.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 10),
-              itemBuilder: (_, i) {
-                final n = notifs[i];
-                return GlassCard(
-                  onTap: (n.deepLink != null && n.deepLink!.isNotEmpty)
-                      ? () => store.dispatchDeepLink(n.deepLink!)
-                      : null,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: (n.isRead ? AppColors.textMuted : AppColors.blue).withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Icon(
-                          _iconFor(n.eventType),
-                          color: n.isRead ? AppColors.textMuted : AppColors.blue,
-                          size: 20,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
+              children: [
+                SectionListGroup(
+                  children: notifs.map((n) {
+                    return InkWell(
+                      onTap: (n.deepLink != null && n.deepLink!.isNotEmpty)
+                          ? () {
+                              AppHaptics.tap();
+                              store.dispatchDeepLink(n.deepLink!);
+                            }
+                          : null,
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Expanded(child: Text(n.title, style: TextStyle(fontWeight: n.isRead ? FontWeight.w600 : FontWeight.w800, fontSize: 14))),
-                                if (!n.isRead)
-                                  const Icon(Icons.circle, size: 8, color: AppColors.blue),
-                              ],
+                            Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color:
+                                    (n.isRead
+                                            ? AppColors.textMuted
+                                            : AppColors.blue)
+                                        .withValues(alpha: 0.10),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Icon(
+                                _iconFor(n.eventType),
+                                color: n.isRead
+                                    ? AppColors.textMuted
+                                    : AppColors.blue,
+                                size: 19,
+                              ),
                             ),
-                            const SizedBox(height: 3),
-                            Text(n.body, style: const TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
-                            const SizedBox(height: 4),
-                            Text(n.createdAt, style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          n.title,
+                                          style: TextStyle(
+                                            fontWeight: n.isRead
+                                                ? FontWeight.w600
+                                                : FontWeight.w700,
+                                            fontSize: 14,
+                                          ),
+                                        ),
+                                      ),
+                                      if (!n.isRead)
+                                        Container(
+                                          width: 7,
+                                          height: 7,
+                                          decoration: const BoxDecoration(
+                                            color: AppColors.blue,
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    n.body,
+                                    style: const TextStyle(
+                                      color: AppColors.textSecondary,
+                                      fontSize: 12.5,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    n.createdAt,
+                                    style: AppTypography.tabular.copyWith(
+                                      color: AppColors.textMuted,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ],
                         ),
                       ),
-                    ],
-                  ),
-                );
-              },
+                    );
+                  }).toList(),
+                ),
+              ],
             ),
     );
   }
@@ -81,7 +132,7 @@ class NotificationsScreen extends StatelessWidget {
     return switch (type) {
       'campaign_published' => Icons.campaign_rounded,
       'commission_credited' => Icons.account_balance_wallet_rounded,
-      'verification_required' => Icons.verified_user_rounded,
+      'verification_required' || 'otp_requested' => Icons.verified_user_rounded,
       'withdrawal_paid' || 'withdrawal_requested' => Icons.payments_rounded,
       _ => Icons.notifications_rounded,
     };
