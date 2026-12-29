@@ -54,7 +54,11 @@ $(function () {
     const reportColumnsModal = makeModal('#reportColumnsModal');
     const reportAgentDetailModal = makeModal('#reportAgentDetailModal');
     let currentReportType = 'agents';
+    let currentSubReportKey = 'agent_campaigns';
+    let colPickerTarget = 'main';
     let lastReportRes = null;
+    let lastSubReportRes = null;
+    const selectedSubReportColumns = {};
     let repFilters = {
         preset: 'all',
         date_from: '',
@@ -64,7 +68,8 @@ $(function () {
         group_by: 'daily',
         campaign_id: '',
         status: '',
-        search: ''
+        search: '',
+        sub_search: ''
     };
 
     function checkAuth(forceFetch = false) {
@@ -109,9 +114,16 @@ $(function () {
         PF.api('POST', 'auth/logout', {}).always(() => location.reload());
     });
 
-    $('#adminNav a').on('click', function (e) {
+    $('#adminNav a[data-tab]').on('click', function (e) {
         e.preventDefault();
-        switchTab($(this).data('tab'));
+        const tab = $(this).data('tab');
+        const repType = $(this).data('report-type');
+        if (tab === 'reports' && repType) {
+            currentReportType = String(repType);
+            currentSubReportKey = '';
+            repFilters.status = '';
+        }
+        switchTab(tab);
         if ($(window).width() < 992) {
             $('body').removeClass('sidebar-open').addClass('sidebar-closed sidebar-collapse');
         }
@@ -121,14 +133,31 @@ $(function () {
         switchTab($(this).data('jump'));
     });
 
+    const REPORT_TITLES = {
+        agents: 'Field Agent Report',
+        managers: "Manager's Report",
+        overall: 'Overall Website Report',
+        campaigns: 'Campaign-wise Report'
+    };
+
     function switchTab(tab) {
         currentTab = tab;
         $('#adminNav a').removeClass('active');
-        $(`#adminNav a[data-tab="${tab}"]`).addClass('active');
+        let $navLink;
+        if (tab === 'reports') {
+            $('#admReportsNavGroup').addClass('menu-open');
+            $('#admReportsParentLink').addClass('active');
+            $navLink = $(`#adminNav a[data-tab="reports"][data-report-type="${currentReportType}"]`);
+            $navLink.addClass('active');
+        } else {
+            $navLink = $(`#adminNav a[data-tab="${tab}"]`).first();
+            $navLink.addClass('active');
+        }
         $('.admin-tab').addClass('d-none');
         $(`#tab-${tab}`).removeClass('d-none');
-        const $navLink = $(`#adminNav a[data-tab="${tab}"]`);
-        const navLabel = $navLink.find('p').clone().children().remove().end().text().trim() || $navLink.text().trim() || tab;
+        const navLabel = tab === 'reports'
+            ? (REPORT_TITLES[currentReportType] || 'Reports')
+            : ($navLink.find('p').clone().children().remove().end().text().trim() || $navLink.text().trim() || tab);
         $('#pageHeading').text(navLabel);
         loadTabData(tab);
     }
@@ -2498,6 +2527,33 @@ $(function () {
         $('#repActiveFiltersBadge').text(`Filters: ${parts.join(' • ')}`);
     }
 
+    const SUB_REPORT_CATALOG = {
+        agents: [
+            { key: 'agent_campaigns', label: 'Campaign-wise Breakdown', icon: 'fas fa-bullhorn' },
+            { key: 'agent_timeline', label: 'Date / Time-wise Activity', icon: 'fas fa-calendar-alt' },
+            { key: 'agent_leads', label: 'Lead Submissions Log', icon: 'fas fa-list-alt' },
+            { key: 'agent_wallet', label: 'Wallet & Payout Summary', icon: 'fas fa-wallet' }
+        ],
+        managers: [
+            { key: 'manager_campaigns', label: 'Campaign-wise Workload', icon: 'fas fa-bullhorn' },
+            { key: 'manager_targets', label: 'Daily & Monthly Targets', icon: 'fas fa-bullseye' },
+            { key: 'manager_otp', label: 'OTP Verification Activity', icon: 'fas fa-key' },
+            { key: 'manager_leads', label: 'Processed Leads Log', icon: 'fas fa-tasks' }
+        ],
+        overall: [
+            { key: 'overall_status', label: 'Status Funnel Breakdown', icon: 'fas fa-filter' },
+            { key: 'overall_hourly', label: 'Hourly Time-Slot Traffic', icon: 'fas fa-clock' },
+            { key: 'overall_campaigns', label: 'Campaign Performance Summary', icon: 'fas fa-chart-line' },
+            { key: 'overall_audit', label: 'Platform Audit & Activity Logs', icon: 'fas fa-history' }
+        ],
+        campaigns: [
+            { key: 'campaign_agents', label: 'Agent-wise Breakdown', icon: 'fas fa-users' },
+            { key: 'campaign_timeline', label: 'Date & Time-wise Trend', icon: 'fas fa-calendar-alt' },
+            { key: 'campaign_access', label: 'Access & Offer Requests', icon: 'fas fa-user-check' },
+            { key: 'campaign_leads', label: 'Campaign Leads Log', icon: 'fas fa-list-alt' }
+        ]
+    };
+
     function populateReportCampaignFilter() {
         const cur = repFilters.campaign_id || '';
         $('#repFilterCampaignId').html(
@@ -2506,9 +2562,27 @@ $(function () {
         ).val(cur);
     }
 
+    function renderSubReportTabs() {
+        const opts = SUB_REPORT_CATALOG[currentReportType] || [];
+        if (!opts.some(o => o.key === currentSubReportKey)) {
+            currentSubReportKey = opts[0] ? opts[0].key : '';
+        }
+        $('#repSubReportTabs').html(opts.map(o => `
+            <li class="nav-item">
+                <a class="nav-link ${o.key === currentSubReportKey ? 'active' : ''}" href="#" data-sub-report="${PF.esc(o.key)}">
+                    <i class="${o.icon} mr-1"></i>${PF.esc(o.label)}
+                </a>
+            </li>`).join(''));
+        const activeObj = opts.find(o => o.key === currentSubReportKey);
+        $('#repSubCardTitle').text(activeObj ? activeObj.label : 'Detailed Sub-Reports');
+    }
+
     function loadReports() {
+        $('#repMainCardTitle').text(REPORT_TITLES[currentReportType] || 'Main Report');
         syncReportStatusDropdown();
         updateReportFilterBadge();
+        renderSubReportTabs();
+
         if (!cachedCampaigns.length) {
             PF.api('GET', 'campaigns').done(res => {
                 cachedCampaigns = res.campaigns || [];
@@ -2534,6 +2608,67 @@ $(function () {
             lastReportRes = res.report || { type: currentReportType, summary: {}, rows: [] };
             renderReportsView();
         }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to load report.', 'error'));
+
+        loadSubReport();
+    }
+
+    function loadSubReport() {
+        if (!currentSubReportKey) {
+            renderSubReportTabs();
+        }
+        const params = {
+            type: currentReportType,
+            sub_type: currentSubReportKey,
+            campaign_id: repFilters.campaign_id,
+            date_from: repFilters.date_from,
+            date_to: repFilters.date_to,
+            time_from: repFilters.time_from,
+            time_to: repFilters.time_to,
+            group_by: repFilters.group_by,
+            sub_search: repFilters.sub_search
+        };
+        PF.api('GET', 'reports/sub', params).done(res => {
+            lastSubReportRes = res.sub_report || { sub_type: currentSubReportKey, columns: [], rows: [] };
+            renderSubReportView();
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to load sub-report.', 'error'));
+    }
+
+    function formatSubCell(col, row) {
+        const val = row[col.key];
+        if (col.key === 'status' || col.key === 'access_status' || col.key === 'availability_status') {
+            return PF.statusBadge(val || '-');
+        }
+        if (col.type === 'money') {
+            return `<span class="font-weight-bold">${PF.money(val)}</span>`;
+        }
+        if (col.type === 'percent') {
+            return `<span class="badge badge-light border">${PF.esc(val ?? 0)}%</span>`;
+        }
+        if (col.key === 'agent_id' || col.key === 'manager_id') {
+            return `<span class="mono">#${PF.esc(val)}</span>`;
+        }
+        if (col.key === 'agent_code' || col.key === 'app_uid' || col.key === 'request_uid') {
+            return `<span class="mono font-weight-bold text-primary">${PF.esc(val || '-')}</span>`;
+        }
+        if (col.key === 'details_json') {
+            return `<span class="text-muted text-truncate d-inline-block" style="max-width:280px;">${PF.esc(val || '')}</span>`;
+        }
+        return PF.esc(val == null || val === '' ? '-' : val);
+    }
+
+    function renderSubReportView() {
+        const sub = lastSubReportRes || { sub_type: currentSubReportKey, columns: [], rows: [] };
+        const cols = sub.columns || [];
+        const rows = sub.rows || [];
+        if (!selectedSubReportColumns[sub.sub_type]) {
+            selectedSubReportColumns[sub.sub_type] = new Set(cols.map(c => c.key));
+        }
+        const activeCols = cols.filter(c => selectedSubReportColumns[sub.sub_type].has(c.key));
+        $('#repSubRowCount').text(`${rows.length} record${rows.length === 1 ? '' : 's'}`);
+        $('#repSubTableHead').html(`<tr>${activeCols.map(c => `<th>${PF.esc(c.label)}</th>`).join('')}</tr>`);
+        $('#repSubTableBody').html(rows.map(r => `
+            <tr>${activeCols.map(c => `<td>${formatSubCell(c, r)}</td>`).join('')}</tr>`
+        ).join('') || `<tr><td colspan="${Math.max(1, activeCols.length)}" class="text-center text-muted py-4">No matching sub-report records found.</td></tr>`);
     }
 
     function renderReportsView() {
@@ -2541,6 +2676,8 @@ $(function () {
         const s = rep.summary || {};
         const rows = rep.rows || [];
         const hasActionCol = currentReportType === 'agents' || currentReportType === 'managers';
+
+        $('#repMainRowCount').text(`${rows.length} record${rows.length === 1 ? '' : 's'}`);
 
         const entityLabel = {
             agents: 'Agents Listed',
@@ -2581,13 +2718,11 @@ $(function () {
         }).join('') || `<tr><td colspan="${activeCols.length + (hasActionCol ? 1 : 0)}" class="text-center text-muted py-4">No matching report data found for these filters.</td></tr>`);
     }
 
-    $('#reportTypeTabs a').on('click', function (e) {
+    $(document).on('click', '#repSubReportTabs a[data-sub-report]', function (e) {
         e.preventDefault();
-        $('#reportTypeTabs a').removeClass('active');
-        $(this).addClass('active');
-        currentReportType = $(this).data('report-type') || 'agents';
-        repFilters.status = '';
-        loadReports();
+        currentSubReportKey = String($(this).data('sub-report') || '');
+        renderSubReportTabs();
+        loadSubReport();
     });
 
     let repSearchTimer = null;
@@ -2596,6 +2731,14 @@ $(function () {
         clearTimeout(repSearchTimer);
         repSearchTimer = setTimeout(loadReports, 280);
     });
+
+    let repSubSearchTimer = null;
+    $('#repSubSearchInput').on('input', function () {
+        repFilters.sub_search = $(this).val().trim();
+        clearTimeout(repSubSearchTimer);
+        repSubSearchTimer = setTimeout(loadSubReport, 280);
+    });
+
     $('#repQuickStatusFilter').on('change', function () {
         repFilters.status = $(this).val() || '';
         loadReports();
@@ -2658,18 +2801,30 @@ $(function () {
     $('#btnResetReportFilters').on('click', function () {
         repFilters = {
             preset: 'all', date_from: '', date_to: '', time_from: '', time_to: '',
-            group_by: 'daily', campaign_id: '', status: '', search: ''
+            group_by: 'daily', campaign_id: '', status: '', search: '', sub_search: ''
         };
         $('#repSearchInput').val('');
+        $('#repSubSearchInput').val('');
         $('#repQuickStatusFilter').val('');
         reportFiltersModal.hide();
         loadReports();
     });
 
     function renderColumnsModalCheckboxes() {
-        const cols = REPORT_COLUMN_CATALOG[currentReportType] || [];
-        const curSet = selectedReportColumns[currentReportType];
-        $('#repColsModalSub').text(`Select visible columns/parameters for ${currentReportType.toUpperCase()} report.`);
+        let cols = [];
+        let curSet;
+        if (colPickerTarget === 'sub' && lastSubReportRes) {
+            cols = lastSubReportRes.columns || [];
+            if (!selectedSubReportColumns[lastSubReportRes.sub_type]) {
+                selectedSubReportColumns[lastSubReportRes.sub_type] = new Set(cols.map(c => c.key));
+            }
+            curSet = selectedSubReportColumns[lastSubReportRes.sub_type];
+            $('#repColsModalSub').text(`Select visible columns/parameters for Sub-Report: ${lastSubReportRes.title || currentSubReportKey}.`);
+        } else {
+            cols = REPORT_COLUMN_CATALOG[currentReportType] || [];
+            curSet = selectedReportColumns[currentReportType];
+            $('#repColsModalSub').text(`Select visible columns/parameters for ${REPORT_TITLES[currentReportType] || currentReportType} (Main Report).`);
+        }
         $('#repColumnsCheckboxes').html(cols.map(c => `
             <label class="pf-inset-card p-2 px-3 d-flex align-items-center justify-content-between mb-0" style="cursor:pointer;">
                 <span class="small font-weight-bold">${PF.esc(c.label)}</span>
@@ -2678,14 +2833,26 @@ $(function () {
     }
 
     $('#btnOpenReportColumns').on('click', function () {
+        colPickerTarget = 'main';
+        renderColumnsModalCheckboxes();
+        reportColumnsModal.show();
+    });
+
+    $('#btnOpenSubReportColumns').on('click', function () {
+        colPickerTarget = 'sub';
         renderColumnsModalCheckboxes();
         reportColumnsModal.show();
     });
 
     $('#btnSelectAllReportCols').on('click', () => $('.rep-col-chk').prop('checked', true));
     $('#btnDefaultReportCols').on('click', function () {
-        const cols = REPORT_COLUMN_CATALOG[currentReportType] || [];
-        selectedReportColumns[currentReportType] = new Set(cols.filter(c => c.def).map(c => c.key));
+        if (colPickerTarget === 'sub' && lastSubReportRes) {
+            const cols = lastSubReportRes.columns || [];
+            selectedSubReportColumns[lastSubReportRes.sub_type] = new Set(cols.map(c => c.key));
+        } else {
+            const cols = REPORT_COLUMN_CATALOG[currentReportType] || [];
+            selectedReportColumns[currentReportType] = new Set(cols.filter(c => c.def).map(c => c.key));
+        }
         renderColumnsModalCheckboxes();
     });
 
@@ -2696,23 +2863,89 @@ $(function () {
             PF.toast('Select at least one parameter to display.', 'warning');
             return;
         }
-        selectedReportColumns[currentReportType] = new Set(picked);
-        reportColumnsModal.hide();
-        renderReportsView();
+        if (colPickerTarget === 'sub' && lastSubReportRes) {
+            selectedSubReportColumns[lastSubReportRes.sub_type] = new Set(picked);
+            reportColumnsModal.hide();
+            renderSubReportView();
+        } else {
+            selectedReportColumns[currentReportType] = new Set(picked);
+            reportColumnsModal.hide();
+            renderReportsView();
+        }
     });
 
-    $('#btnExportReportCsv').on('click', function () {
-        const rows = (lastReportRes && lastReportRes.rows) ? lastReportRes.rows : [];
-        if (!rows.length) {
-            PF.toast('No report rows to export.', 'warning');
-            return;
+    async function downloadBackendReport(format, scope) {
+        const basePath = $('meta[name="pf-base"]').attr('content') || '';
+        const csrf = $('meta[name="csrf-token"]').attr('content') || '';
+        let cols = [];
+        if (scope === 'sub' && lastSubReportRes && selectedSubReportColumns[lastSubReportRes.sub_type]) {
+            cols = Array.from(selectedSubReportColumns[lastSubReportRes.sub_type]);
+        } else if (scope !== 'sub' && selectedReportColumns[currentReportType]) {
+            cols = Array.from(selectedReportColumns[currentReportType]);
         }
-        const activeCols = REPORT_COLUMN_CATALOG[currentReportType].filter(c => selectedReportColumns[currentReportType].has(c.key));
-        PF.exportCsv(
-            `pulseflow-${currentReportType}-report.csv`,
-            activeCols.map(c => c.label),
-            rows.map(r => activeCols.map(c => c.raw(r)))
-        );
+
+        PF.toast(`Preparing ${format.toUpperCase()} download...`);
+        try {
+            const resp = await fetch(`${basePath}/api/v1/reports/export`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json; charset=utf-8',
+                    'X-CSRF-Token': csrf
+                },
+                body: JSON.stringify({
+                    format,
+                    scope,
+                    type: currentReportType,
+                    sub_type: currentSubReportKey,
+                    columns: cols,
+                    filters: repFilters
+                })
+            });
+            if (!resp.ok) {
+                let errMsg = 'Download failed.';
+                try {
+                    const errJson = await resp.json();
+                    errMsg = errJson.message || errMsg;
+                } catch (_) {}
+                PF.toast(errMsg, 'error');
+                return;
+            }
+            const blob = await resp.blob();
+            const disp = resp.headers.get('Content-Disposition') || '';
+            const m = disp.match(/filename="?([^"]+)"?/i);
+            const filename = m ? m[1] : `pulseflow-${currentReportType}-${scope}.${format}`;
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 1500);
+        } catch (err) {
+            PF.toast('Network error while generating file.', 'error');
+        }
+    }
+
+    $('#btnExportReportCsv').on('click', function (e) {
+        e.preventDefault();
+        downloadBackendReport('csv', 'main');
+    });
+    $('#btnExportReportXlsx').on('click', function (e) {
+        e.preventDefault();
+        downloadBackendReport('xlsx', 'main');
+    });
+    $('#btnExportWorkbookXlsx').on('click', function (e) {
+        e.preventDefault();
+        downloadBackendReport('xlsx', 'workbook');
+    });
+    $('#btnExportSubCsv').on('click', function (e) {
+        e.preventDefault();
+        downloadBackendReport('csv', 'sub');
+    });
+    $('#btnExportSubXlsx').on('click', function (e) {
+        e.preventDefault();
+        downloadBackendReport('xlsx', 'sub');
     });
 
     $(document).on('click', '.btn-rep-agent-detail', function () {

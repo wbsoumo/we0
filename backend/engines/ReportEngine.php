@@ -829,4 +829,771 @@ class ReportEngine
         ];
         return $base;
     }
+
+    public static function subReportMap(): array
+    {
+        return [
+            'agents' => [
+                'agent_campaigns' => 'Campaign-wise Breakdown',
+                'agent_timeline'  => 'Date / Time-wise Activity',
+                'agent_leads'     => 'Lead Submissions Log',
+                'agent_wallet'    => 'Wallet & Payout Summary',
+            ],
+            'managers' => [
+                'manager_campaigns' => 'Campaign-wise Workload',
+                'manager_targets'   => 'Daily & Monthly Targets',
+                'manager_otp'       => 'OTP Verification Activity',
+                'manager_leads'     => 'Processed Leads Log',
+            ],
+            'overall' => [
+                'overall_status'    => 'Status Funnel Breakdown',
+                'overall_hourly'    => 'Hourly Time-Slot Traffic',
+                'overall_campaigns' => 'Campaign Performance Summary',
+                'overall_audit'     => 'Platform Audit & Activity Logs',
+            ],
+            'campaigns' => [
+                'campaign_agents'   => 'Agent-wise Breakdown',
+                'campaign_timeline' => 'Date & Time-wise Trend',
+                'campaign_access'   => 'Access & Offer Requests',
+                'campaign_leads'    => 'Campaign Leads Log',
+            ],
+        ];
+    }
+
+    public static function generateSubReport(string $type, string $subType, array $filters = []): array
+    {
+        $pdo = Database::pdo();
+        $map = self::subReportMap();
+        $type = isset($map[$type]) ? $type : 'agents';
+        if (!isset($map[$type][$subType])) {
+            $subType = (string) array_key_first($map[$type]);
+        }
+
+        $hbTtl = max(30, (int) (env('MANAGER_HEARTBEAT_TTL_SECONDS', '90') ?: 90));
+        $appFilter = self::buildAppFilterSql($filters, 'a');
+        $search = trim((string) ($filters['sub_search'] ?? $filters['search'] ?? ''));
+        $groupBy = in_array(($filters['group_by'] ?? 'daily'), ['daily', 'hourly', 'monthly'], true)
+            ? (string) $filters['group_by']
+            : 'daily';
+        $periodExpr = match ($groupBy) {
+            'hourly'  => "DATE_FORMAT(a.created_at, '%H:00')",
+            'monthly' => "DATE_FORMAT(a.created_at, '%Y-%m')",
+            default   => "DATE(a.created_at)",
+        };
+
+        $columns = [];
+        $rows = [];
+
+        switch ($subType) {
+            case 'agent_campaigns':
+            case 'campaign_agents':
+                $columns = [
+                    ['key' => 'campaign_title', 'label' => 'Campaign', 'type' => 'text'],
+                    ['key' => 'category', 'label' => 'Category', 'type' => 'text'],
+                    ['key' => 'agent_code', 'label' => 'Agent Code', 'type' => 'text'],
+                    ['key' => 'agent_id', 'label' => 'Agent ID', 'type' => 'int'],
+                    ['key' => 'agent_name', 'label' => 'Agent Name', 'type' => 'text'],
+                    ['key' => 'total_done', 'label' => 'Total Done', 'type' => 'int'],
+                    ['key' => 'approved_done', 'label' => 'Approved', 'type' => 'int'],
+                    ['key' => 'pending_done', 'label' => 'Pending', 'type' => 'int'],
+                    ['key' => 'rejected_count', 'label' => 'Rejected', 'type' => 'int'],
+                    ['key' => 'earned_commission', 'label' => 'Commission', 'type' => 'money'],
+                ];
+                $extraWhere = '';
+                $extraParams = [];
+                if ($search !== '') {
+                    $like = '%' . $search . '%';
+                    $extraWhere = ' AND (c.title LIKE ? OR c.category LIKE ? OR u.full_name LIKE ? OR COALESCE(u.agent_code, "") LIKE ? OR CAST(u.id AS CHAR) = ?)';
+                    array_push($extraParams, $like, $like, $like, $like, $search);
+                }
+                $orderBy = $subType === 'campaign_agents' ? 'c.title ASC, total_done DESC' : 'total_done DESC, c.title ASC';
+                $stmt = $pdo->prepare(
+                    "SELECT c.id AS campaign_id, c.title AS campaign_title, c.category,
+                            u.id AS agent_id, COALESCE(u.agent_code, CONCAT('AG', LPAD(u.id, 4, '0'))) AS agent_code,
+                            u.full_name AS agent_name,
+                            COUNT(CASE WHEN a.status != 'Draft' THEN 1 END) AS total_done,
+                            SUM(CASE WHEN a.status IN ('Approved','Completed') THEN 1 ELSE 0 END) AS approved_done,
+                            SUM(CASE WHEN a.status IN ('Queued','Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted') THEN 1 ELSE 0 END) AS pending_done,
+                            SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count,
+                            COALESCE(SUM(CASE WHEN a.status IN ('Approved','Completed') THEN a.commission_snapshot ELSE 0 END), 0) AS earned_commission
+                     FROM applications a
+                     INNER JOIN campaigns c ON c.id = a.campaign_id
+                     INNER JOIN users u ON u.id = a.agent_id
+                     WHERE {$appFilter['sql']} {$extraWhere}
+                     GROUP BY c.id, u.id
+                     ORDER BY {$orderBy}
+                     LIMIT 500"
+                );
+                $stmt->execute(array_merge($appFilter['params'], $extraParams));
+                $rows = $stmt->fetchAll();
+                break;
+
+            case 'agent_timeline':
+                $columns = [
+                    ['key' => 'period_label', 'label' => 'Period', 'type' => 'text'],
+                    ['key' => 'agent_code', 'label' => 'Agent Code', 'type' => 'text'],
+                    ['key' => 'agent_id', 'label' => 'Agent ID', 'type' => 'int'],
+                    ['key' => 'agent_name', 'label' => 'Agent Name', 'type' => 'text'],
+                    ['key' => 'total_done', 'label' => 'Total Done', 'type' => 'int'],
+                    ['key' => 'approved_done', 'label' => 'Approved', 'type' => 'int'],
+                    ['key' => 'pending_done', 'label' => 'Pending', 'type' => 'int'],
+                    ['key' => 'rejected_count', 'label' => 'Rejected', 'type' => 'int'],
+                ];
+                $extraWhere = '';
+                $extraParams = [];
+                if ($search !== '') {
+                    $like = '%' . $search . '%';
+                    $extraWhere = ' AND (u.full_name LIKE ? OR COALESCE(u.agent_code, "") LIKE ? OR CAST(u.id AS CHAR) = ? OR DATE(a.created_at) LIKE ?)';
+                    array_push($extraParams, $like, $like, $search, $like);
+                }
+                $stmt = $pdo->prepare(
+                    "SELECT {$periodExpr} AS period_label,
+                            u.id AS agent_id, COALESCE(u.agent_code, CONCAT('AG', LPAD(u.id, 4, '0'))) AS agent_code,
+                            u.full_name AS agent_name,
+                            COUNT(CASE WHEN a.status != 'Draft' THEN 1 END) AS total_done,
+                            SUM(CASE WHEN a.status IN ('Approved','Completed') THEN 1 ELSE 0 END) AS approved_done,
+                            SUM(CASE WHEN a.status IN ('Queued','Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted') THEN 1 ELSE 0 END) AS pending_done,
+                            SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count
+                     FROM applications a
+                     INNER JOIN users u ON u.id = a.agent_id
+                     WHERE {$appFilter['sql']} {$extraWhere}
+                     GROUP BY period_label, u.id
+                     ORDER BY period_label DESC, total_done DESC
+                     LIMIT 500"
+                );
+                $stmt->execute(array_merge($appFilter['params'], $extraParams));
+                $rows = $stmt->fetchAll();
+                break;
+
+            case 'agent_leads':
+            case 'manager_leads':
+            case 'campaign_leads':
+                $columns = [
+                    ['key' => 'app_uid', 'label' => 'App ID', 'type' => 'text'],
+                    ['key' => 'campaign_title', 'label' => 'Campaign', 'type' => 'text'],
+                    ['key' => 'agent_code', 'label' => 'Agent Code', 'type' => 'text'],
+                    ['key' => 'agent_name', 'label' => 'Agent Name', 'type' => 'text'],
+                    ['key' => 'manager_name', 'label' => 'Manager', 'type' => 'text'],
+                    ['key' => 'customer_name', 'label' => 'Customer', 'type' => 'text'],
+                    ['key' => 'customer_mobile', 'label' => 'Customer Mobile', 'type' => 'text'],
+                    ['key' => 'status', 'label' => 'Status', 'type' => 'text'],
+                    ['key' => 'commission_snapshot', 'label' => 'Commission', 'type' => 'money'],
+                    ['key' => 'created_at', 'label' => 'Submitted At', 'type' => 'text'],
+                ];
+                $extraWhere = $subType === 'manager_leads' ? ' AND a.assigned_manager_id IS NOT NULL' : '';
+                $extraParams = [];
+                if ($search !== '') {
+                    $like = '%' . $search . '%';
+                    $extraWhere .= ' AND (a.app_uid LIKE ? OR a.customer_name LIKE ? OR a.customer_mobile LIKE ? OR c.title LIKE ? OR ag.full_name LIKE ? OR COALESCE(ag.agent_code, "") LIKE ? OR COALESCE(mg.full_name, "") LIKE ? OR a.status LIKE ?)';
+                    array_push($extraParams, $like, $like, $like, $like, $like, $like, $like, $like);
+                }
+                $stmt = $pdo->prepare(
+                    "SELECT a.app_uid, c.title AS campaign_title,
+                            COALESCE(ag.agent_code, CONCAT('AG', LPAD(ag.id, 4, '0'))) AS agent_code,
+                            ag.full_name AS agent_name, COALESCE(mg.full_name, 'Unassigned') AS manager_name,
+                            a.customer_name, a.customer_mobile, a.status, a.commission_snapshot, a.created_at
+                     FROM applications a
+                     INNER JOIN campaigns c ON c.id = a.campaign_id
+                     INNER JOIN users ag ON ag.id = a.agent_id
+                     LEFT JOIN users mg ON mg.id = a.assigned_manager_id
+                     WHERE {$appFilter['sql']} {$extraWhere}
+                     ORDER BY a.id DESC
+                     LIMIT 500"
+                );
+                $stmt->execute(array_merge($appFilter['params'], $extraParams));
+                $rows = $stmt->fetchAll();
+                break;
+
+            case 'agent_wallet':
+                $columns = [
+                    ['key' => 'agent_code', 'label' => 'Agent Code', 'type' => 'text'],
+                    ['key' => 'agent_id', 'label' => 'Agent ID', 'type' => 'int'],
+                    ['key' => 'agent_name', 'label' => 'Agent Name', 'type' => 'text'],
+                    ['key' => 'status', 'label' => 'Status', 'type' => 'text'],
+                    ['key' => 'total_credits', 'label' => 'Total Credited', 'type' => 'money'],
+                    ['key' => 'total_debits', 'label' => 'Total Debited', 'type' => 'money'],
+                    ['key' => 'pending_withdrawals', 'label' => 'Pending Withdrawals', 'type' => 'money'],
+                    ['key' => 'paid_withdrawals', 'label' => 'Paid Withdrawals', 'type' => 'money'],
+                    ['key' => 'available_balance', 'label' => 'Available Balance', 'type' => 'money'],
+                ];
+                $extraWhere = ' WHERE 1=1';
+                $extraParams = [];
+                if ($search !== '') {
+                    $like = '%' . $search . '%';
+                    $extraWhere .= ' AND (u.full_name LIKE ? OR COALESCE(u.agent_code, "") LIKE ? OR CAST(u.id AS CHAR) = ? OR u.mobile LIKE ?)';
+                    array_push($extraParams, $like, $like, $search, $like);
+                }
+                $stmt = $pdo->prepare(
+                    "SELECT u.id AS agent_id, COALESCE(u.agent_code, CONCAT('AG', LPAD(u.id, 4, '0'))) AS agent_code,
+                            u.full_name AS agent_name, u.status,
+                            COALESCE((SELECT SUM(wt.amount) FROM wallet_transactions wt WHERE wt.user_id = u.id AND wt.tx_type = 'credit'), 0) AS total_credits,
+                            COALESCE((SELECT SUM(wt.amount) FROM wallet_transactions wt WHERE wt.user_id = u.id AND wt.tx_type = 'debit'), 0) AS total_debits,
+                            COALESCE((SELECT SUM(wr.amount) FROM withdrawal_requests wr WHERE wr.user_id = u.id AND wr.status IN ('pending','approved')), 0) AS pending_withdrawals,
+                            COALESCE((SELECT SUM(wr.amount) FROM withdrawal_requests wr WHERE wr.user_id = u.id AND wr.status = 'paid'), 0) AS paid_withdrawals
+                     FROM users u
+                     INNER JOIN roles r ON r.id = u.role_id AND r.slug = 'field_agent'
+                     {$extraWhere}
+                     ORDER BY total_credits DESC, u.id DESC
+                     LIMIT 500"
+                );
+                $stmt->execute($extraParams);
+                $rows = $stmt->fetchAll();
+                foreach ($rows as &$r) {
+                    $r['available_balance'] = round(max(0.0, (float) $r['total_credits'] - (float) $r['total_debits'] - (float) $r['pending_withdrawals']), 2);
+                }
+                unset($r);
+                break;
+
+            case 'manager_campaigns':
+                $columns = [
+                    ['key' => 'manager_id', 'label' => 'Manager ID', 'type' => 'int'],
+                    ['key' => 'manager_name', 'label' => 'Manager Name', 'type' => 'text'],
+                    ['key' => 'campaign_title', 'label' => 'Campaign', 'type' => 'text'],
+                    ['key' => 'total_handled', 'label' => 'Handled', 'type' => 'int'],
+                    ['key' => 'active_assigned', 'label' => 'Active', 'type' => 'int'],
+                    ['key' => 'completed_done', 'label' => 'Completed', 'type' => 'int'],
+                    ['key' => 'approved_done', 'label' => 'Approved', 'type' => 'int'],
+                    ['key' => 'pending_review', 'label' => 'Pending Review', 'type' => 'int'],
+                    ['key' => 'rejected_count', 'label' => 'Rejected', 'type' => 'int'],
+                ];
+                $extraWhere = '';
+                $extraParams = [];
+                if ($search !== '') {
+                    $like = '%' . $search . '%';
+                    $extraWhere = ' AND (mg.full_name LIKE ? OR c.title LIKE ? OR CAST(mg.id AS CHAR) = ?)';
+                    array_push($extraParams, $like, $like, $search);
+                }
+                $stmt = $pdo->prepare(
+                    "SELECT mg.id AS manager_id, mg.full_name AS manager_name, c.title AS campaign_title,
+                            COUNT(a.id) AS total_handled,
+                            SUM(CASE WHEN a.status IN ('Assigned','Processing','OTP Required','Documents Required','Verification Pending') THEN 1 ELSE 0 END) AS active_assigned,
+                            SUM(CASE WHEN a.status IN ('Processing Completed','Pending Admin Review','Completed','In Review','Approved') THEN 1 ELSE 0 END) AS completed_done,
+                            SUM(CASE WHEN a.status = 'Approved' THEN 1 ELSE 0 END) AS approved_done,
+                            SUM(CASE WHEN a.status IN ('Pending Admin Review','Processing Completed','In Review','Verification Successful') THEN 1 ELSE 0 END) AS pending_review,
+                            SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count
+                     FROM applications a
+                     INNER JOIN users mg ON mg.id = a.assigned_manager_id
+                     INNER JOIN campaigns c ON c.id = a.campaign_id
+                     WHERE a.assigned_manager_id IS NOT NULL AND {$appFilter['sql']} {$extraWhere}
+                     GROUP BY mg.id, c.id
+                     ORDER BY total_handled DESC
+                     LIMIT 500"
+                );
+                $stmt->execute(array_merge($appFilter['params'], $extraParams));
+                $rows = $stmt->fetchAll();
+                break;
+
+            case 'manager_targets':
+                $columns = [
+                    ['key' => 'manager_id', 'label' => 'Manager ID', 'type' => 'int'],
+                    ['key' => 'manager_name', 'label' => 'Manager Name', 'type' => 'text'],
+                    ['key' => 'availability_status', 'label' => 'Availability', 'type' => 'text'],
+                    ['key' => 'active_assigned', 'label' => 'Active Leads', 'type' => 'int'],
+                    ['key' => 'max_active_leads', 'label' => 'Max Limit', 'type' => 'int'],
+                    ['key' => 'today_completed', 'label' => 'Today Done', 'type' => 'int'],
+                    ['key' => 'daily_target', 'label' => 'Daily Target', 'type' => 'int'],
+                    ['key' => 'daily_progress_pct', 'label' => 'Daily Progress %', 'type' => 'percent'],
+                    ['key' => 'month_completed', 'label' => 'Month Done', 'type' => 'int'],
+                    ['key' => 'monthly_target', 'label' => 'Monthly Target', 'type' => 'int'],
+                    ['key' => 'monthly_progress_pct', 'label' => 'Monthly Progress %', 'type' => 'percent'],
+                ];
+                $mgrMain = self::generateReport('managers', array_merge($filters, ['search' => $search]));
+                foreach ($mgrMain['rows'] as $mr) {
+                    $rows[] = [
+                        'manager_id'           => $mr['id'],
+                        'manager_name'         => $mr['full_name'],
+                        'availability_status'  => $mr['availability_status'],
+                        'active_assigned'      => $mr['active_assigned'],
+                        'max_active_leads'     => $mr['max_active_leads'],
+                        'today_completed'      => $mr['today_completed'],
+                        'daily_target'         => $mr['daily_target'],
+                        'daily_progress_pct'   => $mr['daily_progress_pct'],
+                        'month_completed'      => $mr['month_completed'],
+                        'monthly_target'       => $mr['monthly_target'],
+                        'monthly_progress_pct' => $mr['monthly_progress_pct'],
+                    ];
+                }
+                break;
+
+            case 'manager_otp':
+                $columns = [
+                    ['key' => 'request_uid', 'label' => 'OTP Req ID', 'type' => 'text'],
+                    ['key' => 'app_uid', 'label' => 'App ID', 'type' => 'text'],
+                    ['key' => 'manager_name', 'label' => 'Manager', 'type' => 'text'],
+                    ['key' => 'campaign_title', 'label' => 'Campaign', 'type' => 'text'],
+                    ['key' => 'agent_name', 'label' => 'Agent', 'type' => 'text'],
+                    ['key' => 'purpose_label', 'label' => 'Purpose', 'type' => 'text'],
+                    ['key' => 'status', 'label' => 'OTP Status', 'type' => 'text'],
+                    ['key' => 'created_at', 'label' => 'Requested At', 'type' => 'text'],
+                    ['key' => 'verified_at', 'label' => 'Verified At', 'type' => 'text'],
+                ];
+                $otpWhere = '1=1';
+                $otpParams = [];
+                if (!empty($filters['campaign_id'])) {
+                    $otpWhere .= ' AND o.campaign_id = ?';
+                    $otpParams[] = (int) $filters['campaign_id'];
+                }
+                if (!empty($filters['date_from']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $filters['date_from'])) {
+                    $otpWhere .= ' AND DATE(o.created_at) >= ?';
+                    $otpParams[] = (string) $filters['date_from'];
+                }
+                if (!empty($filters['date_to']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $filters['date_to'])) {
+                    $otpWhere .= ' AND DATE(o.created_at) <= ?';
+                    $otpParams[] = (string) $filters['date_to'];
+                }
+                if ($search !== '') {
+                    $like = '%' . $search . '%';
+                    $otpWhere .= ' AND (o.request_uid LIKE ? OR a.app_uid LIKE ? OR mg.full_name LIKE ? OR ag.full_name LIKE ? OR c.title LIKE ? OR o.status LIKE ?)';
+                    array_push($otpParams, $like, $like, $like, $like, $like, $like);
+                }
+                $stmt = $pdo->prepare(
+                    "SELECT o.request_uid, a.app_uid, mg.full_name AS manager_name, c.title AS campaign_title,
+                            ag.full_name AS agent_name, o.purpose_label, o.status, o.created_at, COALESCE(o.verified_at, '-') AS verified_at
+                     FROM application_otp_requests o
+                     INNER JOIN applications a ON a.id = o.application_id
+                     INNER JOIN campaigns c ON c.id = o.campaign_id
+                     INNER JOIN users mg ON mg.id = o.requested_by
+                     INNER JOIN users ag ON ag.id = a.agent_id
+                     WHERE {$otpWhere}
+                     ORDER BY o.id DESC
+                     LIMIT 500"
+                );
+                $stmt->execute($otpParams);
+                $rows = $stmt->fetchAll();
+                break;
+
+            case 'overall_status':
+                $columns = [
+                    ['key' => 'status', 'label' => 'Lead Status', 'type' => 'text'],
+                    ['key' => 'total_count', 'label' => 'Total Leads', 'type' => 'int'],
+                    ['key' => 'share_pct', 'label' => 'Share %', 'type' => 'percent'],
+                    ['key' => 'unique_agents', 'label' => 'Unique Agents', 'type' => 'int'],
+                    ['key' => 'unique_campaigns', 'label' => 'Campaigns', 'type' => 'int'],
+                    ['key' => 'commission_value', 'label' => 'Commission Value', 'type' => 'money'],
+                ];
+                $extraWhere = '';
+                $extraParams = [];
+                if ($search !== '') {
+                    $extraWhere = ' AND a.status LIKE ?';
+                    $extraParams[] = '%' . $search . '%';
+                }
+                $stmt = $pdo->prepare(
+                    "SELECT a.status, COUNT(*) AS total_count,
+                            COUNT(DISTINCT a.agent_id) AS unique_agents,
+                            COUNT(DISTINCT a.campaign_id) AS unique_campaigns,
+                            COALESCE(SUM(a.commission_snapshot), 0) AS commission_value
+                     FROM applications a
+                     WHERE {$appFilter['sql']} {$extraWhere}
+                     GROUP BY a.status
+                     ORDER BY total_count DESC"
+                );
+                $stmt->execute(array_merge($appFilter['params'], $extraParams));
+                $rows = $stmt->fetchAll();
+                $grand = array_sum(array_map(static fn($r) => (int) $r['total_count'], $rows));
+                foreach ($rows as &$r) {
+                    $r['total_count'] = (int) $r['total_count'];
+                    $r['share_pct'] = $grand > 0 ? round(($r['total_count'] / $grand) * 100, 1) : 0.0;
+                }
+                unset($r);
+                break;
+
+            case 'overall_hourly':
+                $columns = [
+                    ['key' => 'hour_slot', 'label' => 'Hour Slot', 'type' => 'text'],
+                    ['key' => 'total_done', 'label' => 'Total Done', 'type' => 'int'],
+                    ['key' => 'approved_done', 'label' => 'Approved', 'type' => 'int'],
+                    ['key' => 'pending_done', 'label' => 'Pending', 'type' => 'int'],
+                    ['key' => 'rejected_count', 'label' => 'Rejected', 'type' => 'int'],
+                    ['key' => 'active_agents', 'label' => 'Active Agents', 'type' => 'int'],
+                ];
+                $stmt = $pdo->prepare(
+                    "SELECT DATE_FORMAT(a.created_at, '%H:00') AS hour_slot,
+                            COUNT(CASE WHEN a.status != 'Draft' THEN 1 END) AS total_done,
+                            SUM(CASE WHEN a.status IN ('Approved','Completed') THEN 1 ELSE 0 END) AS approved_done,
+                            SUM(CASE WHEN a.status IN ('Queued','Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted') THEN 1 ELSE 0 END) AS pending_done,
+                            SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count,
+                            COUNT(DISTINCT a.agent_id) AS active_agents
+                     FROM applications a
+                     WHERE {$appFilter['sql']}
+                     GROUP BY hour_slot
+                     ORDER BY hour_slot ASC"
+                );
+                $stmt->execute($appFilter['params']);
+                $rows = $stmt->fetchAll();
+                if ($search !== '') {
+                    $qLower = strtolower($search);
+                    $rows = array_values(array_filter($rows, static fn($r) => str_contains(strtolower((string) $r['hour_slot']), $qLower)));
+                }
+                break;
+
+            case 'overall_campaigns':
+                $columns = [
+                    ['key' => 'id', 'label' => 'Campaign ID', 'type' => 'int'],
+                    ['key' => 'title', 'label' => 'Campaign', 'type' => 'text'],
+                    ['key' => 'category', 'label' => 'Category', 'type' => 'text'],
+                    ['key' => 'status', 'label' => 'Status', 'type' => 'text'],
+                    ['key' => 'total_done', 'label' => 'Total Done', 'type' => 'int'],
+                    ['key' => 'approved_done', 'label' => 'Approved', 'type' => 'int'],
+                    ['key' => 'pending_done', 'label' => 'Pending', 'type' => 'int'],
+                    ['key' => 'rejected_count', 'label' => 'Rejected', 'type' => 'int'],
+                    ['key' => 'total_payout', 'label' => 'Total Payout', 'type' => 'money'],
+                ];
+                $campMain = self::generateReport('campaigns', array_merge($filters, ['search' => $search]));
+                $rows = $campMain['rows'];
+                break;
+
+            case 'overall_audit':
+                $columns = [
+                    ['key' => 'created_at', 'label' => 'Time', 'type' => 'text'],
+                    ['key' => 'actor_name', 'label' => 'Actor', 'type' => 'text'],
+                    ['key' => 'action', 'label' => 'Action', 'type' => 'text'],
+                    ['key' => 'entity_ref', 'label' => 'Entity', 'type' => 'text'],
+                    ['key' => 'details_json', 'label' => 'Details', 'type' => 'text'],
+                ];
+                $aWhere = '1=1';
+                $aParams = [];
+                if (!empty($filters['date_from']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $filters['date_from'])) {
+                    $aWhere .= ' AND DATE(al.created_at) >= ?';
+                    $aParams[] = (string) $filters['date_from'];
+                }
+                if (!empty($filters['date_to']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $filters['date_to'])) {
+                    $aWhere .= ' AND DATE(al.created_at) <= ?';
+                    $aParams[] = (string) $filters['date_to'];
+                }
+                if ($search !== '') {
+                    $like = '%' . $search . '%';
+                    $aWhere .= ' AND (COALESCE(u.full_name, "") LIKE ? OR al.action LIKE ? OR COALESCE(al.entity_type, "") LIKE ?)';
+                    array_push($aParams, $like, $like, $like);
+                }
+                $stmt = $pdo->prepare(
+                    "SELECT al.created_at, COALESCE(u.full_name, 'System') AS actor_name, al.action,
+                            CONCAT(COALESCE(al.entity_type, ''), IF(al.entity_id IS NOT NULL, CONCAT('#', al.entity_id), '')) AS entity_ref,
+                            COALESCE(al.details_json, '') AS details_json
+                     FROM audit_logs al
+                     LEFT JOIN users u ON u.id = al.user_id
+                     WHERE {$aWhere}
+                     ORDER BY al.id DESC
+                     LIMIT 300"
+                );
+                $stmt->execute($aParams);
+                $rows = $stmt->fetchAll();
+                break;
+
+            case 'campaign_timeline':
+                $columns = [
+                    ['key' => 'period_label', 'label' => 'Period', 'type' => 'text'],
+                    ['key' => 'campaign_title', 'label' => 'Campaign', 'type' => 'text'],
+                    ['key' => 'total_done', 'label' => 'Total Done', 'type' => 'int'],
+                    ['key' => 'approved_done', 'label' => 'Approved', 'type' => 'int'],
+                    ['key' => 'pending_done', 'label' => 'Pending', 'type' => 'int'],
+                    ['key' => 'rejected_count', 'label' => 'Rejected', 'type' => 'int'],
+                ];
+                $extraWhere = '';
+                $extraParams = [];
+                if ($search !== '') {
+                    $like = '%' . $search . '%';
+                    $extraWhere = ' AND (c.title LIKE ? OR DATE(a.created_at) LIKE ?)';
+                    array_push($extraParams, $like, $like);
+                }
+                $stmt = $pdo->prepare(
+                    "SELECT {$periodExpr} AS period_label, c.title AS campaign_title,
+                            COUNT(CASE WHEN a.status != 'Draft' THEN 1 END) AS total_done,
+                            SUM(CASE WHEN a.status IN ('Approved','Completed') THEN 1 ELSE 0 END) AS approved_done,
+                            SUM(CASE WHEN a.status IN ('Queued','Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted') THEN 1 ELSE 0 END) AS pending_done,
+                            SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count
+                     FROM applications a
+                     INNER JOIN campaigns c ON c.id = a.campaign_id
+                     WHERE {$appFilter['sql']} {$extraWhere}
+                     GROUP BY period_label, c.id
+                     ORDER BY period_label DESC, total_done DESC
+                     LIMIT 500"
+                );
+                $stmt->execute(array_merge($appFilter['params'], $extraParams));
+                $rows = $stmt->fetchAll();
+                break;
+
+            case 'campaign_access':
+                $columns = [
+                    ['key' => 'campaign_title', 'label' => 'Campaign', 'type' => 'text'],
+                    ['key' => 'agent_code', 'label' => 'Agent Code', 'type' => 'text'],
+                    ['key' => 'agent_name', 'label' => 'Agent Name', 'type' => 'text'],
+                    ['key' => 'access_status', 'label' => 'Access Status', 'type' => 'text'],
+                    ['key' => 'request_note', 'label' => 'Request Note', 'type' => 'text'],
+                    ['key' => 'admin_note', 'label' => 'Admin Note', 'type' => 'text'],
+                    ['key' => 'updated_at', 'label' => 'Updated At', 'type' => 'text'],
+                ];
+                $accWhere = '1=1';
+                $accParams = [];
+                if (!empty($filters['campaign_id'])) {
+                    $accWhere .= ' AND c.id = ?';
+                    $accParams[] = (int) $filters['campaign_id'];
+                }
+                if ($search !== '') {
+                    $like = '%' . $search . '%';
+                    $accWhere .= ' AND (c.title LIKE ? OR u.full_name LIKE ? OR COALESCE(u.agent_code, "") LIKE ? OR caa.status LIKE ?)';
+                    array_push($accParams, $like, $like, $like, $like);
+                }
+                $stmt = $pdo->prepare(
+                    "SELECT c.title AS campaign_title,
+                            COALESCE(u.agent_code, CONCAT('AG', LPAD(u.id, 4, '0'))) AS agent_code,
+                            u.full_name AS agent_name,
+                            caa.status AS access_status,
+                            COALESCE(caa.request_note, '') AS request_note,
+                            COALESCE(caa.admin_note, '') AS admin_note,
+                            caa.updated_at
+                     FROM campaign_agent_access caa
+                     INNER JOIN campaigns c ON c.id = caa.campaign_id
+                     INNER JOIN users u ON u.id = caa.agent_id
+                     WHERE {$accWhere}
+                     ORDER BY caa.updated_at DESC
+                     LIMIT 500"
+                );
+                $stmt->execute($accParams);
+                $rows = $stmt->fetchAll();
+                break;
+        }
+
+        return [
+            'type'     => $type,
+            'sub_type' => $subType,
+            'title'    => $map[$type][$subType],
+            'options'  => $map[$type],
+            'columns'  => $columns,
+            'rows'     => $rows,
+        ];
+    }
+
+    public static function mainColumnSpecs(string $type): array
+    {
+        return match ($type) {
+            'agents' => [
+                'agent_code'          => ['Agent Code', 'text'],
+                'id'                  => ['Agent ID', 'int'],
+                'full_name'           => ['Agent Name', 'text'],
+                'mobile'              => ['Mobile', 'text'],
+                'email'               => ['Email', 'text'],
+                'status'              => ['Account Status', 'text'],
+                'total_done'          => ['Total Done', 'int'],
+                'approved_done'       => ['Approved Done', 'int'],
+                'pending_done'        => ['Pending Done', 'int'],
+                'rejected_count'      => ['Rejected', 'int'],
+                'hold_count'          => ['On Hold', 'int'],
+                'drafts_count'        => ['Drafts Saved', 'int'],
+                'otp_pending_count'   => ['OTP Pending', 'int'],
+                'approval_rate'       => ['Approval Rate %', 'percent'],
+                'filtered_commission' => ['Filtered Earned', 'money'],
+                'total_earned'        => ['Total Commission', 'money'],
+                'available_balance'   => ['Available Balance', 'money'],
+                'paid_withdrawals'    => ['Withdrawn Paid', 'money'],
+                'last_login_at'       => ['Last Login', 'text'],
+                'created_at'          => ['Joined Date', 'text'],
+            ],
+            'managers' => [
+                'id'                   => ['Manager ID', 'int'],
+                'full_name'            => ['Manager Name', 'text'],
+                'mobile'               => ['Mobile', 'text'],
+                'email'                => ['Email', 'text'],
+                'availability_status'  => ['Availability', 'text'],
+                'active_assigned'      => ['Active Assigned', 'int'],
+                'total_handled'        => ['Total Handled', 'int'],
+                'completed_done'       => ['Completed Done', 'int'],
+                'approved_done'        => ['Approved Done', 'int'],
+                'pending_review'       => ['Pending Review', 'int'],
+                'rejected_count'       => ['Rejected', 'int'],
+                'hold_count'           => ['On Hold', 'int'],
+                'today_completed'      => ['Daily Done', 'int'],
+                'month_completed'      => ['Monthly Done', 'int'],
+                'completion_rate'      => ['Completion Rate %', 'percent'],
+                'otp_requests_handled' => ['OTP Requests Handled', 'int'],
+                'last_heartbeat_at'    => ['Last Heartbeat', 'text'],
+            ],
+            'campaigns' => [
+                'id'                => ['Campaign ID', 'int'],
+                'title'             => ['Campaign Name', 'text'],
+                'category'          => ['Category', 'text'],
+                'status'            => ['Status', 'text'],
+                'total_done'        => ['Total Done', 'int'],
+                'approved_done'     => ['Approved Done', 'int'],
+                'pending_done'      => ['Pending Done', 'int'],
+                'queued_count'      => ['Queued', 'int'],
+                'rejected_count'    => ['Rejected', 'int'],
+                'visibility'        => ['Visibility', 'text'],
+                'commission_amount' => ['Commission / Lead', 'money'],
+                'total_payout'      => ['Total Payout', 'money'],
+                'approval_rate'     => ['Approval Rate %', 'percent'],
+                'hold_count'        => ['On Hold', 'int'],
+                'drafts_count'      => ['Drafts', 'int'],
+                'approved_agents'   => ['Approved Agents', 'int'],
+                'pending_access'    => ['Pending Access Req', 'int'],
+            ],
+            default => [
+                'period_label'        => ['Date / Time Period', 'text'],
+                'total_done'          => ['Total Done', 'int'],
+                'approved_done'       => ['Approved Done', 'int'],
+                'pending_done'        => ['Pending Done', 'int'],
+                'queued_count'        => ['Queued', 'int'],
+                'rejected_count'      => ['Rejected', 'int'],
+                'commission_credited' => ['Commission Earned', 'money'],
+                'approval_rate'       => ['Approval Rate %', 'percent'],
+                'hold_count'          => ['On Hold', 'int'],
+                'drafts_count'        => ['Drafts Saved', 'int'],
+                'active_agents'       => ['Active Agents', 'int'],
+                'active_managers'     => ['Active Managers', 'int'],
+            ],
+        };
+    }
+
+    public static function formatFilterSubtitle(array $filters): string
+    {
+        $parts = ['Generated: ' . date('Y-m-d H:i:s')];
+        if (!empty($filters['date_from']) || !empty($filters['date_to'])) {
+            $parts[] = 'Date: ' . ($filters['date_from'] ?: 'Start') . ' to ' . ($filters['date_to'] ?: 'Now');
+        } else {
+            $parts[] = 'Date: All Time';
+        }
+        if (!empty($filters['time_from']) || !empty($filters['time_to'])) {
+            $parts[] = 'Time: ' . ($filters['time_from'] ?: '00:00') . ' - ' . ($filters['time_to'] ?: '23:59');
+        }
+        if (!empty($filters['campaign_id'])) {
+            $parts[] = 'Campaign #' . (int) $filters['campaign_id'];
+        }
+        if (!empty($filters['status'])) {
+            $parts[] = 'Status: ' . $filters['status'];
+        }
+        if (!empty($filters['search'])) {
+            $parts[] = 'Search: ' . $filters['search'];
+        }
+        return implode('  |  ', $parts);
+    }
+
+    private static function buildMainSheet(string $type, array $filters, array $selectedCols): array
+    {
+        $rep = self::generateReport($type, $filters);
+        $specs = self::mainColumnSpecs($type);
+        $keys = !empty($selectedCols)
+            ? array_values(array_filter($selectedCols, static fn($k) => isset($specs[$k])))
+            : array_keys($specs);
+        if (empty($keys)) {
+            $keys = array_keys($specs);
+        }
+
+        $headers = [];
+        $types = [];
+        foreach ($keys as $k) {
+            $headers[] = $specs[$k][0];
+            $types[] = $specs[$k][1];
+        }
+
+        $rows = [];
+        foreach ($rep['rows'] as $r) {
+            $line = [];
+            foreach ($keys as $k) {
+                $line[] = $r[$k] ?? '';
+            }
+            $rows[] = $line;
+        }
+
+        $titleMap = [
+            'agents'    => 'Field Agent Report — Main Report',
+            'managers'  => "Manager's Report — Main Report",
+            'overall'   => 'Overall Website Report — Main Report',
+            'campaigns' => 'Campaign-wise Report — Main Report',
+        ];
+        $s = $rep['summary'] ?? [];
+        return [
+            'name'     => 'Main Report',
+            'title'    => $titleMap[$type] ?? 'PulseFlow Main Report',
+            'subtitle' => self::formatFilterSubtitle($filters),
+            'summary'  => [
+                ['Records', (int) ($s['entities'] ?? count($rows))],
+                ['Total Done', (int) ($s['total_done'] ?? 0)],
+                ['Approved', (int) ($s['approved_done'] ?? 0)],
+                ['Pending', (int) ($s['pending_done'] ?? 0)],
+                ['Rejected', (int) ($s['rejected_count'] ?? 0)],
+            ],
+            'headers'  => $headers,
+            'types'    => $types,
+            'rows'     => $rows,
+        ];
+    }
+
+    private static function buildSubSheet(string $type, string $subType, array $filters, array $selectedCols): array
+    {
+        $sub = self::generateSubReport($type, $subType, $filters);
+        $cols = $sub['columns'] ?? [];
+        if (!empty($selectedCols)) {
+            $filteredCols = array_values(array_filter($cols, static fn($c) => in_array($c['key'], $selectedCols, true)));
+            if (!empty($filteredCols)) {
+                $cols = $filteredCols;
+            }
+        }
+        $headers = array_map(static fn($c) => $c['label'], $cols);
+        $types = array_map(static fn($c) => $c['type'], $cols);
+        $rows = [];
+        foreach (($sub['rows'] ?? []) as $r) {
+            $line = [];
+            foreach ($cols as $c) {
+                $line[] = $r[$c['key']] ?? '';
+            }
+            $rows[] = $line;
+        }
+
+        return [
+            'name'     => $sub['title'] ?? 'Sub-Report',
+            'title'    => ucfirst($type) . ' Sub-Report — ' . ($sub['title'] ?? $subType),
+            'subtitle' => self::formatFilterSubtitle($filters),
+            'summary'  => [['Sub-Report Rows', count($rows)]],
+            'headers'  => $headers,
+            'types'    => $types,
+            'rows'     => $rows,
+        ];
+    }
+
+    public static function exportReport(string $format, string $scope, string $type, string $subType, array $filters, array $columns = []): void
+    {
+        $format = strtolower($format) === 'csv' ? 'csv' : 'xlsx';
+        $scope = in_array($scope, ['main', 'sub', 'workbook'], true) ? $scope : 'main';
+        $type = in_array($type, ['agents', 'managers', 'overall', 'campaigns'], true) ? $type : 'agents';
+
+        if ($format === 'csv') {
+            $sheet = $scope === 'sub'
+                ? self::buildSubSheet($type, $subType, $filters, $columns)
+                : self::buildMainSheet($type, $filters, $columns);
+            $fileSlug = $scope === 'sub' ? "{$type}-{$subType}" : "{$type}-main-report";
+            $safeName = preg_replace('/[^a-zA-Z0-9._-]/', '_', "pulseflow-{$fileSlug}.csv");
+
+            header('Content-Type: text/csv; charset=UTF-8');
+            header('Content-Disposition: attachment; filename="' . $safeName . '"');
+            header('Cache-Control: max-age=0, no-cache, must-revalidate');
+            echo "\xEF\xBB\xBF";
+            $out = fopen('php://output', 'w');
+            if ($out !== false) {
+                fputcsv($out, $sheet['headers']);
+                foreach ($sheet['rows'] as $row) {
+                    fputcsv($out, array_map(static fn($v) => is_scalar($v) ? (string) $v : '', $row));
+                }
+                fclose($out);
+            }
+            exit;
+        }
+
+        // Styled multi-sheet or single-sheet Excel (.xlsx)
+        $sheets = [];
+        if ($scope === 'sub') {
+            $sheets[] = self::buildSubSheet($type, $subType, $filters, $columns);
+            $filename = "pulseflow-{$type}-{$subType}.xlsx";
+        } elseif ($scope === 'workbook') {
+            $sheets[] = self::buildMainSheet($type, $filters, $columns);
+            $map = self::subReportMap();
+            foreach (array_keys($map[$type] ?? []) as $st) {
+                $sheets[] = self::buildSubSheet($type, (string) $st, $filters, []);
+            }
+            $filename = "pulseflow-{$type}-full-workbook.xlsx";
+        } else {
+            $sheets[] = self::buildMainSheet($type, $filters, $columns);
+            $filename = "pulseflow-{$type}-main-report.xlsx";
+        }
+
+        XlsxExporter::outputWorkbook($filename, $sheets);
+    }
 }

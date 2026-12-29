@@ -158,11 +158,37 @@ if ($basePath === '.' || $basePath === '/') {
                             <p>Wallets &amp; Payouts<span class="right badge badge-danger d-none" id="admNavWalletBadge">0</span></p>
                         </a>
                     </li>
-                    <li class="nav-item">
-                        <a href="#reports" class="nav-link" data-tab="reports">
+                    <li class="nav-item has-treeview menu-open" id="admReportsNavGroup">
+                        <a href="#" class="nav-link" id="admReportsParentLink">
                             <i class="nav-icon fas fa-chart-bar"></i>
-                            <p>Reports</p>
+                            <p>Reports<i class="right fas fa-angle-left"></i></p>
                         </a>
+                        <ul class="nav nav-treeview">
+                            <li class="nav-item">
+                                <a href="#reports-agents" class="nav-link" data-tab="reports" data-report-type="agents">
+                                    <i class="far fa-circle nav-icon"></i>
+                                    <p>Field Agent Report</p>
+                                </a>
+                            </li>
+                            <li class="nav-item">
+                                <a href="#reports-managers" class="nav-link" data-tab="reports" data-report-type="managers">
+                                    <i class="far fa-circle nav-icon"></i>
+                                    <p>Manager's Report</p>
+                                </a>
+                            </li>
+                            <li class="nav-item">
+                                <a href="#reports-overall" class="nav-link" data-tab="reports" data-report-type="overall">
+                                    <i class="far fa-circle nav-icon"></i>
+                                    <p>Overall Website Report</p>
+                                </a>
+                            </li>
+                            <li class="nav-item">
+                                <a href="#reports-campaigns" class="nav-link" data-tab="reports" data-report-type="campaigns">
+                                    <i class="far fa-circle nav-icon"></i>
+                                    <p>Campaign-wise Report</p>
+                                </a>
+                            </li>
+                        </ul>
                     </li>
                     <li class="nav-item">
                         <a href="#notifications" class="nav-link" data-tab="notifications">
@@ -462,45 +488,54 @@ if ($basePath === '.' || $basePath === '/') {
 
                 <!-- TAB: REPORTS -->
                 <section class="admin-tab d-none" id="tab-reports">
-                    <div class="card card-outline card-primary">
+                    <!-- Active Report Bar -->
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                        <div class="d-flex align-items-center flex-wrap gap-2">
+                            <span class="badge badge-light border text-muted px-2 py-1" id="repActiveFiltersBadge">Filters: All Time &bull; All Campaigns</span>
+                        </div>
+                        <div class="d-flex align-items-center flex-wrap gap-2">
+                            <button type="button" class="btn btn-sm btn-outline-primary" id="btnOpenReportFilters"><i class="fas fa-filter"></i><span>Analytics Filters</span></button>
+                            <button type="button" class="btn btn-sm btn-gradient-primary" id="btnRefreshReport"><i class="fas fa-sync-alt"></i><span>Refresh</span></button>
+                        </div>
+                    </div>
+
+                    <!-- 1. MAIN REPORT -->
+                    <div class="card card-outline card-primary" id="repMainCard">
                         <div class="card-header">
-                            <h2 class="card-title"><i class="fas fa-chart-pie text-primary mr-1"></i>Analytics &amp; Reporting Center</h2>
-                            <div class="card-tools">
-                                <button type="button" class="btn btn-sm btn-outline-primary" id="btnOpenReportFilters"><i class="fas fa-filter"></i><span>Analytics Filters</span></button>
+                            <h2 class="card-title"><span class="badge badge-primary mr-2">Main Report</span><span id="repMainCardTitle">Field Agent Report</span></h2>
+                            <div class="card-tools d-flex align-items-center gap-1">
                                 <button type="button" class="btn btn-sm btn-outline-info" id="btnOpenReportColumns"><i class="fas fa-columns"></i><span>Extra Parameters</span></button>
-                                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnExportReportCsv"><i class="fas fa-download"></i><span>Export CSV</span></button>
-                                <button type="button" class="btn btn-sm btn-gradient-primary" id="btnRefreshReport"><i class="fas fa-sync-alt"></i><span>Refresh</span></button>
+                                <div class="btn-group">
+                                    <button type="button" class="btn btn-sm btn-outline-success dropdown-toggle" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                                        <i class="fas fa-download"></i><span>Download</span>
+                                    </button>
+                                    <div class="dropdown-menu dropdown-menu-right">
+                                        <a class="dropdown-item" href="#" id="btnExportReportCsv"><i class="fas fa-file-csv text-primary mr-2"></i>Download CSV (.csv)</a>
+                                        <a class="dropdown-item" href="#" id="btnExportReportXlsx"><i class="fas fa-file-excel text-success mr-2"></i>Download Excel (.xlsx)</a>
+                                        <div class="dropdown-divider"></div>
+                                        <a class="dropdown-item" href="#" id="btnExportWorkbookXlsx"><i class="fas fa-layer-group text-indigo mr-2"></i>Full Excel Workbook (Main + All Sub-Reports)</a>
+                                    </div>
+                                </div>
+                                <button type="button" class="btn btn-tool" data-card-widget="collapse" title="Collapse Main Report"><i class="fas fa-minus"></i></button>
                             </div>
                         </div>
                         <div class="card-body pb-2">
-                            <ul class="nav nav-pills mb-3 gap-2" id="reportTypeTabs" role="tablist">
-                                <li class="nav-item"><a class="nav-link active" href="#" data-report-type="agents"><i class="fas fa-users mr-1"></i>Field Agent Report</a></li>
-                                <li class="nav-item"><a class="nav-link" href="#" data-report-type="managers"><i class="fas fa-user-tie mr-1"></i>Manager's Report</a></li>
-                                <li class="nav-item"><a class="nav-link" href="#" data-report-type="overall"><i class="fas fa-globe mr-1"></i>Overall Website Report</a></li>
-                                <li class="nav-item"><a class="nav-link" href="#" data-report-type="campaigns"><i class="fas fa-bullhorn mr-1"></i>Campaign-wise Report</a></li>
-                            </ul>
-
                             <div class="row align-items-center mb-3">
-                                <div class="col-md-5 mb-2 mb-md-0">
+                                <div class="col-md-6 mb-2 mb-md-0">
                                     <input type="search" class="form-control form-control-sm" id="repSearchInput" placeholder="Search Agent Code, ID, name, mobile, campaign, date...">
                                 </div>
                                 <div class="col-md-3 mb-2 mb-md-0">
                                     <select class="custom-select custom-select-sm" id="repQuickStatusFilter">
                                         <option value="">All Statuses</option>
-                                        <option value="active">Active</option>
-                                        <option value="inactive">Inactive</option>
-                                        <option value="suspended">Suspended</option>
                                     </select>
                                 </div>
-                                <div class="col-md-4 text-md-right">
-                                    <span class="badge badge-light border text-muted px-2 py-1" id="repActiveFiltersBadge">Filters: All Time &bull; All Campaigns</span>
+                                <div class="col-md-3 text-md-right">
+                                    <span class="small text-muted" id="repMainRowCount">0 records</span>
                                 </div>
                             </div>
 
                             <div class="row mb-2" id="repSummaryRow"></div>
-                        </div>
-                        <div class="card-body p-0 border-top">
-                            <div class="table-responsive">
+                            <div class="table-responsive border-top pt-1">
                                 <table class="table table-hover table-sm small mb-0" id="reportsMainTable">
                                     <thead id="repTableHead"></thead>
                                     <tbody id="repTableBody"></tbody>
@@ -509,11 +544,51 @@ if ($basePath === '.' || $basePath === '/') {
                         </div>
                     </div>
 
-                    <div class="card">
+                    <!-- 2. SUB-REPORTS (Directly Under Main Report) -->
+                    <div class="card card-outline card-info" id="repSubCard">
+                        <div class="card-header">
+                            <h2 class="card-title"><span class="badge badge-info mr-2">Sub-Reports</span><span id="repSubCardTitle">Detailed Breakdown</span></h2>
+                            <div class="card-tools d-flex align-items-center gap-1">
+                                <button type="button" class="btn btn-sm btn-outline-info" id="btnOpenSubReportColumns"><i class="fas fa-columns"></i><span>Extra Parameters</span></button>
+                                <div class="btn-group">
+                                    <button type="button" class="btn btn-sm btn-outline-success dropdown-toggle" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                                        <i class="fas fa-download"></i><span>Download</span>
+                                    </button>
+                                    <div class="dropdown-menu dropdown-menu-right">
+                                        <a class="dropdown-item" href="#" id="btnExportSubCsv"><i class="fas fa-file-csv text-primary mr-2"></i>Download Sub-Report CSV (.csv)</a>
+                                        <a class="dropdown-item" href="#" id="btnExportSubXlsx"><i class="fas fa-file-excel text-success mr-2"></i>Download Sub-Report Excel (.xlsx)</a>
+                                    </div>
+                                </div>
+                                <button type="button" class="btn btn-tool" data-card-widget="collapse" title="Collapse Sub-Reports"><i class="fas fa-minus"></i></button>
+                            </div>
+                        </div>
+                        <div class="card-body pb-2">
+                            <ul class="nav nav-pills mb-3 gap-2" id="repSubReportTabs" role="tablist"></ul>
+
+                            <div class="row align-items-center mb-2">
+                                <div class="col-md-6 mb-2 mb-md-0">
+                                    <input type="search" class="form-control form-control-sm" id="repSubSearchInput" placeholder="Search inside this sub-report...">
+                                </div>
+                                <div class="col-md-6 text-md-right">
+                                    <span class="small text-muted" id="repSubRowCount">0 records</span>
+                                </div>
+                            </div>
+
+                            <div class="table-responsive border-top pt-1" style="max-height:420px;">
+                                <table class="table table-hover table-sm small mb-0" id="reportsSubTable">
+                                    <thead id="repSubTableHead"></thead>
+                                    <tbody id="repSubTableBody"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card collapsed-card">
                         <div class="card-header">
                             <h2 class="card-title">Platform Audit &amp; Activity Logs</h2>
                             <div class="card-tools">
                                 <button class="btn btn-sm btn-outline-primary" id="refreshAuditLogsBtn"><i class="fas fa-sync-alt"></i><span>Reload Logs</span></button>
+                                <button type="button" class="btn btn-tool" data-card-widget="collapse" title="Expand Audit Logs"><i class="fas fa-plus"></i></button>
                             </div>
                         </div>
                         <div class="card-body p-0">

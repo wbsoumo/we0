@@ -7,6 +7,7 @@ require_once dirname(__DIR__, 2) . '/core/Response.php';
 require_once dirname(__DIR__, 2) . '/core/Security.php';
 require_once dirname(__DIR__, 2) . '/core/Validator.php';
 require_once dirname(__DIR__, 2) . '/core/FileStorage.php';
+require_once dirname(__DIR__, 2) . '/core/XlsxExporter.php';
 require_once dirname(__DIR__, 2) . '/engines/AuthEngine.php';
 require_once dirname(__DIR__, 2) . '/engines/CampaignEngine.php';
 require_once dirname(__DIR__, 2) . '/engines/FormEngine.php';
@@ -308,6 +309,7 @@ try {
             'time_to'     => $_GET['time_to'] ?? null,
             'status'      => $_GET['status'] ?? null,
             'search'      => $_GET['search'] ?? null,
+            'sub_search'  => $_GET['sub_search'] ?? null,
             'group_by'    => $_GET['group_by'] ?? 'daily',
         ];
         if (($segments[1] ?? '') === 'agent' && !empty($segments[2]) && ctype_digit((string) $segments[2])) {
@@ -316,7 +318,38 @@ try {
         $type = in_array(($_GET['type'] ?? 'agents'), ['agents', 'managers', 'overall', 'campaigns'], true)
             ? (string) $_GET['type']
             : 'agents';
-        Response::success(['report' => ReportEngine::generateReport($type, $filters)]);
+        if (($segments[1] ?? '') === 'sub') {
+            $subType = trim((string) ($_GET['sub_type'] ?? ''));
+            Response::success(['sub_report' => ReportEngine::generateSubReport($type, $subType, $filters)]);
+        }
+        Response::success([
+            'report'      => ReportEngine::generateReport($type, $filters),
+            'sub_options' => ReportEngine::subReportMap()[$type] ?? [],
+        ]);
+    }
+
+    if ($resource === 'reports' && ($segments[1] ?? '') === 'export' && ($method === 'POST' || $method === 'GET')) {
+        Security::requireAuth(['super_admin']);
+        Security::closeSessionIfOpen();
+        $in = $method === 'POST' ? getRequestInput() : $_GET;
+        $format = (string) ($in['format'] ?? 'xlsx');
+        $scope = (string) ($in['scope'] ?? 'main');
+        $type = (string) ($in['type'] ?? 'agents');
+        $subType = (string) ($in['sub_type'] ?? '');
+        $columns = is_array($in['columns'] ?? null) ? $in['columns'] : [];
+        $filtersRaw = is_array($in['filters'] ?? null) ? $in['filters'] : $in;
+        $filters = [
+            'campaign_id' => $filtersRaw['campaign_id'] ?? null,
+            'date_from'   => $filtersRaw['date_from'] ?? null,
+            'date_to'     => $filtersRaw['date_to'] ?? null,
+            'time_from'   => $filtersRaw['time_from'] ?? null,
+            'time_to'     => $filtersRaw['time_to'] ?? null,
+            'status'      => $filtersRaw['status'] ?? null,
+            'search'      => $filtersRaw['search'] ?? null,
+            'sub_search'  => $filtersRaw['sub_search'] ?? null,
+            'group_by'    => $filtersRaw['group_by'] ?? 'daily',
+        ];
+        ReportEngine::exportReport($format, $scope, $type, $subType, $filters, $columns);
     }
 
     if ($resource === 'users') {
