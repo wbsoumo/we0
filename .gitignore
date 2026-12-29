@@ -4,6 +4,8 @@
 storage/documents/*
 !storage/documents/.htaccess
 !storage/documents/.gitkeep
+assets/uploads/notifications/*
+!assets/uploads/notifications/.gitkeep
 storage/logs/*
 !storage/logs/.htaccess
 !storage/logs/.gitkeep

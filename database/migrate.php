@@ -245,7 +245,16 @@ function runDatabaseMigrations(PDO $pdo): array
         $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['008_notification_groups']);
     }
 
-    return ['executed_statements' => $totalExecuted, 'version' => '008_notification_groups'];
+    // Migration 009: Rich Icon & Banner Images for Notifications
+    $check009 = $pdo->prepare('SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1');
+    $check009->execute(['009_notification_media']);
+    if ($check009->fetchColumn() === false) {
+        ensureColumnExists($pdo, 'notifications', 'icon_url', 'VARCHAR(512) NULL DEFAULT NULL AFTER `deep_link`');
+        ensureColumnExists($pdo, 'notifications', 'image_url', 'VARCHAR(512) NULL DEFAULT NULL AFTER `icon_url`');
+        $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['009_notification_media']);
+    }
+
+    return ['executed_statements' => $totalExecuted, 'version' => '009_notification_media'];
 }
 
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {

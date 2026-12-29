@@ -40,9 +40,13 @@ $(function () {
     const assignModal = makeModal('#assignModal');
     const mgrDetailModal = makeModal('#managerDetailModal');
     const rbacModal = makeModal('#rbacPermModal');
+    const notifPreviewModal = makeModal('#notifMobilePreviewModal');
     let cachedRoles = [];
     let cachedNotifGroups = [];
     let selectedNotifUserIds = new Set();
+    let uploadedNotifIconUrl = '';
+    let uploadedNotifBannerUrl = '';
+    let pendingNotifUploads = 0;
 
     function checkAuth(forceFetch = false) {
         if (!forceFetch && $('meta[name="pf-has-session"]').attr('content') !== '1') {
@@ -1948,15 +1952,130 @@ $(function () {
 
         PF.api('GET', 'notifications').done(res => {
             $('#notificationsList').html((res.notifications || []).map(n => `
-                <li class="list-group-item d-flex justify-content-between align-items-start ${n.is_read ? '' : 'bg-light'}">
-                    <div><div class="fw-semibold">${PF.esc(n.title)}</div><div class="text-muted">${PF.esc(n.body)}</div></div>
-                    <small class="text-muted">${PF.esc(n.created_at)}</small>
+                <li class="list-group-item d-flex justify-content-between align-items-start gap-2 ${n.is_read ? '' : 'bg-light'}">
+                    ${n.icon_url ? `<img src="${PF.esc(n.icon_url)}" alt="Icon" width="34" height="34" class="rounded border flex-shrink-0" style="object-fit:cover;">` : ''}
+                    <div class="min-width-0 flex-fill">
+                        <div class="fw-semibold">${PF.esc(n.title)}</div>
+                        <div class="text-muted">${PF.esc(n.body)}</div>
+                        ${n.image_url ? `<img src="${PF.esc(n.image_url)}" alt="Banner" class="img-fluid rounded border mt-2" style="max-height:95px;">` : ''}
+                    </div>
+                    <small class="text-muted flex-shrink-0">${PF.esc(n.created_at)}</small>
                 </li>`).join('') || '<li class="list-group-item text-center text-muted py-3">No notifications.</li>');
         });
     }
 
+    function syncNotifUploadSendState() {
+        const busy = pendingNotifUploads > 0;
+        const $btn = $('#sendNotifBtn');
+        $btn.prop('disabled', busy);
+        if (busy) {
+            $btn.html('<i class="fas fa-spinner fa-spin"></i><span>Uploading image... Please wait</span>');
+        } else {
+            $btn.html('<i class="fas fa-paper-plane"></i><span>Send Notification</span>');
+        }
+    }
+
+    function uploadNotifMedia(kind, file) {
+        if (!file) return;
+        const isIcon = kind === 'icon';
+        const $badge = $(isIcon ? '#notifIconStateBadge' : '#notifBannerStateBadge');
+        $badge.attr('class', 'badge badge-warning').text('Uploading...');
+        pendingNotifUploads++;
+        syncNotifUploadSendState();
+
+        const fd = new FormData();
+        fd.append('kind', kind);
+        fd.append('file', file);
+
+        PF.api('POST', 'notifications/upload-media', fd)
+            .done(res => {
+                if (isIcon) {
+                    uploadedNotifIconUrl = res.url || '';
+                    $('#notifIconThumb').attr('src', uploadedNotifIconUrl);
+                    $('#notifIconPreviewBox').removeClass('d-none');
+                } else {
+                    uploadedNotifBannerUrl = res.url || '';
+                    $('#notifBannerThumb').attr('src', uploadedNotifBannerUrl);
+                    $('#notifBannerPreviewBox').removeClass('d-none');
+                }
+                $badge.attr('class', 'badge badge-success').text('Uploaded');
+                PF.toast(`${isIcon ? 'Short icon' : 'Banner image'} uploaded.`);
+            })
+            .fail(xhr => {
+                $badge.attr('class', 'badge badge-danger').text('Failed');
+                if (isIcon) {
+                    $('#notifIconFile').val('');
+                } else {
+                    $('#notifBannerFile').val('');
+                }
+                PF.toast(xhr.responseJSON?.message || 'Image upload failed.', 'error');
+            })
+            .always(() => {
+                pendingNotifUploads = Math.max(0, pendingNotifUploads - 1);
+                syncNotifUploadSendState();
+            });
+    }
+
+    $('#notifIconFile').on('change', function () {
+        if (this.files && this.files[0]) uploadNotifMedia('icon', this.files[0]);
+    });
+    $('#notifBannerFile').on('change', function () {
+        if (this.files && this.files[0]) uploadNotifMedia('banner', this.files[0]);
+    });
+
+    $('#btnRemoveNotifIcon').on('click', () => {
+        uploadedNotifIconUrl = '';
+        $('#notifIconFile').val('');
+        $('#notifIconPreviewBox').addClass('d-none');
+        $('#notifIconStateBadge').attr('class', 'badge badge-light border').text('Optional');
+    });
+    $('#btnRemoveNotifBanner').on('click', () => {
+        uploadedNotifBannerUrl = '';
+        $('#notifBannerFile').val('');
+        $('#notifBannerPreviewBox').addClass('d-none');
+        $('#notifBannerStateBadge').attr('class', 'badge badge-light border').text('Optional');
+    });
+
+    $('#btnPreviewNotifMobile').on('click', function () {
+        const title = $('#broadcastTitle').val().trim() || 'PulseFlow Notification Title';
+        const body = $('#broadcastBody').val().trim() || 'This is how your push notification message and photos appear on an agent phone.';
+        const isUrgent = $('#notifAlertStyle').val() === 'high_bell';
+        const defaultLogo = ($('meta[name="pf-base"]').attr('content') || '') + '/assets/img/logo-pulseflow.png';
+        const defaultPush = ($('meta[name="pf-base"]').attr('content') || '') + '/assets/img/icon-fcm-push.png';
+
+        $('#mobPrevTitle, #mobPrevAppTitle').text(title);
+        $('#mobPrevBody, #mobPrevAppBody').text(body);
+        $('#mobPrevIcon').attr('src', uploadedNotifIconUrl || defaultLogo);
+        $('#mobPrevAppIcon').attr('src', uploadedNotifIconUrl || defaultPush);
+
+        if (uploadedNotifBannerUrl) {
+            $('#mobPrevBanner, #mobPrevAppBanner').attr('src', uploadedNotifBannerUrl).removeClass('d-none');
+        } else {
+            $('#mobPrevBanner, #mobPrevAppBanner').addClass('d-none').attr('src', '');
+        }
+
+        if (isUrgent) {
+            $('#mobPrevModeLabel').text('IN-APP URGENT LIVE BANNER');
+            $('#mobPrevInAppCard').css({ background: '#1e293b', color: '#ffffff', borderColor: '#334155' });
+            $('#mobPrevAppTitle').css('color', '#ffffff');
+            $('#mobPrevAppBody').css('color', '#cbd5e1');
+            $('#mobPrevUrgentBtns').removeClass('d-none');
+        } else {
+            $('#mobPrevModeLabel').text('IN-APP NOTIFICATION CENTER');
+            $('#mobPrevInAppCard').css({ background: '#ffffff', color: '#0f172a', borderColor: '#e2e8f0' });
+            $('#mobPrevAppTitle').css('color', '#0f172a');
+            $('#mobPrevAppBody').css('color', '#475569');
+            $('#mobPrevUrgentBtns').addClass('d-none');
+        }
+        notifPreviewModal.show();
+    });
+
     $('#broadcastForm').on('submit', function (e) {
         e.preventDefault();
+        if (pendingNotifUploads > 0) {
+            PF.toast('Please wait until image upload finishes before sending.', 'warning');
+            return;
+        }
         const payload = buildTargetPayload();
         const linkSel = $('#notifDeepLink').val();
         const campId = payload.mode === 'campaign_segment' ? payload.campaign_id : ($('#notifCampSelect').val() ? Number($('#notifCampSelect').val()) : null);
@@ -1964,6 +2083,8 @@ $(function () {
         payload.body = $('#broadcastBody').val().trim();
         payload.alert_style = $('#notifAlertStyle').val() || 'standard';
         payload.campaign_id = campId || null;
+        payload.icon_url = uploadedNotifIconUrl || '';
+        payload.image_url = uploadedNotifBannerUrl || '';
         payload.deep_link = linkSel === 'campaign'
             ? (campId ? `pulseflow://campaign/${campId}/form` : 'pulseflow://notifications')
             : linkSel;
@@ -1972,6 +2093,8 @@ $(function () {
         PF.api('POST', 'notifications/send-targeted', payload).done(res => {
             $('#broadcastTitle').val('');
             $('#broadcastBody').val('');
+            $('#btnRemoveNotifIcon').trigger('click');
+            $('#btnRemoveNotifBanner').trigger('click');
             PF.toast(res.message || `Notification sent to ${res.notified_users || 0} user(s).`);
             loadNotifications();
         }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to dispatch notification.', 'error'));

@@ -611,6 +611,41 @@ if ($basePath === '.' || $basePath === '/') {
                                             <label class="small font-weight-bold">Message *</label>
                                             <textarea class="form-control form-control-sm" id="broadcastBody" rows="3" placeholder="Write notification message for selected users..." required></textarea>
                                         </div>
+
+                                        <!-- Notification Photos: Short Icon & Big Banner Image -->
+                                        <div class="row mb-2">
+                                            <div class="col-md-6 mb-2 mb-md-0">
+                                                <div class="pf-inset-card p-2 h-100">
+                                                    <div class="d-flex justify-content-between align-items-center mb-1">
+                                                        <label class="small font-weight-bold mb-0">Short Icon Photo</label>
+                                                        <span class="badge badge-light border" id="notifIconStateBadge">Optional</span>
+                                                    </div>
+                                                    <input type="file" class="form-control-file small" id="notifIconFile" accept="image/png,image/jpeg,image/webp">
+                                                    <div id="notifIconPreviewBox" class="d-none mt-2">
+                                                        <div class="d-flex align-items-center justify-content-between gap-2">
+                                                            <img id="notifIconThumb" src="" alt="Icon" width="38" height="38" class="rounded border" style="object-fit:cover;">
+                                                            <button type="button" class="btn btn-xs btn-outline-danger" id="btnRemoveNotifIcon">Remove</button>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div class="col-md-6">
+                                                <div class="pf-inset-card p-2 h-100">
+                                                    <div class="d-flex justify-content-between align-items-center mb-1">
+                                                        <label class="small font-weight-bold mb-0">Big Banner Image</label>
+                                                        <span class="badge badge-light border" id="notifBannerStateBadge">Optional</span>
+                                                    </div>
+                                                    <input type="file" class="form-control-file small" id="notifBannerFile" accept="image/png,image/jpeg,image/webp">
+                                                    <div id="notifBannerPreviewBox" class="d-none mt-2">
+                                                        <div class="d-flex align-items-center justify-content-between gap-2">
+                                                            <img id="notifBannerThumb" src="" alt="Banner" width="68" height="38" class="rounded border" style="object-fit:cover;">
+                                                            <button type="button" class="btn btn-xs btn-outline-danger" id="btnRemoveNotifBanner">Remove</button>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+
                                         <div class="row mb-2">
                                             <div class="col-6">
                                                 <label class="small font-weight-bold">Alert Style</label>
@@ -633,7 +668,10 @@ if ($basePath === '.' || $basePath === '/') {
                                             <input type="checkbox" class="custom-control-input" id="notifDispatchNow" checked>
                                             <label class="custom-control-label small font-weight-bold" for="notifDispatchNow">Send FCM push immediately now</label>
                                         </div>
-                                        <button class="btn btn-gradient-primary btn-sm btn-block" type="submit" id="sendNotifBtn"><i class="fas fa-paper-plane mr-1"></i>Send Notification</button>
+                                        <div class="d-flex flex-wrap gap-2">
+                                            <button type="button" class="btn btn-sm btn-outline-info" id="btnPreviewNotifMobile"><i class="fas fa-mobile-alt"></i><span>Preview Mobile Look</span></button>
+                                            <button class="btn btn-gradient-primary btn-sm flex-fill" type="submit" id="sendNotifBtn"><i class="fas fa-paper-plane"></i><span>Send Notification</span></button>
+                                        </div>
                                     </form>
                                 </div>
                             </div>
@@ -1216,6 +1254,64 @@ if ($basePath === '.' || $basePath === '/') {
                 <button type="submit" class="btn btn-sm btn-gradient-primary"><i class="fas fa-save mr-1"></i>Save Permissions</button>
             </div>
         </form>
+    </div>
+</div>
+
+<!-- Mobile Notification Preview Popup Modal -->
+<div class="modal fade" id="notifMobilePreviewModal" tabindex="-1" role="dialog">
+    <div class="modal-dialog modal-dialog-centered" role="document" style="max-width:420px;">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title font-weight-bold mb-0"><i class="fas fa-mobile-alt mr-2 text-primary"></i>Mobile Notification Preview</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <div class="modal-body bg-light">
+                <div class="mx-auto p-3 shadow-sm" style="max-width:340px;background:#0f172a;border-radius:26px;border:4px solid #334155;">
+                    <div class="d-flex justify-content-between align-items-center text-white-50 px-2 pb-2" style="font-size:0.7rem;">
+                        <span>12:30 PM</span>
+                        <span><i class="fas fa-signal mr-1"></i><i class="fas fa-wifi mr-1"></i><i class="fas fa-battery-full"></i></span>
+                    </div>
+
+                    <div class="text-white-50 small font-weight-bold px-1 mb-1" style="font-size:0.68rem;letter-spacing:0.04em;">LOCK SCREEN / PUSH TRAY</div>
+                    <div class="bg-white rounded p-3 mb-3 shadow-sm">
+                        <div class="d-flex align-items-center justify-content-between mb-2">
+                            <div class="d-flex align-items-center gap-2">
+                                <img src="<?= Security::e($basePath) ?>/assets/img/logo-pulseflow.png" alt="PulseFlow" width="16" height="16" class="rounded">
+                                <span class="small font-weight-bold text-secondary">PulseFlow &bull; now</span>
+                            </div>
+                            <i class="fas fa-chevron-down text-muted" style="font-size:0.7rem;"></i>
+                        </div>
+                        <div class="d-flex align-items-start justify-content-between gap-2">
+                            <div class="min-width-0 flex-fill">
+                                <div class="font-weight-bold text-dark" style="font-size:0.88rem;" id="mobPrevTitle">Notification Title</div>
+                                <div class="text-secondary mt-1" style="font-size:0.78rem;line-height:1.35;" id="mobPrevBody">Your message preview will appear here.</div>
+                            </div>
+                            <img id="mobPrevIcon" src="<?= Security::e($basePath) ?>/assets/img/logo-pulseflow.png" alt="Icon" width="42" height="42" class="rounded border flex-shrink-0" style="object-fit:cover;">
+                        </div>
+                        <img id="mobPrevBanner" src="" alt="Big Banner" class="img-fluid rounded mt-2 w-100 d-none" style="max-height:150px;object-fit:cover;">
+                    </div>
+
+                    <div class="text-white-50 small font-weight-bold px-1 mb-1" style="font-size:0.68rem;letter-spacing:0.04em;" id="mobPrevModeLabel">IN-APP VIEW</div>
+                    <div class="rounded p-3" id="mobPrevInAppCard" style="background:#ffffff;border:1px solid #e2e8f0;">
+                        <div class="d-flex align-items-start gap-2">
+                            <img id="mobPrevAppIcon" src="<?= Security::e($basePath) ?>/assets/img/icon-fcm-push.png" alt="Alert" width="34" height="34" class="rounded flex-shrink-0" style="object-fit:cover;">
+                            <div class="min-width-0 flex-fill">
+                                <div class="font-weight-bold" style="font-size:0.82rem;" id="mobPrevAppTitle">Notification Title</div>
+                                <div class="small mt-1" style="font-size:0.75rem;" id="mobPrevAppBody">Message text</div>
+                            </div>
+                        </div>
+                        <img id="mobPrevAppBanner" src="" alt="In-App Banner" class="img-fluid rounded mt-2 w-100 d-none" style="max-height:125px;object-fit:cover;">
+                        <div id="mobPrevUrgentBtns" class="d-none mt-2 d-flex gap-2">
+                            <span class="btn btn-xs btn-outline-light flex-fill disabled">Skip</span>
+                            <span class="btn btn-xs btn-success flex-fill disabled">Accept &amp; Start</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-sm btn-secondary" data-dismiss="modal">Close Preview</button>
+            </div>
+        </div>
     </div>
 </div>
 

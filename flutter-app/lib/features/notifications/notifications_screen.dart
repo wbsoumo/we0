@@ -51,8 +51,8 @@ class NotificationsScreen extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Container(
-                              width: 38,
-                              height: 38,
+                              width: 40,
+                              height: 40,
                               decoration: BoxDecoration(
                                 color:
                                     (n.isRead
@@ -61,13 +61,28 @@ class NotificationsScreen extends StatelessWidget {
                                         .withValues(alpha: 0.10),
                                 borderRadius: BorderRadius.circular(10),
                               ),
-                              child: Icon(
-                                _iconFor(n.eventType),
-                                color: n.isRead
-                                    ? AppColors.textMuted
-                                    : AppColors.blue,
-                                size: 19,
-                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child: (n.iconUrl != null && n.iconUrl!.isNotEmpty)
+                                  ? Image.network(
+                                      n.iconUrl!,
+                                      width: 40,
+                                      height: 40,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, _, _) => Icon(
+                                        _iconFor(n.eventType),
+                                        color: n.isRead
+                                            ? AppColors.textMuted
+                                            : AppColors.blue,
+                                        size: 19,
+                                      ),
+                                    )
+                                  : Icon(
+                                      _iconFor(n.eventType),
+                                      color: n.isRead
+                                          ? AppColors.textMuted
+                                          : AppColors.blue,
+                                      size: 19,
+                                    ),
                             ),
                             const SizedBox(width: 12),
                             Expanded(
@@ -106,6 +121,21 @@ class NotificationsScreen extends StatelessWidget {
                                       fontSize: 12.5,
                                     ),
                                   ),
+                                  if (n.imageUrl != null &&
+                                      n.imageUrl!.isNotEmpty) ...[
+                                    const SizedBox(height: 8),
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(10),
+                                      child: Image.network(
+                                        n.imageUrl!,
+                                        width: double.infinity,
+                                        height: 135,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (_, _, _) =>
+                                            const SizedBox.shrink(),
+                                      ),
+                                    ),
+                                  ],
                                   const SizedBox(height: 4),
                                   Text(
                                     n.createdAt,

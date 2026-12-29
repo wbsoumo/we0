@@ -102,6 +102,65 @@ class FileStorage
         }
     }
 
+    private const ALLOWED_IMAGE_MIME = [
+        'image/jpeg' => 'jpg',
+        'image/png'  => 'png',
+        'image/webp' => 'webp',
+    ];
+
+    public static function storePublicNotificationImage(array $file): array
+    {
+        $errCode = (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE);
+        if ($errCode !== UPLOAD_ERR_OK) {
+            throw new InvalidArgumentException('Image upload failed with code ' . $errCode);
+        }
+
+        $maxMb = max(1, min(10, (int) (env('MAX_UPLOAD_MB', '5') ?: 5)));
+        $size = (int) ($file['size'] ?? 0);
+        if ($size <= 0 || $size > $maxMb * 1024 * 1024) {
+            throw new InvalidArgumentException("Notification image must be between 1 byte and {$maxMb} MB.");
+        }
+
+        $tmpPath = (string) ($file['tmp_name'] ?? '');
+        if ($tmpPath === '' || !is_file($tmpPath)) {
+            throw new InvalidArgumentException('Invalid uploaded image file.');
+        }
+
+        $finfo = new finfo(FILEINFO_MIME_TYPE);
+        $mime = (string) $finfo->file($tmpPath);
+        if (!isset(self::ALLOWED_IMAGE_MIME[$mime])) {
+            throw new InvalidArgumentException('Unsupported image format. Allowed: JPG, PNG, WEBP.');
+        }
+
+        $ext = self::ALLOWED_IMAGE_MIME[$mime];
+        $subDir = date('Y/m');
+        $baseDir = PLATFORM_ROOT . '/assets/uploads/notifications/' . $subDir;
+        if (!is_dir($baseDir)) {
+            mkdir($baseDir, 0755, true);
+        }
+
+        $fileName = bin2hex(random_bytes(16)) . '.' . $ext;
+        $relUrlPath = '/assets/uploads/notifications/' . $subDir . '/' . $fileName;
+        $absPath = $baseDir . '/' . $fileName;
+
+        if (is_uploaded_file($tmpPath)) {
+            if (!move_uploaded_file($tmpPath, $absPath)) {
+                throw new RuntimeException('Failed to store notification image.');
+            }
+        } elseif (!rename($tmpPath, $absPath)) {
+            throw new RuntimeException('Failed to move notification image.');
+        }
+        @chmod($absPath, 0644);
+
+        return [
+            'original_name' => Validator::cleanString((string) ($file['name'] ?? ('notif.' . $ext)), 255),
+            'url'           => getPlatformBaseUrl() . $relUrlPath,
+            'relative_path' => $relUrlPath,
+            'mime_type'     => $mime,
+            'file_size'     => $size,
+        ];
+    }
+
     public static function streamDocument(array $doc): never
     {
         Security::closeSessionIfOpen();

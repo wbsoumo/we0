@@ -798,16 +798,41 @@ try {
             NotificationEngine::markAllRead($user);
             Response::success([], 'Notifications marked as read.');
         }
+        if ($method === 'POST' && ($segments[1] ?? '') === 'upload-media') {
+            $admin = Security::requireAuth(['super_admin']);
+            $file = $_FILES['file'] ?? ($_FILES['image'] ?? null);
+            if (!is_array($file)) {
+                Response::error('Please choose a JPG, PNG, or WEBP image file.', 422);
+            }
+            $stored = FileStorage::storePublicNotificationImage($file);
+            Security::auditLog((int) $admin['id'], 'notification.media_uploaded', 'notification_media', null, [
+                'name' => $stored['original_name'],
+                'size' => $stored['file_size'],
+            ]);
+            Response::success($stored, 'Notification image uploaded.');
+        }
         if ($method === 'POST' && ($segments[1] ?? '') === 'broadcast') {
             $admin = Security::requireAuth(['super_admin']);
             $in = getRequestInput();
             $targetRole = (string) ($in['role_target'] ?? 'field_agent');
             $title = Validator::cleanString($in['title'] ?? '', 160);
             $body = Validator::cleanString($in['body'] ?? '', 500);
+            $iconUrl = trim((string) ($in['icon_url'] ?? ''));
+            $imageUrl = trim((string) ($in['image_url'] ?? ''));
             if ($title === '' || $body === '') {
                 Response::error('Title and message are required.', 422);
             }
-            NotificationEngine::notifyRole($targetRole, 'admin_broadcast', $title, $body, null, null, 'pulseflow://notifications');
+            NotificationEngine::notifyRole(
+                $targetRole,
+                'admin_broadcast',
+                $title,
+                $body,
+                null,
+                null,
+                'pulseflow://notifications',
+                $iconUrl !== '' ? $iconUrl : null,
+                $imageUrl !== '' ? $imageUrl : null
+            );
             Security::auditLog((int) $admin['id'], 'notification.broadcast', 'role', null, ['role' => $targetRole]);
             Response::success([], 'Notification dispatched.');
         }
@@ -843,6 +868,8 @@ try {
             $deepLink = $linkTarget !== ''
                 ? $linkTarget
                 : ($campId ? ('pulseflow://campaign/' . $campId . '/form') : 'pulseflow://notifications');
+            $iconUrl = trim((string) ($in['icon_url'] ?? ''));
+            $imageUrl = trim((string) ($in['image_url'] ?? ''));
 
             $res = NotificationEngine::notifyUsers(
                 $resolved['user_ids'],
@@ -851,7 +878,9 @@ try {
                 $body,
                 $campId ? 'campaign' : null,
                 $campId,
-                $deepLink
+                $deepLink,
+                $iconUrl !== '' ? $iconUrl : null,
+                $imageUrl !== '' ? $imageUrl : null
             );
             $outbox = !empty($in['dispatch_now']) ? NotificationEngine::processOutbox(100) : null;
             Security::auditLog((int) $admin['id'], 'notification.targeted_send', 'notification', $campId, [

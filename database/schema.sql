@@ -367,6 +367,8 @@ CREATE TABLE IF NOT EXISTS `notifications` (
     `entity_type` VARCHAR(40) DEFAULT NULL,
     `entity_id` BIGINT UNSIGNED DEFAULT NULL,
     `deep_link` VARCHAR(255) DEFAULT NULL,
+    `icon_url` VARCHAR(512) DEFAULT NULL,
+    `image_url` VARCHAR(512) DEFAULT NULL,
     `is_read` TINYINT(1) NOT NULL DEFAULT 0,
     `push_sent` TINYINT(1) NOT NULL DEFAULT 0,
     `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

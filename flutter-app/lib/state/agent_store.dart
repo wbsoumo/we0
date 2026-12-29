@@ -335,6 +335,8 @@ class AgentStore extends ChangeNotifier {
               'body': n.body,
               'deep_link': n.deepLink!,
               'event_type': n.eventType,
+              if (n.iconUrl != null) 'icon_url': n.iconUrl!,
+              if (n.imageUrl != null) 'image_url': n.imageUrl!,
             };
             FcmService.instance.playAlertBell();
           }

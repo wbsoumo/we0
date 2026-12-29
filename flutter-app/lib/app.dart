@@ -432,6 +432,8 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
                               title: (banner['title'] ?? 'Campaign Live Now')
                                   .toString(),
                               body: (banner['body'] ?? '').toString(),
+                              iconUrl: banner['icon_url']?.toString(),
+                              imageUrl: banner['image_url']?.toString(),
                               onAccept: () {
                                 final link = (banner['deep_link'] ?? '')
                                     .toString();
@@ -461,12 +463,16 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
 class _UberLiveBannerCard extends StatelessWidget {
   final String title;
   final String body;
+  final String? iconUrl;
+  final String? imageUrl;
   final VoidCallback onAccept;
   final VoidCallback onSkip;
 
   const _UberLiveBannerCard({
     required this.title,
     required this.body,
+    this.iconUrl,
+    this.imageUrl,
     required this.onAccept,
     required this.onSkip,
   });
@@ -527,6 +533,19 @@ class _UberLiveBannerCard extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (iconUrl != null && iconUrl!.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.network(
+                      iconUrl!,
+                      width: 30,
+                      height: 30,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
+                  ),
+                ],
               ],
             ),
             if (body.isNotEmpty) ...[
@@ -538,6 +557,19 @@ class _UberLiveBannerCard extends StatelessWidget {
                 style: TextStyle(
                   color: Colors.white.withValues(alpha: 0.78),
                   fontSize: 12.5,
+                ),
+              ),
+            ],
+            if (imageUrl != null && imageUrl!.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Image.network(
+                  imageUrl!,
+                  width: double.infinity,
+                  height: 110,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
                 ),
               ),
             ],

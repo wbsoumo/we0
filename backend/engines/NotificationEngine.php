@@ -46,15 +46,17 @@ class NotificationEngine
         string $body,
         ?string $entityType = null,
         ?int $entityId = null,
-        ?string $deepLink = null
+        ?string $deepLink = null,
+        ?string $iconUrl = null,
+        ?string $imageUrl = null
     ): void {
         try {
             $pdo = Database::pdo();
             $link = $deepLink ?? self::deriveDeepLink($entityType, $entityId);
 
             $ins = $pdo->prepare(
-                'INSERT INTO notifications (user_id, role_target, event_type, title, body, entity_type, entity_id, deep_link)
-                 VALUES (NULL, ?, ?, ?, ?, ?, ?, ?)'
+                'INSERT INTO notifications (user_id, role_target, event_type, title, body, entity_type, entity_id, deep_link, icon_url, image_url)
+                 VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             );
             $ins->execute([
                 $roleSlug,
@@ -64,6 +66,8 @@ class NotificationEngine
                 $entityType,
                 $entityId,
                 $link,
+                $iconUrl,
+                $imageUrl,
             ]);
             $notifId = (int) $pdo->lastInsertId();
 
@@ -76,7 +80,7 @@ class NotificationEngine
             $userIds = array_map('intval', $uStmt->fetchAll(PDO::FETCH_COLUMN));
             if ($userIds !== []) {
                 $tokens = self::getActiveTokensForUsers($pdo, $userIds);
-                self::enqueueOutbox($pdo, $notifId, $tokens, $eventType, $title, $body, $link, $entityType, $entityId);
+                self::enqueueOutbox($pdo, $notifId, $tokens, $eventType, $title, $body, $link, $entityType, $entityId, $iconUrl, $imageUrl);
                 self::schedulePostResponseFlush();
             }
         } catch (Throwable $e) {
@@ -91,7 +95,9 @@ class NotificationEngine
         string $body,
         ?string $entityType = null,
         ?int $entityId = null,
-        ?string $deepLink = null
+        ?string $deepLink = null,
+        ?string $iconUrl = null,
+        ?string $imageUrl = null
     ): array {
         $cleanIds = array_values(array_unique(array_filter(array_map('intval', $userIds), static fn(int $v): bool => $v > 0)));
         if ($cleanIds === []) {
@@ -113,8 +119,8 @@ class NotificationEngine
         }
 
         $ins = $pdo->prepare(
-            'INSERT INTO notifications (user_id, role_target, event_type, title, body, entity_type, entity_id, deep_link)
-             VALUES (?, NULL, ?, ?, ?, ?, ?, ?)'
+            'INSERT INTO notifications (user_id, role_target, event_type, title, body, entity_type, entity_id, deep_link, icon_url, image_url)
+             VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
 
         $tokensByUser = [];
@@ -124,11 +130,11 @@ class NotificationEngine
 
         $queuedDevices = 0;
         foreach ($activeIds as $uid) {
-            $ins->execute([$uid, $cleanEvent, $cleanTitle, $cleanBody, $entityType, $entityId, $link]);
+            $ins->execute([$uid, $cleanEvent, $cleanTitle, $cleanBody, $entityType, $entityId, $link, $iconUrl, $imageUrl]);
             $notifId = (int) $pdo->lastInsertId();
             $uTokens = $tokensByUser[$uid] ?? [];
             if ($uTokens !== []) {
-                self::enqueueOutbox($pdo, $notifId, $uTokens, $cleanEvent, $cleanTitle, $cleanBody, $link, $entityType, $entityId);
+                self::enqueueOutbox($pdo, $notifId, $uTokens, $cleanEvent, $cleanTitle, $cleanBody, $link, $entityType, $entityId, $iconUrl, $imageUrl);
                 $queuedDevices += count($uTokens);
             }
         }
@@ -361,7 +367,7 @@ class NotificationEngine
 
         $stmt = $pdo->prepare(
             'SELECT n.id, n.user_id, n.role_target, n.event_type, n.title, n.body,
-                    n.entity_type, n.entity_id, n.deep_link, n.push_sent, n.created_at,
+                    n.entity_type, n.entity_id, n.deep_link, n.icon_url, n.image_url, n.push_sent, n.created_at,
                     CASE
                         WHEN n.user_id = ? THEN n.is_read
                         WHEN nr.id IS NOT NULL THEN 1
@@ -584,17 +590,21 @@ class NotificationEngine
         string $body,
         ?string $deepLink,
         ?string $entityType,
-        ?int $entityId
+        ?int $entityId,
+        ?string $iconUrl = null,
+        ?string $imageUrl = null
     ): void {
         if ($tokens === []) {
             return;
         }
         $dataJson = json_encode(array_filter([
-            'event_type' => $eventType,
+            'event_type'  => $eventType,
             'entity_type' => $entityType,
-            'entity_id' => $entityId !== null ? (string) $entityId : null,
-            'deep_link' => $deepLink,
-        ], static fn($v): bool => $v !== null), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            'entity_id'   => $entityId !== null ? (string) $entityId : null,
+            'deep_link'   => $deepLink,
+            'icon_url'    => $iconUrl,
+            'image_url'   => $imageUrl,
+        ], static fn($v): bool => $v !== null && $v !== ''), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
         $placeholders = [];
         $values = [];
@@ -800,6 +810,9 @@ class NotificationEngine
 
         $eventType = (string) ($strData['event_type'] ?? '');
         $isHighBell = in_array($eventType, ['campaign_published', 'campaign_access_approved'], true);
+        $bannerImg = trim((string) ($strData['image_url'] ?? ''));
+        $iconImg = trim((string) ($strData['icon_url'] ?? ''));
+        $pushImg = $bannerImg !== '' ? $bannerImg : ($iconImg !== '' ? $iconImg : null);
 
         if ($isHighBell) {
             // Data-only high-priority payload guarantees background/killed BroadcastReceiver wakeup for Uber-style overlay
@@ -814,18 +827,24 @@ class NotificationEngine
                 ],
             ];
         } else {
+            $notifBlock = ['title' => $title, 'body' => $body];
+            $androidNotif = [
+                'channel_id' => 'pulseflow_high_priority',
+                'sound' => 'default',
+                'notification_priority' => 'PRIORITY_HIGH',
+            ];
+            if ($pushImg !== null) {
+                $notifBlock['image'] = $pushImg;
+                $androidNotif['image'] = $pushImg;
+            }
             $payload = [
                 'message' => [
                     'token' => $deviceToken,
-                    'notification' => ['title' => $title, 'body' => $body],
+                    'notification' => $notifBlock,
                     'data' => $strData,
                     'android' => [
                         'priority' => 'HIGH',
-                        'notification' => [
-                            'channel_id' => 'pulseflow_high_priority',
-                            'sound' => 'default',
-                            'notification_priority' => 'PRIORITY_HIGH',
-                        ],
+                        'notification' => $androidNotif,
                     ],
                 ],
             ];
