@@ -21,6 +21,7 @@ if ($basePath === '.' || $basePath === '/') {
     <meta name="pf-base" content="<?= Security::e($basePath) ?>">
     <meta name="pf-has-session" content="<?= $hasSession ? '1' : '0' ?>">
     <title>Super Admin Portal • PulseFlow</title>
+    <link rel="icon" type="image/png" href="<?= Security::e($basePath) ?>/assets/img/logo-pulseflow.png">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/admin-lte@3.2/dist/css/adminlte.min.css" crossorigin="anonymous">
@@ -37,7 +38,7 @@ if ($basePath === '.' || $basePath === '/') {
             <div class="col-md-5 pf-auth-aside p-4 p-md-5 d-flex flex-column justify-content-between">
                 <div>
                     <div class="d-inline-flex align-items-center px-3 py-1 rounded-pill small mb-4" style="background:rgba(255,255,255,0.14);">
-                        <span class="pf-live-dot mr-2"></span><span>Control Plane</span>
+                        <img src="<?= Security::e($basePath) ?>/assets/img/logo-pulseflow.png" alt="PulseFlow" width="18" height="18" class="mr-2 rounded"><span>Control Plane</span>
                     </div>
                     <h2 class="h4 font-weight-bold text-white mb-2">PulseFlow Admin</h2>
                     <p class="small mb-0" style="color:rgba(255,255,255,0.78);">Orchestrate campaigns, manager permissions, live lead queues, and wallet payouts from one unified console.</p>
@@ -90,7 +91,7 @@ if ($basePath === '.' || $basePath === '/') {
 
     <aside class="main-sidebar sidebar-light-indigo elevation-1" id="adminSidebar">
         <a href="#overview" class="brand-link">
-            <span class="kpi-icon kpi-blue" style="width:30px;height:30px;font-size:0.85rem;"><i class="fas fa-layer-group"></i></span>
+            <img src="<?= Security::e($basePath) ?>/assets/img/logo-pulseflow.png" alt="PulseFlow" width="30" height="30" class="rounded">
             <span class="brand-text">PulseFlow</span>
             <span class="badge badge-status pf-pill-indigo ml-auto">Admin</span>
         </a>
@@ -180,8 +181,11 @@ if ($basePath === '.' || $basePath === '/') {
 
             <div class="pf-sidebar-footer">
                 <div class="d-flex align-items-center mb-2">
-                    <span class="pf-avatar mr-2">SA</span>
-                    <div class="small font-weight-bold text-truncate flex-fill" id="adminUserName">-</div>
+                    <img src="<?= Security::e($basePath) ?>/assets/img/avatar-admin.png" alt="Super Admin" width="34" height="34" class="rounded-circle border mr-2" style="object-fit:cover;background:#eef2ff;">
+                    <div class="min-width-0 flex-fill">
+                        <div class="small font-weight-bold text-truncate" id="adminUserName">-</div>
+                        <div class="text-muted" style="font-size:0.7rem;">Super Admin</div>
+                    </div>
                 </div>
                 <button id="adminLogoutBtn" class="btn btn-sm btn-outline-secondary btn-block"><i class="fas fa-sign-out-alt"></i><span>Sign Out</span></button>
             </div>
@@ -518,42 +522,145 @@ if ($basePath === '.' || $basePath === '/') {
                 <!-- TAB: NOTIFICATIONS -->
                 <section class="admin-tab d-none" id="tab-notifications">
                     <div class="row">
-                        <div class="col-lg-5 mb-3">
+                        <div class="col-lg-6 mb-3">
                             <div class="card card-outline card-primary h-100 mb-0">
-                                <div class="card-header"><h2 class="card-title">Broadcast Notification</h2></div>
+                                <div class="card-header d-flex align-items-center">
+                                    <img src="<?= Security::e($basePath) ?>/assets/img/icon-fcm-send.png" alt="FCM Push" width="22" height="22" class="mr-2">
+                                    <h2 class="card-title mb-0">Targeted &amp; Group FCM Notification</h2>
+                                </div>
                                 <div class="card-body">
                                     <form id="broadcastForm">
                                         <div class="form-group mb-2">
-                                            <label class="small font-weight-bold">Target Role</label>
-                                            <select class="custom-select custom-select-sm" id="broadcastRole">
-                                                <option value="field_agent">Field Agents</option>
-                                                <option value="backend_manager">Backend Managers</option>
+                                            <label class="small font-weight-bold">Audience Mode</label>
+                                            <select class="custom-select custom-select-sm" id="notifTargetMode">
+                                                <option value="users">Specific User(s) — Single or Multiple</option>
+                                                <option value="group">Saved Custom List</option>
+                                                <option value="campaign_segment">Campaign Activity Segment</option>
+                                                <option value="role">Role Group (All Agents / Managers)</option>
                                             </select>
                                         </div>
+
+                                        <!-- Mode: Specific / Multiple Users -->
+                                        <div id="notifPanelUsers" class="pf-inset-card p-2 mb-2">
+                                            <div class="d-flex justify-content-between align-items-center mb-2 gap-2">
+                                                <input type="search" class="form-control form-control-sm" id="notifUserSearch" placeholder="Search name, mobile, Agent ID...">
+                                                <button type="button" class="btn btn-xs btn-outline-primary flex-shrink-0" id="notifSelectAllUsersBtn">Select All</button>
+                                                <button type="button" class="btn btn-xs btn-outline-secondary flex-shrink-0" id="notifClearUsersBtn">Clear</button>
+                                            </div>
+                                            <div id="notifUsersChecklist" class="border rounded bg-white p-2" style="max-height:170px;overflow-y:auto;"></div>
+                                        </div>
+
+                                        <!-- Mode: Role Group -->
+                                        <div id="notifPanelRole" class="form-group mb-2 d-none">
+                                            <label class="small font-weight-bold">Target Role Group</label>
+                                            <select class="custom-select custom-select-sm" id="broadcastRole">
+                                                <option value="field_agent">All Active Field Agents</option>
+                                                <option value="backend_manager">All Active Backend Managers</option>
+                                                <option value="all">All Active Users (Agents + Managers)</option>
+                                            </select>
+                                        </div>
+
+                                        <!-- Mode: Saved Custom List -->
+                                        <div id="notifPanelGroup" class="form-group mb-2 d-none">
+                                            <label class="small font-weight-bold">Select Custom List</label>
+                                            <select class="custom-select custom-select-sm" id="notifGroupSelect">
+                                                <option value="">-- Choose a custom recipient list --</option>
+                                            </select>
+                                        </div>
+
+                                        <!-- Mode: Campaign Activity Segment -->
+                                        <div id="notifPanelCampaign" class="pf-inset-card p-2 mb-2 d-none">
+                                            <div class="form-group mb-2">
+                                                <label class="small font-weight-bold">Campaign</label>
+                                                <select class="custom-select custom-select-sm" id="notifCampSelect">
+                                                    <option value="">-- Select campaign --</option>
+                                                </select>
+                                            </div>
+                                            <div class="form-group mb-2">
+                                                <label class="small font-weight-bold">Audience Filter</label>
+                                                <select class="custom-select custom-select-sm" id="notifCampSegment">
+                                                    <option value="has_access">Agents with Approved Campaign Access</option>
+                                                    <option value="interested">Interested (Requested Access or Saved Draft)</option>
+                                                    <option value="submitted_leads">Submitted Leads on This Campaign</option>
+                                                    <option value="submitted_before">Submitted / Acted Before Selected Date</option>
+                                                    <option value="no_submission_yet">Has Access / Interested, No Live Lead Yet</option>
+                                                    <option value="approved_leads">Has Approved Leads on This Campaign</option>
+                                                </select>
+                                            </div>
+                                            <div class="form-group mb-0 d-none" id="notifBeforeDateWrap">
+                                                <label class="small font-weight-bold">Submitted / Clicked Before Date</label>
+                                                <input type="datetime-local" class="form-control form-control-sm" id="notifBeforeDate">
+                                            </div>
+                                        </div>
+
+                                        <!-- Audience Preview & Save List -->
+                                        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                                            <div class="d-flex gap-2">
+                                                <button type="button" class="btn btn-xs btn-outline-info" id="btnPreviewNotifTargets"><i class="fas fa-users mr-1"></i>Preview Audience</button>
+                                                <button type="button" class="btn btn-xs btn-outline-primary" id="btnSaveCustomListFromTargets"><i class="fas fa-bookmark mr-1"></i>Save as Custom List</button>
+                                            </div>
+                                            <span class="badge badge-light border" id="notifPreviewCountBadge">Not previewed</span>
+                                        </div>
+                                        <div id="notifPreviewResult" class="d-none pf-inset-card p-2 mb-2 small" style="max-height:110px;overflow-y:auto;"></div>
+
                                         <div class="form-group mb-2">
-                                            <label class="small font-weight-bold">Title</label>
-                                            <input class="form-control form-control-sm" id="broadcastTitle" required>
+                                            <label class="small font-weight-bold">Notification Title *</label>
+                                            <input class="form-control form-control-sm" id="broadcastTitle" placeholder="e.g. Urgent Update / Bonus Live" required>
                                         </div>
-                                        <div class="form-group mb-3">
-                                            <label class="small font-weight-bold">Message</label>
-                                            <textarea class="form-control form-control-sm" id="broadcastBody" rows="3" required></textarea>
+                                        <div class="form-group mb-2">
+                                            <label class="small font-weight-bold">Message *</label>
+                                            <textarea class="form-control form-control-sm" id="broadcastBody" rows="3" placeholder="Write notification message for selected users..." required></textarea>
                                         </div>
-                                        <button class="btn btn-gradient-primary btn-sm btn-block" type="submit">Send Notification</button>
+                                        <div class="row mb-2">
+                                            <div class="col-6">
+                                                <label class="small font-weight-bold">Alert Style</label>
+                                                <select class="custom-select custom-select-sm" id="notifAlertStyle">
+                                                    <option value="standard">Standard Push &amp; Inbox</option>
+                                                    <option value="high_bell">Urgent Live Alert + Loud Bell</option>
+                                                </select>
+                                            </div>
+                                            <div class="col-6">
+                                                <label class="small font-weight-bold">Open Screen (Deep Link)</label>
+                                                <select class="custom-select custom-select-sm" id="notifDeepLink">
+                                                    <option value="pulseflow://notifications">Notification Center</option>
+                                                    <option value="pulseflow://queue">Live Queue</option>
+                                                    <option value="pulseflow://wallet">Wallet &amp; Payouts</option>
+                                                    <option value="campaign">Selected Campaign Form</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                        <div class="custom-control custom-switch mb-3">
+                                            <input type="checkbox" class="custom-control-input" id="notifDispatchNow" checked>
+                                            <label class="custom-control-label small font-weight-bold" for="notifDispatchNow">Send FCM push immediately now</label>
+                                        </div>
+                                        <button class="btn btn-gradient-primary btn-sm btn-block" type="submit" id="sendNotifBtn"><i class="fas fa-paper-plane mr-1"></i>Send Notification</button>
                                     </form>
                                 </div>
                             </div>
                         </div>
-                        <div class="col-lg-7 mb-3">
-                            <div class="card card-outline card-info h-100 mb-0">
+                        <div class="col-lg-6 mb-3 vstack gap-3">
+                            <div class="card card-outline card-success mb-0">
+                                <div class="card-header d-flex align-items-center justify-content-between">
+                                    <div class="d-flex align-items-center">
+                                        <img src="<?= Security::e($basePath) ?>/assets/img/avatar-agent.png" alt="Groups" width="20" height="20" class="mr-2 rounded-circle">
+                                        <h2 class="card-title mb-0">Custom Recipient Lists</h2>
+                                    </div>
+                                    <button type="button" class="btn btn-xs btn-outline-primary" id="btnNewCustomGroup"><i class="fas fa-plus mr-1"></i>New List from Selection</button>
+                                </div>
+                                <div class="card-body p-0">
+                                    <ul class="list-group list-group-flush small" id="customGroupsList" style="max-height:210px;overflow-y:auto;"></ul>
+                                </div>
+                            </div>
+                            <div class="card card-outline card-info flex-fill mb-0">
                                 <div class="card-header">
-                                    <h2 class="card-title">Recent Notifications</h2>
+                                    <h2 class="card-title d-flex align-items-center"><img src="<?= Security::e($basePath) ?>/assets/img/icon-fcm-push.png" alt="Notifications" width="20" height="20" class="mr-2">Recent Notifications</h2>
                                     <div class="card-tools">
                                         <button class="btn btn-sm btn-outline-primary" id="processOutboxBtn"><i class="fas fa-paper-plane"></i><span>Process FCM Outbox</span></button>
                                         <button class="btn btn-sm btn-outline-secondary" id="markNotifsReadBtn">Mark All Read</button>
                                     </div>
                                 </div>
                                 <div class="card-body p-0">
-                                    <ul class="list-group list-group-flush small" id="notificationsList"></ul>
+                                    <ul class="list-group list-group-flush small" id="notificationsList" style="max-height:360px;overflow-y:auto;"></ul>
                                 </div>
                             </div>
                         </div>
@@ -949,21 +1056,27 @@ if ($basePath === '.' || $basePath === '/') {
                             </div>
                             <div class="card card-outline card-warning">
                                 <div class="card-header">
-                                    <h2 class="card-title">Firebase FCM HTTP v1</h2>
+                                    <h2 class="card-title d-flex align-items-center"><img src="<?= Security::e($basePath) ?>/assets/img/icon-fcm-send.png" alt="FCM" width="20" height="20" class="mr-2">Firebase FCM HTTP v1</h2>
                                     <div class="card-tools"><span id="fcmStatusBadge" class="badge badge-secondary">Not Configured</span></div>
                                 </div>
                                 <div class="card-body">
-                                    <div class="small text-muted mb-2 mono text-truncate" id="fcmMetaLine">-</div>
+                                    <div class="small text-muted mb-1 mono text-truncate" id="fcmMetaLine">-</div>
+                                    <div class="small text-success font-weight-bold mb-2" id="fcmActiveUsersLine">Active FCM Users: -</div>
                                     <form id="fcmForm">
                                         <div class="form-group mb-2">
                                             <label class="small font-weight-bold">Service Account JSON</label>
                                             <textarea class="form-control form-control-sm mono" id="fcmJsonInput" rows="4" placeholder='Paste full Firebase service-account JSON ({ "type": "service_account", ... })'></textarea>
                                         </div>
-                                        <div class="d-flex gap-2">
+                                        <div class="d-flex gap-2 mb-2">
                                             <button class="btn btn-gradient-primary btn-sm flex-fill" type="submit">Save Firebase Key</button>
                                             <button class="btn btn-outline-danger btn-sm" type="button" id="clearFcmBtn">Clear</button>
                                         </div>
                                     </form>
+                                    <div class="pt-2 border-top d-flex flex-wrap gap-2">
+                                        <button type="button" class="btn btn-xs btn-outline-primary flex-fill btn-jump-notif" data-mode="users"><i class="fas fa-user mr-1"></i>Send to User(s)</button>
+                                        <button type="button" class="btn btn-xs btn-outline-info flex-fill btn-jump-notif" data-mode="campaign_segment"><i class="fas fa-bullhorn mr-1"></i>Send by Campaign</button>
+                                        <button type="button" class="btn btn-xs btn-outline-success flex-fill btn-jump-notif" data-mode="group"><i class="fas fa-users mr-1"></i>Custom Lists</button>
+                                    </div>
                                 </div>
                             </div>
                         </div>

@@ -20,6 +20,7 @@ if ($basePath === '.' || $basePath === '/') {
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>PulseFlow • Campaign Operations Platform</title>
+    <link rel="icon" type="image/png" href="<?= Security::e($basePath) ?>/assets/img/logo-pulseflow.png">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/admin-lte@3.2/dist/css/adminlte.min.css" crossorigin="anonymous">
@@ -28,6 +29,9 @@ if ($basePath === '.' || $basePath === '/') {
 <body class="saas-bg d-flex align-items-center py-5" style="min-height:100vh;">
 <div class="container" style="max-width: 1020px;">
     <div class="text-center mb-5">
+        <div class="mb-3">
+            <img src="<?= Security::e($basePath) ?>/assets/img/logo-pulseflow.png" alt="PulseFlow Logo" width="52" height="52" class="rounded mb-2">
+        </div>
         <div class="pf-live-pill mb-3">
             <span class="pf-live-dot"></span>
             <span>PulseFlow Operations Suite</span>
@@ -53,7 +57,7 @@ if ($basePath === '.' || $basePath === '/') {
                 <div class="card-body d-flex flex-column justify-content-between p-4">
                     <div>
                         <div class="d-flex justify-content-between align-items-center mb-3">
-                            <div class="kpi-icon kpi-blue"><i class="fas fa-shield-alt"></i></div>
+                            <img src="<?= Security::e($basePath) ?>/assets/img/icon-admin-portal.png" alt="Super Admin" width="42" height="42">
                             <span class="badge badge-status pf-pill-indigo">Web Console</span>
                         </div>
                         <h2 class="h5 font-weight-bold mb-3">Super Admin Portal</h2>
@@ -75,7 +79,7 @@ if ($basePath === '.' || $basePath === '/') {
                 <div class="card-body d-flex flex-column justify-content-between p-4">
                     <div>
                         <div class="d-flex justify-content-between align-items-center mb-3">
-                            <div class="kpi-icon kpi-violet"><i class="fas fa-inbox"></i></div>
+                            <img src="<?= Security::e($basePath) ?>/assets/img/icon-manager-portal.png" alt="Backend Manager" width="42" height="42">
                             <span class="badge badge-status pf-pill-sky">Live Queue</span>
                         </div>
                         <h2 class="h5 font-weight-bold mb-3">Backend Manager Portal</h2>
@@ -97,7 +101,7 @@ if ($basePath === '.' || $basePath === '/') {
                 <div class="card-body d-flex flex-column justify-content-between p-4">
                     <div>
                         <div class="d-flex justify-content-between align-items-center mb-3">
-                            <div class="kpi-icon kpi-emerald"><i class="fas fa-mobile-alt"></i></div>
+                            <img src="<?= Security::e($basePath) ?>/assets/img/icon-android-app.png" alt="Field Agent Android App" width="42" height="42">
                             <span class="badge badge-status pf-pill-green">Android App</span>
                         </div>
                         <h2 class="h5 font-weight-bold mb-3">Field Agent App</h2>

@@ -231,7 +231,21 @@ function runDatabaseMigrations(PDO $pdo): array
         $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['007_production_hardening']);
     }
 
-    return ['executed_statements' => $totalExecuted, 'version' => '007_production_hardening'];
+    // Migration 008: Custom Notification Groups for Segmented FCM Messaging
+    $check008 = $pdo->prepare('SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1');
+    $check008->execute(['008_notification_groups']);
+    if ($check008->fetchColumn() === false) {
+        $m8File = __DIR__ . '/migrations/008_notification_groups.sql';
+        if (is_file($m8File)) {
+            $m8Sql = file_get_contents($m8File);
+            if ($m8Sql !== false) {
+                $totalExecuted += executeSqlStatements($pdo, $m8Sql);
+            }
+        }
+        $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['008_notification_groups']);
+    }
+
+    return ['executed_statements' => $totalExecuted, 'version' => '008_notification_groups'];
 }
 
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {

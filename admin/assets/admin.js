@@ -41,6 +41,8 @@ $(function () {
     const mgrDetailModal = makeModal('#managerDetailModal');
     const rbacModal = makeModal('#rbacPermModal');
     let cachedRoles = [];
+    let cachedNotifGroups = [];
+    let selectedNotifUserIds = new Set();
 
     function checkAuth(forceFetch = false) {
         if (!forceFetch && $('meta[name="pf-has-session"]').attr('content') !== '1') {
@@ -256,7 +258,7 @@ $(function () {
 
             $('#reportManagersBody').html((res.manager_report || []).map(m => `
                 <tr>
-                    <td><div class="d-flex align-items-center gap-2">${PF.avatar(m.full_name)}<div><div class="font-weight-bold">${PF.esc(m.full_name)}</div><div class="mt-1">${PF.statusBadge(m.availability_status || 'offline')}</div></div></div></td>
+                    <td><div class="d-flex align-items-center gap-2">${PF.avatar(m.full_name, 'backend_manager')}<div><div class="font-weight-bold">${PF.esc(m.full_name)}</div><div class="mt-1">${PF.statusBadge(m.availability_status || 'offline')}</div></div></div></td>
                     <td>${m.today_completed || 0} / <strong>${m.daily_target || 10}</strong> <span class="badge badge-light border">${m.daily_progress_pct || 0}%</span></td>
                     <td>${m.month_completed || 0} / <strong>${m.monthly_target || 200}</strong> <span class="badge badge-light border">${m.monthly_progress_pct || 0}%</span></td>
                     <td><span class="text-success font-weight-bold">${m.approved_count || 0}</span> / <span class="text-muted">${m.on_hold_count || 0}</span> / <span class="text-danger">${m.rejected_count || 0}</span></td>
@@ -1259,7 +1261,7 @@ $(function () {
             } else {
                 $(targetSelector).html(list.map(u => `
                     <tr>
-                        <td><div class="d-flex align-items-center gap-2">${PF.avatar(u.full_name)}<span class="font-weight-bold">${PF.esc(u.full_name)}</span></div></td>
+                        <td><div class="d-flex align-items-center gap-2">${PF.avatar(u.full_name, 'backend_manager')}<span class="font-weight-bold">${PF.esc(u.full_name)}</span></div></td>
                         <td class="mono">${PF.esc(u.mobile)}</td>
                         <td>${PF.esc(u.email || '-')}</td>
                         <td><span class="badge badge-light border">${u.active_leads ?? 0} / ${u.max_active_leads ?? 5}</span></td>
@@ -1675,9 +1677,233 @@ $(function () {
     });
 
     // ------------------------------------------------------------------
-    // Notifications & Settings / RBAC
+    // Notifications, Custom Recipient Groups & Targeted FCM
     // ------------------------------------------------------------------
+    function syncNotifModePanels() {
+        const mode = $('#notifTargetMode').val() || 'users';
+        $('#notifPanelUsers').toggleClass('d-none', mode !== 'users');
+        $('#notifPanelRole').toggleClass('d-none', mode !== 'role');
+        $('#notifPanelGroup').toggleClass('d-none', mode !== 'group');
+        $('#notifPanelCampaign').toggleClass('d-none', mode !== 'campaign_segment');
+        const seg = $('#notifCampSegment').val() || '';
+        $('#notifBeforeDateWrap').toggleClass('d-none', mode !== 'campaign_segment' || seg !== 'submitted_before');
+    }
+
+    function renderNotifUsersChecklist() {
+        const q = ($('#notifUserSearch').val() || '').trim().toLowerCase();
+        const combined = [...cachedAgents, ...cachedManagers].filter(u => u.status === 'active');
+        const filtered = combined.filter(u =>
+            !q ||
+            (u.full_name || '').toLowerCase().includes(q) ||
+            (u.mobile || '').toLowerCase().includes(q) ||
+            (u.agent_code || '').toLowerCase().includes(q) ||
+            (u.role_slug || '').toLowerCase().includes(q)
+        );
+        $('#notifUsersChecklist').html(filtered.map(u => {
+            const uid = Number(u.id);
+            const checked = selectedNotifUserIds.has(uid) ? 'checked' : '';
+            const roleLbl = u.role_slug === 'backend_manager' ? 'Manager' : (u.agent_code || 'Agent');
+            return `
+                <label class="d-flex align-items-center justify-content-between py-1 px-2 border-bottom mb-0" style="cursor:pointer;">
+                    <div class="d-flex align-items-center min-width-0 mr-2">
+                        <input type="checkbox" class="mr-2 notif-user-chk" value="${uid}" ${checked}>
+                        <div class="min-width-0">
+                            <div class="small font-weight-bold text-truncate">${PF.esc(u.full_name)}</div>
+                            <div class="text-muted mono" style="font-size:0.72rem;">${PF.esc(u.mobile || '')}</div>
+                        </div>
+                    </div>
+                    <span class="badge badge-light border flex-shrink-0">${PF.esc(roleLbl)}</span>
+                </label>`;
+        }).join('') || '<div class="text-center text-muted small py-3">No matching active users.</div>');
+    }
+
+    function renderNotifCampaignDropdown() {
+        const cur = $('#notifCampSelect').val();
+        const opts = '<option value="">-- Select campaign --</option>' + (cachedCampaigns || []).map(c =>
+            `<option value="${c.id}">${PF.esc(c.title)} (${PF.esc(c.status)})</option>`
+        ).join('');
+        $('#notifCampSelect').html(opts);
+        if (cur) $('#notifCampSelect').val(cur);
+    }
+
+    function renderCustomGroups() {
+        const selCur = $('#notifGroupSelect').val();
+        $('#notifGroupSelect').html(
+            '<option value="">-- Choose a custom recipient list --</option>' +
+            (cachedNotifGroups || []).map(g => `<option value="${g.id}">${PF.esc(g.name)} (${g.member_count} users)</option>`).join('')
+        );
+        if (selCur) $('#notifGroupSelect').val(selCur);
+
+        $('#customGroupsList').html((cachedNotifGroups || []).map(g => `
+            <li class="list-group-item d-flex justify-content-between align-items-center py-2">
+                <div class="min-width-0 mr-2">
+                    <div class="font-weight-bold text-truncate">${PF.esc(g.name)}</div>
+                    <div class="text-muted" style="font-size:0.74rem;">${g.member_count} member(s)${g.description ? ' &bull; ' + PF.esc(g.description) : ''}</div>
+                </div>
+                <div class="pf-actions flex-shrink-0">
+                    <button type="button" class="btn btn-xs btn-outline-primary btn-use-group" data-id="${g.id}">Select</button>
+                    <button type="button" class="btn btn-xs btn-outline-danger btn-del-group" data-id="${g.id}">Delete</button>
+                </div>
+            </li>`).join('') || '<li class="list-group-item text-center text-muted py-3">No custom lists saved yet. Select users or a campaign segment and click "Save as Custom List".</li>');
+    }
+
+    function buildTargetPayload() {
+        const mode = $('#notifTargetMode').val() || 'users';
+        const payload = { mode };
+        if (mode === 'users') {
+            payload.user_ids = Array.from(selectedNotifUserIds);
+        } else if (mode === 'role') {
+            payload.role_target = $('#broadcastRole').val();
+        } else if (mode === 'group') {
+            payload.group_id = Number($('#notifGroupSelect').val() || 0);
+        } else if (mode === 'campaign_segment') {
+            payload.campaign_id = Number($('#notifCampSelect').val() || 0);
+            payload.segment = $('#notifCampSegment').val() || 'has_access';
+            payload.before_date = $('#notifBeforeDate').val() || '';
+        }
+        return payload;
+    }
+
+    $('#notifTargetMode, #notifCampSegment').on('change', function () {
+        syncNotifModePanels();
+        $('#notifPreviewResult').addClass('d-none').empty();
+        $('#notifPreviewCountBadge').text('Not previewed');
+    });
+    $('#notifUserSearch').on('input', renderNotifUsersChecklist);
+
+    $(document).on('change', '.notif-user-chk', function () {
+        const uid = Number($(this).val());
+        if ($(this).is(':checked')) selectedNotifUserIds.add(uid);
+        else selectedNotifUserIds.delete(uid);
+        $('#notifPreviewCountBadge').text(`${selectedNotifUserIds.size} selected`);
+    });
+
+    $('#notifSelectAllUsersBtn').on('click', function () {
+        $('#notifUsersChecklist .notif-user-chk').each(function () {
+            $(this).prop('checked', true);
+            selectedNotifUserIds.add(Number($(this).val()));
+        });
+        $('#notifPreviewCountBadge').text(`${selectedNotifUserIds.size} selected`);
+    });
+
+    $('#notifClearUsersBtn').on('click', function () {
+        selectedNotifUserIds.clear();
+        $('#notifUsersChecklist .notif-user-chk').prop('checked', false);
+        $('#notifPreviewCountBadge').text('0 selected');
+    });
+
+    $('#btnPreviewNotifTargets').on('click', function () {
+        const payload = buildTargetPayload();
+        PF.api('POST', 'notifications/preview-targets', payload)
+            .done(res => {
+                const cnt = Number(res.recipient_count || 0);
+                const devs = Number(res.fcm_devices || 0);
+                $('#notifPreviewCountBadge').text(`${cnt} user(s) • ${devs} FCM device(s)`);
+                const chips = (res.users || []).map(u => `
+                    <span class="badge badge-light border mr-1 mb-1">
+                        ${PF.esc(u.full_name)} ${u.fcm_ready ? '<i class="fas fa-bell text-success ml-1" title="FCM active"></i>' : '<i class="fas fa-bell-slash text-muted ml-1" title="No FCM token"></i>'}
+                    </span>`).join('');
+                $('#notifPreviewResult').removeClass('d-none').html(
+                    cnt > 0
+                        ? `<div class="mb-1 font-weight-bold text-primary">${cnt} matched recipient(s) (${devs} push-ready):</div><div>${chips}${cnt > 100 ? '<span class="text-muted small ml-1">...</span>' : ''}</div>`
+                        : '<span class="text-warning font-weight-bold">No active users matched this criteria.</span>'
+                );
+            })
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Unable to preview audience.', 'error'));
+    });
+
+    function saveCurrentTargetsAsGroup() {
+        const payload = buildTargetPayload();
+        PF.api('POST', 'notifications/preview-targets', payload).done(res => {
+            const ids = (res.users || []).map(u => u.id);
+            if (!ids.length) {
+                PF.toast('Select or match at least one active user first.', 'warning');
+                return;
+            }
+            PF.confirmDialog({
+                title: 'Save Custom Recipient List',
+                message: `Save ${res.recipient_count} matched user(s) into a reusable custom list:`,
+                showInput: true,
+                requireInput: true,
+                inputLabel: 'Custom List Name',
+                placeholder: 'e.g. Priority KYC Agents / Campaign Leads Team',
+                confirmText: 'Save List'
+            }).done(name => {
+                PF.api('POST', 'notification-groups', { name, member_user_ids: ids })
+                    .done(gRes => {
+                        PF.toast(`Custom list "${name}" saved.`);
+                        loadCustomGroups();
+                        if (gRes.group && gRes.group.id) {
+                            $('#notifTargetMode').val('group');
+                            syncNotifModePanels();
+                            setTimeout(() => $('#notifGroupSelect').val(String(gRes.group.id)), 250);
+                        }
+                    })
+                    .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to save list.', 'error'));
+            });
+        });
+    }
+
+    $('#btnSaveCustomListFromTargets, #btnNewCustomGroup').on('click', saveCurrentTargetsAsGroup);
+
+    $(document).on('click', '.btn-use-group', function () {
+        const gid = String($(this).data('id'));
+        $('#notifTargetMode').val('group');
+        syncNotifModePanels();
+        $('#notifGroupSelect').val(gid);
+        $('#btnPreviewNotifTargets').trigger('click');
+    });
+
+    $(document).on('click', '.btn-del-group', function () {
+        const gid = $(this).data('id');
+        PF.confirmDialog({
+            title: 'Delete Custom List',
+            message: 'Remove this custom recipient list?',
+            tone: 'danger',
+            confirmText: 'Delete'
+        }).done(() => {
+            PF.api('DELETE', 'notification-groups/' + gid, {})
+                .done(() => { PF.toast('Custom list removed.'); loadCustomGroups(); })
+                .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to delete list.', 'error'));
+        });
+    });
+
+    $(document).on('click', '.btn-jump-notif', function () {
+        const mode = $(this).data('mode') || 'users';
+        switchTab('notifications');
+        $('#notifTargetMode').val(mode);
+        syncNotifModePanels();
+    });
+
+    function loadCustomGroups() {
+        PF.api('GET', 'notification-groups').done(res => {
+            cachedNotifGroups = res.groups || [];
+            renderCustomGroups();
+        });
+    }
+
     function loadNotifications() {
+        syncNotifModePanels();
+        if (!cachedAgents.length && !cachedManagers.length) {
+            PF.api('GET', 'users', { limit: 500 }).done(res => {
+                const all = res.users || [];
+                cachedAgents = all.filter(u => u.role_slug === 'field_agent');
+                cachedManagers = all.filter(u => u.role_slug === 'backend_manager');
+                renderNotifUsersChecklist();
+            });
+        } else {
+            renderNotifUsersChecklist();
+        }
+        if (!cachedCampaigns.length) {
+            PF.api('GET', 'campaigns').done(res => {
+                cachedCampaigns = res.campaigns || [];
+                renderNotifCampaignDropdown();
+            });
+        } else {
+            renderNotifCampaignDropdown();
+        }
+        loadCustomGroups();
+
         PF.api('GET', 'notifications').done(res => {
             $('#notificationsList').html((res.notifications || []).map(n => `
                 <li class="list-group-item d-flex justify-content-between align-items-start ${n.is_read ? '' : 'bg-light'}">
@@ -1689,15 +1915,24 @@ $(function () {
 
     $('#broadcastForm').on('submit', function (e) {
         e.preventDefault();
-        PF.api('POST', 'notifications/broadcast', {
-            role_target: $('#broadcastRole').val(),
-            title: $('#broadcastTitle').val().trim(),
-            body: $('#broadcastBody').val().trim()
-        }).done(() => {
-            $('#broadcastForm')[0].reset();
-            PF.toast('Notification sent.');
+        const payload = buildTargetPayload();
+        const linkSel = $('#notifDeepLink').val();
+        const campId = payload.mode === 'campaign_segment' ? payload.campaign_id : ($('#notifCampSelect').val() ? Number($('#notifCampSelect').val()) : null);
+        payload.title = $('#broadcastTitle').val().trim();
+        payload.body = $('#broadcastBody').val().trim();
+        payload.alert_style = $('#notifAlertStyle').val() || 'standard';
+        payload.campaign_id = campId || null;
+        payload.deep_link = linkSel === 'campaign'
+            ? (campId ? `pulseflow://campaign/${campId}/form` : 'pulseflow://notifications')
+            : linkSel;
+        payload.dispatch_now = $('#notifDispatchNow').is(':checked');
+
+        PF.api('POST', 'notifications/send-targeted', payload).done(res => {
+            $('#broadcastTitle').val('');
+            $('#broadcastBody').val('');
+            PF.toast(res.message || `Notification sent to ${res.notified_users || 0} user(s).`);
             loadNotifications();
-        });
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to dispatch notification.', 'error'));
     });
 
     $('#markNotifsReadBtn').on('click', () => {
@@ -1714,6 +1949,9 @@ $(function () {
         } else {
             $('#fcmStatusBadge').attr('class', 'badge badge-secondary').text('Not Configured');
             $('#fcmMetaLine').text('Paste Firebase Admin SDK service-account JSON below.');
+        }
+        if (fcm && typeof fcm.active_users !== 'undefined') {
+            $('#fcmActiveUsersLine').text(`Active FCM Registered Users: ${fcm.active_users}`);
         }
     }
 

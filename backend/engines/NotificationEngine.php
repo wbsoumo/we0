@@ -84,6 +84,273 @@ class NotificationEngine
         }
     }
 
+    public static function notifyUsers(
+        array $userIds,
+        string $eventType,
+        string $title,
+        string $body,
+        ?string $entityType = null,
+        ?int $entityId = null,
+        ?string $deepLink = null
+    ): array {
+        $cleanIds = array_values(array_unique(array_filter(array_map('intval', $userIds), static fn(int $v): bool => $v > 0)));
+        if ($cleanIds === []) {
+            return ['notified_users' => 0, 'queued_devices' => 0];
+        }
+
+        $pdo = Database::pdo();
+        $link = $deepLink ?? self::deriveDeepLink($entityType, $entityId);
+        $cleanEvent = mb_substr($eventType, 0, 60, 'UTF-8');
+        $cleanTitle = mb_substr($title, 0, 160, 'UTF-8');
+        $cleanBody = mb_substr($body, 0, 500, 'UTF-8');
+
+        $ph = implode(',', array_fill(0, count($cleanIds), '?'));
+        $uStmt = $pdo->prepare("SELECT id FROM users WHERE id IN ({$ph}) AND status = 'active'");
+        $uStmt->execute($cleanIds);
+        $activeIds = array_map('intval', $uStmt->fetchAll(PDO::FETCH_COLUMN));
+        if ($activeIds === []) {
+            return ['notified_users' => 0, 'queued_devices' => 0];
+        }
+
+        $ins = $pdo->prepare(
+            'INSERT INTO notifications (user_id, role_target, event_type, title, body, entity_type, entity_id, deep_link)
+             VALUES (?, NULL, ?, ?, ?, ?, ?, ?)'
+        );
+
+        $tokensByUser = [];
+        foreach (self::getActiveTokensForUsers($pdo, $activeIds) as $tok) {
+            $tokensByUser[(int) $tok['user_id']][] = $tok;
+        }
+
+        $queuedDevices = 0;
+        foreach ($activeIds as $uid) {
+            $ins->execute([$uid, $cleanEvent, $cleanTitle, $cleanBody, $entityType, $entityId, $link]);
+            $notifId = (int) $pdo->lastInsertId();
+            $uTokens = $tokensByUser[$uid] ?? [];
+            if ($uTokens !== []) {
+                self::enqueueOutbox($pdo, $notifId, $uTokens, $cleanEvent, $cleanTitle, $cleanBody, $link, $entityType, $entityId);
+                $queuedDevices += count($uTokens);
+            }
+        }
+
+        if ($queuedDevices > 0) {
+            self::schedulePostResponseFlush();
+        }
+
+        return ['notified_users' => count($activeIds), 'queued_devices' => $queuedDevices];
+    }
+
+    public static function resolveTargetUsers(array $criteria): array
+    {
+        $pdo = Database::pdo();
+        $mode = trim((string) ($criteria['mode'] ?? 'users'));
+        $targetIds = [];
+
+        if ($mode === 'users') {
+            $raw = is_array($criteria['user_ids'] ?? null) ? $criteria['user_ids'] : [];
+            $targetIds = array_values(array_unique(array_filter(array_map('intval', $raw), static fn(int $v): bool => $v > 0)));
+        } elseif ($mode === 'role') {
+            $role = trim((string) ($criteria['role_target'] ?? 'field_agent'));
+            if ($role === 'all') {
+                $targetIds = array_map('intval', $pdo->query(
+                    'SELECT id FROM users WHERE status = "active"'
+                )->fetchAll(PDO::FETCH_COLUMN));
+            } else {
+                $stmt = $pdo->prepare(
+                    'SELECT u.id FROM users u INNER JOIN roles r ON r.id = u.role_id WHERE r.slug = ? AND u.status = "active"'
+                );
+                $stmt->execute([$role]);
+                $targetIds = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+            }
+        } elseif ($mode === 'group') {
+            $groupId = (int) ($criteria['group_id'] ?? 0);
+            if ($groupId > 0) {
+                $gStmt = $pdo->prepare('SELECT member_user_ids_json FROM notification_groups WHERE id = ? LIMIT 1');
+                $gStmt->execute([$groupId]);
+                $json = $gStmt->fetchColumn();
+                if ($json !== false) {
+                    $decoded = json_decode((string) $json, true);
+                    if (is_array($decoded)) {
+                        $targetIds = array_map('intval', $decoded);
+                    }
+                }
+            }
+            $extra = is_array($criteria['user_ids'] ?? null) ? array_map('intval', $criteria['user_ids']) : [];
+            $targetIds = array_values(array_unique(array_filter(array_merge($targetIds, $extra), static fn(int $v): bool => $v > 0)));
+        } elseif ($mode === 'campaign_segment') {
+            $campaignId = (int) ($criteria['campaign_id'] ?? 0);
+            $segment = trim((string) ($criteria['segment'] ?? 'has_access'));
+            $beforeRaw = trim((string) ($criteria['before_date'] ?? ''));
+            $beforeDt = null;
+            if ($beforeRaw !== '') {
+                $ts = strtotime($beforeRaw);
+                if ($ts !== false) {
+                    $beforeDt = date('Y-m-d H:i:s', strlen($beforeRaw) <= 10 ? strtotime(date('Y-m-d 23:59:59', $ts)) : $ts);
+                }
+            }
+
+            if ($campaignId > 0) {
+                $cStmt = $pdo->prepare('SELECT id, visibility, allow_direct_public FROM campaigns WHERE id = ? LIMIT 1');
+                $cStmt->execute([$campaignId]);
+                $camp = $cStmt->fetch();
+
+                if ($camp) {
+                    if ($segment === 'has_access') {
+                        if (($camp['visibility'] ?? 'public') === 'public' && !empty($camp['allow_direct_public'])) {
+                            $targetIds = array_map('intval', $pdo->query(
+                                'SELECT u.id FROM users u INNER JOIN roles r ON r.id = u.role_id WHERE r.slug = "field_agent" AND u.status = "active"'
+                            )->fetchAll(PDO::FETCH_COLUMN));
+                        } else {
+                            $st = $pdo->prepare('SELECT agent_id FROM campaign_agent_access WHERE campaign_id = ? AND status = "approved"');
+                            $st->execute([$campaignId]);
+                            $targetIds = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
+                        }
+                    } elseif ($segment === 'interested') {
+                        $st = $pdo->prepare(
+                            'SELECT agent_id FROM campaign_agent_access WHERE campaign_id = ? AND status IN ("pending", "approved")
+                             UNION
+                             SELECT agent_id FROM applications WHERE campaign_id = ? AND status = "Draft"'
+                        );
+                        $st->execute([$campaignId, $campaignId]);
+                        $targetIds = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
+                    } elseif ($segment === 'submitted_leads') {
+                        $st = $pdo->prepare('SELECT DISTINCT agent_id FROM applications WHERE campaign_id = ? AND status != "Draft"');
+                        $st->execute([$campaignId]);
+                        $targetIds = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
+                    } elseif ($segment === 'submitted_before') {
+                        $cutoff = $beforeDt ?? date('Y-m-d H:i:s');
+                        $st = $pdo->prepare(
+                            'SELECT DISTINCT agent_id FROM applications WHERE campaign_id = ? AND created_at <= ?
+                             UNION
+                             SELECT DISTINCT agent_id FROM campaign_agent_access WHERE campaign_id = ? AND created_at <= ?'
+                        );
+                        $st->execute([$campaignId, $cutoff, $campaignId, $cutoff]);
+                        $targetIds = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
+                    } elseif ($segment === 'no_submission_yet') {
+                        if (($camp['visibility'] ?? 'public') === 'public' && !empty($camp['allow_direct_public'])) {
+                            $st = $pdo->prepare(
+                                'SELECT u.id FROM users u
+                                 INNER JOIN roles r ON r.id = u.role_id AND r.slug = "field_agent"
+                                 WHERE u.status = "active"
+                                   AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.campaign_id = ? AND a.agent_id = u.id AND a.status != "Draft")'
+                            );
+                            $st->execute([$campaignId]);
+                        } else {
+                            $st = $pdo->prepare(
+                                'SELECT caa.agent_id FROM campaign_agent_access caa
+                                 WHERE caa.campaign_id = ? AND caa.status IN ("pending", "approved")
+                                   AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.campaign_id = ? AND a.agent_id = caa.agent_id AND a.status != "Draft")'
+                            );
+                            $st->execute([$campaignId, $campaignId]);
+                        }
+                        $targetIds = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
+                    } elseif ($segment === 'approved_leads') {
+                        $st = $pdo->prepare('SELECT DISTINCT agent_id FROM applications WHERE campaign_id = ? AND status = "Approved"');
+                        $st->execute([$campaignId]);
+                        $targetIds = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
+                    }
+                }
+            }
+        }
+
+        if ($targetIds === []) {
+            return ['users' => [], 'user_ids' => [], 'fcm_devices' => 0];
+        }
+
+        $targetIds = array_values(array_unique($targetIds));
+        $ph = implode(',', array_fill(0, count($targetIds), '?'));
+        $uStmt = $pdo->prepare(
+            "SELECT u.id, u.agent_code, u.full_name, u.mobile, u.email, r.slug AS role_slug,
+                    (SELECT COUNT(DISTINCT d.fcm_token) FROM user_devices d WHERE d.user_id = u.id AND d.is_active = 1 AND d.fcm_token != '') AS device_count,
+                    (u.fcm_token IS NOT NULL AND u.fcm_token != '') AS has_legacy_fcm
+             FROM users u
+             INNER JOIN roles r ON r.id = u.role_id
+             WHERE u.id IN ({$ph}) AND u.status = 'active'
+             ORDER BY u.full_name ASC"
+        );
+        $uStmt->execute($targetIds);
+        $users = $uStmt->fetchAll();
+
+        $totalDevices = 0;
+        $validIds = [];
+        foreach ($users as &$u) {
+            $u['id'] = (int) $u['id'];
+            $cnt = max((int) $u['device_count'], !empty($u['has_legacy_fcm']) ? 1 : 0);
+            $u['fcm_ready'] = $cnt > 0;
+            $u['fcm_devices'] = $cnt;
+            $totalDevices += $cnt;
+            $validIds[] = $u['id'];
+            unset($u['device_count'], $u['has_legacy_fcm']);
+        }
+
+        return [
+            'users'       => $users,
+            'user_ids'    => $validIds,
+            'fcm_devices' => $totalDevices,
+        ];
+    }
+
+    public static function listGroups(): array
+    {
+        $pdo = Database::pdo();
+        $rows = $pdo->query(
+            'SELECT ng.*, u.full_name AS creator_name
+             FROM notification_groups ng
+             LEFT JOIN users u ON u.id = ng.created_by
+             ORDER BY ng.id DESC'
+        )->fetchAll();
+        foreach ($rows as &$r) {
+            $r['id'] = (int) $r['id'];
+            $ids = json_decode((string) ($r['member_user_ids_json'] ?? '[]'), true) ?: [];
+            $r['member_user_ids'] = array_values(array_unique(array_map('intval', $ids)));
+            $r['member_count'] = count($r['member_user_ids']);
+            unset($r['member_user_ids_json']);
+        }
+        return $rows;
+    }
+
+    public static function saveGroup(array $input, int $actorId): array
+    {
+        $pdo = Database::pdo();
+        $id = (int) ($input['id'] ?? 0);
+        $name = Validator::cleanString((string) ($input['name'] ?? ''), 120);
+        $desc = Validator::cleanString((string) ($input['description'] ?? ''), 255);
+        $rawIds = is_array($input['member_user_ids'] ?? null) ? $input['member_user_ids'] : [];
+        $memberIds = array_values(array_unique(array_filter(array_map('intval', $rawIds), static fn(int $v): bool => $v > 0)));
+
+        if ($name === '') {
+            Response::error('Custom list name is required.', 422);
+        }
+        if ($memberIds === []) {
+            Response::error('Select at least one user for this custom list.', 422);
+        }
+
+        $json = json_encode($memberIds);
+        if ($id > 0) {
+            $pdo->prepare('UPDATE notification_groups SET name = ?, description = ?, member_user_ids_json = ? WHERE id = ?')
+                ->execute([$name, $desc !== '' ? $desc : null, $json, $id]);
+        } else {
+            $pdo->prepare('INSERT INTO notification_groups (name, description, member_user_ids_json, created_by) VALUES (?, ?, ?, ?)')
+                ->execute([$name, $desc !== '' ? $desc : null, $json, $actorId]);
+            $id = (int) $pdo->lastInsertId();
+        }
+        Security::auditLog($actorId, 'notification_group.saved', 'notification_group', $id, ['members' => count($memberIds)]);
+
+        $list = self::listGroups();
+        foreach ($list as $g) {
+            if ($g['id'] === $id) {
+                return $g;
+            }
+        }
+        return ['id' => $id, 'name' => $name, 'member_user_ids' => $memberIds, 'member_count' => count($memberIds)];
+    }
+
+    public static function deleteGroup(int $groupId, int $actorId): void
+    {
+        Database::pdo()->prepare('DELETE FROM notification_groups WHERE id = ?')->execute([$groupId]);
+        Security::auditLog($actorId, 'notification_group.deleted', 'notification_group', $groupId);
+    }
+
     public static function listForUser(array $user, int $limit = 50, int $offset = 0): array
     {
         $pdo = Database::pdo();

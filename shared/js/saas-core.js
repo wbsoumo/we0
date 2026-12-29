@@ -176,13 +176,15 @@ window.PulseFlow = (function ($) {
         return dfd.promise();
     }
 
-    function avatar(name) {
-        const clean = String(name || '?').trim();
-        const parts = clean.split(/\s+/).filter(Boolean);
-        const initials = parts.length >= 2
-            ? (parts[0][0] + parts[1][0]).toUpperCase()
-            : clean.slice(0, 2).toUpperCase();
-        return `<span class="pf-avatar">${esc(initials || '?')}</span>`;
+    function avatar(name, role) {
+        const clean = String(name || 'User').trim();
+        let imgName = 'avatar-agent.png';
+        if (role === 'super_admin' || role === 'admin') {
+            imgName = 'avatar-admin.png';
+        } else if (role === 'backend_manager' || role === 'manager') {
+            imgName = 'avatar-manager.png';
+        }
+        return `<img src="${esc(basePath)}/assets/img/${imgName}" alt="${esc(clean)}" width="30" height="30" class="rounded-circle border flex-shrink-0" style="object-fit:cover;background:#eef2ff;">`;
     }
 
     function statusBadge(status) {

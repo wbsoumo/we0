@@ -21,6 +21,7 @@ if ($basePath === '.' || $basePath === '/') {
     <meta name="pf-base" content="<?= Security::e($basePath) ?>">
     <meta name="pf-has-session" content="<?= $hasSession ? '1' : '0' ?>">
     <title>Backend Manager Portal • PulseFlow</title>
+    <link rel="icon" type="image/png" href="<?= Security::e($basePath) ?>/assets/img/logo-pulseflow.png">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/admin-lte@3.2/dist/css/adminlte.min.css" crossorigin="anonymous">
@@ -37,7 +38,7 @@ if ($basePath === '.' || $basePath === '/') {
             <div class="col-md-5 pf-auth-aside p-4 p-md-5 d-flex flex-column justify-content-between">
                 <div>
                     <div class="d-inline-flex align-items-center px-3 py-1 rounded-pill small mb-4" style="background:rgba(255,255,255,0.14);">
-                        <span class="pf-live-dot mr-2"></span><span>Processing Desk</span>
+                        <img src="<?= Security::e($basePath) ?>/assets/img/logo-pulseflow.png" alt="PulseFlow" width="18" height="18" class="mr-2 rounded"><span>Processing Desk</span>
                     </div>
                     <h2 class="h4 font-weight-bold text-white mb-2">PulseFlow Manager</h2>
                     <p class="small mb-0" style="color:rgba(255,255,255,0.78);">Claim live leads atomically, verify KYC documents, chat with field agents, and manage OTP approvals.</p>
@@ -100,7 +101,7 @@ if ($basePath === '.' || $basePath === '/') {
 
     <aside class="main-sidebar sidebar-light-indigo elevation-1" id="managerSidebar">
         <a href="#dashboard" class="brand-link">
-            <span class="kpi-icon kpi-violet" style="width:30px;height:30px;font-size:0.85rem;"><i class="fas fa-inbox"></i></span>
+            <img src="<?= Security::e($basePath) ?>/assets/img/logo-pulseflow.png" alt="PulseFlow" width="30" height="30" class="rounded">
             <span class="brand-text">PulseFlow</span>
             <span class="badge badge-status pf-pill-sky ml-auto">Manager</span>
         </a>
@@ -152,8 +153,11 @@ if ($basePath === '.' || $basePath === '/') {
 
             <div class="pf-sidebar-footer">
                 <div class="d-flex align-items-center mb-2">
-                    <span class="pf-avatar mr-2">BM</span>
-                    <div class="small font-weight-bold text-truncate flex-fill" id="managerUserName">-</div>
+                    <img src="<?= Security::e($basePath) ?>/assets/img/avatar-manager.png" alt="Backend Manager" width="34" height="34" class="rounded-circle border mr-2" style="object-fit:cover;background:#eef2ff;">
+                    <div class="min-width-0 flex-fill">
+                        <div class="small font-weight-bold text-truncate" id="managerUserName">-</div>
+                        <div class="text-muted" style="font-size:0.7rem;">Backend Manager</div>
+                    </div>
                 </div>
                 <button id="managerLogoutBtn" class="btn btn-sm btn-outline-secondary btn-block"><i class="fas fa-sign-out-alt"></i><span>Sign Out</span></button>
             </div>

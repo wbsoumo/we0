@@ -44,7 +44,7 @@ $rawSeg1 = $segments[1] ?? '';
 $idSeg = ($rawSeg1 !== '' && ctype_digit($rawSeg1) && (int) $rawSeg1 > 0) ? (int) $rawSeg1 : null;
 $subAction = $segments[2] ?? $rawSeg1;
 
-if ($rawSeg1 !== '' && $idSeg === null && in_array($resource, ['campaigns', 'managers', 'agents', 'roles', 'applications', 'documents', 'withdrawals'], true)) {
+if ($rawSeg1 !== '' && $idSeg === null && in_array($resource, ['campaigns', 'managers', 'agents', 'roles', 'applications', 'documents', 'withdrawals', 'notification-groups'], true)) {
     Response::error('Invalid resource ID.', 400);
 }
 
@@ -811,11 +811,86 @@ try {
             Security::auditLog((int) $admin['id'], 'notification.broadcast', 'role', null, ['role' => $targetRole]);
             Response::success([], 'Notification dispatched.');
         }
+        if ($method === 'POST' && ($segments[1] ?? '') === 'preview-targets') {
+            Security::requireAuth(['super_admin']);
+            $in = getRequestInput();
+            $resolved = NotificationEngine::resolveTargetUsers($in);
+            Response::success([
+                'recipient_count' => count($resolved['user_ids']),
+                'fcm_devices'     => $resolved['fcm_devices'],
+                'users'           => array_slice($resolved['users'], 0, 100),
+            ]);
+        }
+        if ($method === 'POST' && ($segments[1] ?? '') === 'send-targeted') {
+            $admin = Security::requireAuth(['super_admin']);
+            $in = getRequestInput();
+            $title = Validator::cleanString((string) ($in['title'] ?? ''), 160);
+            $body = Validator::cleanString((string) ($in['body'] ?? ''), 500);
+            if ($title === '' || $body === '') {
+                Response::error('Title and message are required.', 422);
+            }
+
+            $resolved = NotificationEngine::resolveTargetUsers($in);
+            if ($resolved['user_ids'] === []) {
+                Response::error('No active users matched this audience selection.', 422);
+            }
+
+            $eventType = ($in['alert_style'] ?? 'standard') === 'high_bell'
+                ? 'campaign_published'
+                : 'admin_broadcast';
+            $campId = !empty($in['campaign_id']) ? (int) $in['campaign_id'] : null;
+            $linkTarget = trim((string) ($in['deep_link'] ?? ''));
+            $deepLink = $linkTarget !== ''
+                ? $linkTarget
+                : ($campId ? ('pulseflow://campaign/' . $campId . '/form') : 'pulseflow://notifications');
+
+            $res = NotificationEngine::notifyUsers(
+                $resolved['user_ids'],
+                $eventType,
+                $title,
+                $body,
+                $campId ? 'campaign' : null,
+                $campId,
+                $deepLink
+            );
+            $outbox = !empty($in['dispatch_now']) ? NotificationEngine::processOutbox(100) : null;
+            Security::auditLog((int) $admin['id'], 'notification.targeted_send', 'notification', $campId, [
+                'mode'           => (string) ($in['mode'] ?? 'users'),
+                'segment'        => $in['segment'] ?? null,
+                'notified_users' => $res['notified_users'],
+                'queued_devices' => $res['queued_devices'],
+            ]);
+            Response::success([
+                'notified_users' => $res['notified_users'],
+                'queued_devices' => $res['queued_devices'],
+                'outbox'         => $outbox,
+            ], "Notification queued for {$res['notified_users']} user(s) ({$res['queued_devices']} FCM device(s)).");
+        }
         if ($method === 'POST' && ($segments[1] ?? '') === 'process-outbox') {
             Security::requireAuth(['super_admin']);
             $in = getRequestInput();
             $limit = max(1, min(200, (int) ($in['limit'] ?? 50)));
             Response::success(['outbox' => NotificationEngine::processOutbox($limit)], 'Outbox processed.');
+        }
+    }
+
+    if ($resource === 'notification-groups') {
+        $admin = Security::requireAuth(['super_admin']);
+        if ($method === 'GET' && $idSeg === null) {
+            Security::closeSessionIfOpen();
+            Response::success(['groups' => NotificationEngine::listGroups()]);
+        }
+        if ($method === 'POST') {
+            $in = getRequestInput();
+            if ($idSeg !== null) {
+                $in['id'] = $idSeg;
+            }
+            $group = NotificationEngine::saveGroup($in, (int) $admin['id']);
+            Response::success(['group' => $group], 'Custom recipient list saved.', !empty($in['id']) ? 200 : 201);
+        }
+        if ($method === 'DELETE' && $idSeg !== null) {
+            NotificationEngine::deleteGroup($idSeg, (int) $admin['id']);
+            Response::success([], 'Custom recipient list deleted.');
         }
     }
 
@@ -834,12 +909,14 @@ try {
                 }
             }
             $fcmSa = NotificationEngine::getFcmServiceAccount();
+            $activeDevices = (int) $pdo->query('SELECT COUNT(DISTINCT user_id) FROM user_devices WHERE is_active = 1 AND fcm_token != ""')->fetchColumn();
             Response::success([
                 'settings' => $map,
                 'fcm'      => [
-                    'configured'   => $fcmSa !== null,
-                    'project_id'   => $fcmSa['project_id'] ?? null,
-                    'client_email' => $fcmSa['client_email'] ?? null,
+                    'configured'    => $fcmSa !== null,
+                    'project_id'    => $fcmSa['project_id'] ?? null,
+                    'client_email'  => $fcmSa['client_email'] ?? null,
+                    'active_users'  => $activeDevices,
                 ],
             ]);
         }
