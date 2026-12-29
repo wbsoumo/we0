@@ -226,7 +226,7 @@ body.saas-bg {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.45rem;
+    gap: 0.55rem;
 }
 
 .pf-inset-card {
@@ -292,7 +292,8 @@ body.saas-bg {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 0.35rem;
+    gap: 0.45rem;
+    padding: 0.42rem 0.85rem;
     border-radius: 7px;
     font-weight: 600;
     line-height: 1.25;
@@ -300,16 +301,32 @@ body.saas-bg {
     vertical-align: middle;
 }
 
+.btn-block {
+    display: flex !important;
+    width: 100%;
+    align-items: center;
+    justify-content: center;
+    gap: 0.48rem;
+}
+
+.btn i + span,
+.btn span + i,
+.btn img + span {
+    margin-left: 0.15rem;
+}
+
 .btn-sm {
     font-size: 0.8rem;
-    padding: 0.34rem 0.68rem;
+    padding: 0.38rem 0.78rem;
     border-radius: 6px;
+    gap: 0.38rem;
 }
 
 .btn-xs {
     font-size: 0.74rem;
-    padding: 0.22rem 0.5rem;
+    padding: 0.26rem 0.58rem;
     border-radius: 5px;
+    gap: 0.3rem;
 }
 
 .btn-gradient-primary {
@@ -340,7 +357,7 @@ body.saas-bg {
     display: inline-flex;
     align-items: center;
     justify-content: flex-end;
-    gap: 0.35rem;
+    gap: 0.45rem;
     flex-wrap: nowrap;
 }
 

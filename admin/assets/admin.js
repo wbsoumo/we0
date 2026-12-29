@@ -1236,7 +1236,7 @@ $(function () {
         $('#agentsTableBody').html(filtered.map(u => `
             <tr>
                 <td class="mono font-weight-bold text-primary">${PF.esc(u.agent_code || ('AG' + String(u.id).padStart(4, '0')))}</td>
-                <td><div class="d-flex align-items-center gap-2">${PF.avatar(u.full_name)}<span class="font-weight-bold">${PF.esc(u.full_name)}</span></div></td>
+                <td><div class="d-flex align-items-center gap-2">${PF.avatar(u.full_name, 'field_agent')}<span class="font-weight-bold">${PF.esc(u.full_name)}</span></div></td>
                 <td class="mono">${PF.esc(u.mobile)}</td>
                 <td>${PF.esc(u.email || '-')}</td>
                 <td>${u.submitted_apps}</td>
@@ -1245,6 +1245,14 @@ $(function () {
                     <div class="pf-actions">
                         <button class="btn btn-sm btn-outline-info btn-view-agent" data-id="${u.id}">Details</button>
                         <button class="btn btn-sm btn-outline-primary btn-edit-user" data-user='${PF.esc(JSON.stringify(u))}'>Edit</button>
+                        <div class="btn-group">
+                            <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">Status</button>
+                            <div class="dropdown-menu dropdown-menu-right">
+                                ${u.status !== 'active' ? `<button type="button" class="dropdown-item text-success font-weight-bold btn-ag-row-status" data-id="${u.id}" data-status="active"><i class="fas fa-check-circle mr-2"></i>Activate Account</button>` : ''}
+                                ${u.status !== 'inactive' ? `<button type="button" class="dropdown-item text-warning font-weight-bold btn-ag-row-status" data-id="${u.id}" data-status="inactive"><i class="fas fa-pause-circle mr-2"></i>Deactivate Account</button>` : ''}
+                                ${u.status !== 'suspended' ? `<button type="button" class="dropdown-item text-danger font-weight-bold btn-ag-row-status" data-id="${u.id}" data-status="suspended"><i class="fas fa-ban mr-2"></i>Suspend Account</button>` : ''}
+                            </div>
+                        </div>
                     </div>
                 </td>
             </tr>`).join('') || '<tr><td colspan="7" class="text-center text-muted py-4">No agents found.</td></tr>');
@@ -1289,7 +1297,27 @@ $(function () {
 
         $('#admAgName').text(`${p.full_name || 'Agent'} (${p.agent_code || 'AG' + String(p.id || 0).padStart(4, '0')})`);
         $('#admAgMeta').text(`${p.mobile || '-'} • ${p.email || 'No email'} • Last Login: ${p.last_login_at || 'Never'}`);
-        $('#admAgStatusBadge').html(PF.statusBadge(p.status || 'active'));
+
+        const curStatus = String(p.status || 'active').toLowerCase();
+        const statusTextMap = {
+            active: { text: 'Account is Active', cls: 'pf-pill-green' },
+            inactive: { text: 'Account is Inactive', cls: 'pf-pill-amber' },
+            suspended: { text: 'Account is Suspended', cls: 'pf-pill-red' }
+        };
+        const stInfo = statusTextMap[curStatus] || statusTextMap.active;
+        $('#admAgStatusBadge').html(`<span class="badge badge-status ${stInfo.cls}">${PF.esc(stInfo.text)}</span>`);
+
+        const menuItems = [];
+        if (curStatus !== 'active') {
+            menuItems.push(`<button type="button" class="dropdown-item text-success font-weight-bold btn-ag-quick-status" data-status="active"><i class="fas fa-check-circle mr-2"></i>Activate Account</button>`);
+        }
+        if (curStatus !== 'inactive') {
+            menuItems.push(`<button type="button" class="dropdown-item text-warning font-weight-bold btn-ag-quick-status" data-status="inactive"><i class="fas fa-pause-circle mr-2"></i>Deactivate Account</button>`);
+        }
+        if (curStatus !== 'suspended') {
+            menuItems.push(`<button type="button" class="dropdown-item text-danger font-weight-bold btn-ag-quick-status" data-status="suspended"><i class="fas fa-ban mr-2"></i>Suspend Account</button>`);
+        }
+        $('#admAgStatusDropdownMenu').html(menuItems.join(''));
 
         const kpis = [
             ['Available Balance', PF.money(w.available_balance || 0), 'text-success'],
@@ -1382,15 +1410,15 @@ $(function () {
         userModal.show();
     });
 
-    $(document).on('click', '.btn-ag-quick-status', function () {
-        if (!activeAgentProfile) return;
-        const nextStatus = $(this).data('status');
-        const u = activeAgentProfile;
+    function updateAgentAccountStatus(u, nextStatus) {
+        const label = nextStatus === 'active'
+            ? 'Activate'
+            : (nextStatus === 'inactive' ? 'Deactivate' : 'Suspend');
         PF.confirmDialog({
-            title: 'Update Agent Status',
-            message: `Change ${u.full_name}'s account status to "${nextStatus}"?`,
+            title: `${label} Agent Account`,
+            message: `Set ${u.full_name}'s account status to "${nextStatus}"?`,
             tone: nextStatus === 'suspended' ? 'danger' : 'primary',
-            confirmText: `Set ${nextStatus}`
+            confirmText: `${label} Account`
         }).done(() => {
             PF.api('POST', 'users', {
                 id: Number(u.id),
@@ -1401,11 +1429,25 @@ $(function () {
                 email: u.email || '',
                 status: nextStatus
             }).done(() => {
-                PF.toast(`Agent status updated to ${nextStatus}.`);
-                loadAgentDetail(u.id);
+                PF.toast(`Account is now ${nextStatus}.`);
+                if (activeAgentDetailId === Number(u.id)) {
+                    loadAgentDetail(u.id);
+                }
                 loadUsers('field_agent', '#agentsTableBody');
             }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to update status.', 'error'));
         });
+    }
+
+    $(document).on('click', '.btn-ag-quick-status', function () {
+        if (!activeAgentProfile) return;
+        updateAgentAccountStatus(activeAgentProfile, $(this).data('status'));
+    });
+
+    $(document).on('click', '.btn-ag-row-status', function () {
+        const id = Number($(this).data('id'));
+        const nextStatus = $(this).data('status');
+        const u = (cachedAgents || []).find(a => Number(a.id) === id);
+        if (u) updateAgentAccountStatus(u, nextStatus);
     });
 
     $(document).on('click', '.btn-ag-offer-act', function () {

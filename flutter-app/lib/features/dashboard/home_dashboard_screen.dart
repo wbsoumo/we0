@@ -210,57 +210,33 @@ class HomeDashboardScreen extends StatelessWidget {
               ];
               final isWide = constraints.maxWidth >= 720;
               if (isWide) {
-                return Material(
-                  color: AppColors.surface,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    side: const BorderSide(color: AppColors.border),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Row(
-                    children: [
-                      for (var i = 0; i < tiles.length; i++) ...[
-                        Expanded(child: _MetricTile(item: tiles[i])),
-                        if (i < tiles.length - 1)
-                          const SizedBox(
-                            height: 54,
-                            child: VerticalDivider(width: 1),
-                          ),
-                      ],
+                return Row(
+                  children: [
+                    for (var i = 0; i < tiles.length; i++) ...[
+                      Expanded(child: _MetricTile(item: tiles[i])),
+                      if (i < tiles.length - 1) const SizedBox(width: 10),
                     ],
-                  ),
+                  ],
                 );
               }
-              return Material(
-                color: AppColors.surface,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  side: const BorderSide(color: AppColors.border),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  children: [
-                    IntrinsicHeight(
-                      child: Row(
-                        children: [
-                          Expanded(child: _MetricTile(item: tiles[0])),
-                          const VerticalDivider(width: 1),
-                          Expanded(child: _MetricTile(item: tiles[1])),
-                        ],
-                      ),
-                    ),
-                    const Divider(height: 1),
-                    IntrinsicHeight(
-                      child: Row(
-                        children: [
-                          Expanded(child: _MetricTile(item: tiles[2])),
-                          const VerticalDivider(width: 1),
-                          Expanded(child: _MetricTile(item: tiles[3])),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+              return Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: _MetricTile(item: tiles[0])),
+                      const SizedBox(width: 10),
+                      Expanded(child: _MetricTile(item: tiles[1])),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(child: _MetricTile(item: tiles[2])),
+                      const SizedBox(width: 10),
+                      Expanded(child: _MetricTile(item: tiles[3])),
+                    ],
+                  ),
+                ],
               );
             },
           ),
@@ -403,45 +379,51 @@ class _MetricTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return GlassCard(
+      padding: const EdgeInsets.all(14),
       onTap: () {
         AppHaptics.tap();
         item.onTap();
       },
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Text(
-                    item.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                      color: AppColors.textMuted,
-                    ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: item.color.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(item.icon, size: 16, color: item.color),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  item.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textMuted,
                   ),
                 ),
-                Icon(item.icon, size: 17, color: item.color),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              item.value,
-              style: AppTypography.tabular.copyWith(
-                fontSize: 21,
-                fontWeight: FontWeight.w800,
-                color: AppColors.textPrimary,
               ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            item.value,
+            style: AppTypography.tabular.copyWith(
+              fontSize: 22,
+              fontWeight: FontWeight.w800,
+              color: AppColors.textPrimary,
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

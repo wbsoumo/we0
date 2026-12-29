@@ -453,7 +453,10 @@ void main() {
       await tester.tap(find.text('Profile'));
       await tester.pumpAndSettle();
       expect(find.text('Profile & Settings'), findsOneWidget);
+      expect(find.text('Account is Active'), findsOneWidget);
       expect(find.text('Backend Integration'), findsNothing);
+      await tester.ensureVisible(find.text('Notifications'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Notifications'));
       await tester.pumpAndSettle();
       expect(find.text('Notifications'), findsOneWidget);

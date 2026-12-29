@@ -369,6 +369,7 @@ class StatusBadge extends StatelessWidget {
       case 'public':
       case 'paid':
       case 'active':
+      case 'Account is Active':
       case 'verified':
         return (
           const Color(0xFFECFDF5),
@@ -393,6 +394,8 @@ class StatusBadge extends StatelessWidget {
       case 'Documents Required':
       case 'paused':
       case 'pending':
+      case 'inactive':
+      case 'Account is Inactive':
       case 'need_approval':
         return (
           const Color(0xFFFFFBEB),
@@ -404,6 +407,7 @@ class StatusBadge extends StatelessWidget {
       case 'wrong_otp':
       case 'rejected':
       case 'suspended':
+      case 'Account is Suspended':
         return (
           const Color(0xFFFEF2F2),
           const Color(0xFFB91C1C),

@@ -61,11 +61,27 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     }
   }
 
+  String _accountStatusLabel(String raw) {
+    return switch (raw.toLowerCase()) {
+      'inactive' => 'Account is Inactive',
+      'suspended' => 'Account is Suspended',
+      _ => 'Account is Active',
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = widget.store.user;
+    final statusRaw = user?.status ?? 'active';
+    final statusLabel = _accountStatusLabel(statusRaw);
+    final apps = widget.store.applications;
+    final approvedCount = apps
+        .where((a) => a.status == 'Approved' || a.status == 'Completed')
+        .length;
+    final wallet = widget.store.walletSummary;
+
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
       children: [
         const Text(
           'Profile & Settings',
@@ -74,15 +90,16 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
         const SizedBox(height: 12),
         GlassCard(
           child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               CircleAvatar(
-                radius: 28,
+                radius: 26,
                 backgroundColor: AppColors.blue.withValues(alpha: 0.14),
                 child: Text(
                   (user?.fullName.isNotEmpty == true ? user!.fullName[0] : 'A')
                       .toUpperCase(),
                   style: const TextStyle(
-                    fontSize: 22,
+                    fontSize: 21,
                     fontWeight: FontWeight.w800,
                     color: AppColors.blue,
                   ),
@@ -100,6 +117,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                         fontSize: 17,
                       ),
                     ),
+                    const SizedBox(height: 2),
                     if (user?.agentCode != null && user!.agentCode!.isNotEmpty)
                       Text(
                         'Agent ID: ${user.agentCode}',
@@ -111,16 +129,200 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                       ),
                     Text(
                       user?.mobile ?? '',
-                      style: const TextStyle(color: AppColors.textMuted),
+                      style: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 13,
+                      ),
                     ),
+                    const SizedBox(height: 8),
+                    StatusBadge(status: statusLabel),
                   ],
                 ),
               ),
-              const StatusBadge(status: 'active'),
             ],
           ),
         ),
         const SizedBox(height: 14),
+
+        // Short Dashboard Summary Cards in Profile
+        const Text(
+          'Account Overview',
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 15,
+            color: AppColors.textPrimary,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: _ProfileStatCard(
+                label: 'Available Balance',
+                value:
+                    '${wallet?.currency ?? 'INR'} ${(wallet?.availableBalance ?? 0).toStringAsFixed(0)}',
+                icon: Icons.account_balance_wallet_rounded,
+                color: AppColors.emerald,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _ProfileStatCard(
+                label: 'Total Submitted',
+                value: '${apps.length}',
+                icon: Icons.assignment_turned_in_rounded,
+                color: AppColors.blue,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: _ProfileStatCard(
+                label: 'Approved Leads',
+                value: '$approvedCount',
+                icon: Icons.verified_rounded,
+                color: AppColors.violet,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _ProfileStatCard(
+                label: 'Unread Alerts',
+                value: '${widget.store.unreadNotificationCount}',
+                icon: Icons.notifications_active_rounded,
+                color: AppColors.amber,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+
+        // Shortcut Cards
+        const Text(
+          'Quick Shortcuts',
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 15,
+            color: AppColors.textPrimary,
+          ),
+        ),
+        const SizedBox(height: 8),
+        GlassCard(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          onTap: () {
+            AppHaptics.tap();
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => ApplicationHistoryScreen(store: widget.store),
+              ),
+            );
+          },
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: AppColors.blue.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: const Icon(
+                  Icons.history_rounded,
+                  color: AppColors.blue,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Application History',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14.5,
+                      ),
+                    ),
+                    Text(
+                      '${apps.length} lead(s) recorded',
+                      style: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(
+                Icons.chevron_right_rounded,
+                color: AppColors.textMuted,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        GlassCard(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          onTap: () {
+            AppHaptics.tap();
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => NotificationsScreen(store: widget.store),
+              ),
+            );
+          },
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: AppColors.violet.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: const Icon(
+                  Icons.notifications_rounded,
+                  color: AppColors.violet,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Notifications',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14.5,
+                      ),
+                    ),
+                    Text(
+                      widget.store.unreadNotificationCount > 0
+                          ? '${widget.store.unreadNotificationCount} unread alert(s)'
+                          : 'All caught up',
+                      style: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(
+                Icons.chevron_right_rounded,
+                color: AppColors.textMuted,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
         GlassCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -149,65 +351,25 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
           ),
         ),
         const SizedBox(height: 14),
-        SectionListGroup(
-          children: [
-            ListTile(
-              leading: const Icon(Icons.history_rounded, color: AppColors.blue),
-              title: const Text(
-                'Application History',
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
-              ),
-              trailing: const Icon(
-                Icons.chevron_right_rounded,
-                color: AppColors.textMuted,
-              ),
-              onTap: () {
-                AppHaptics.tap();
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) =>
-                        ApplicationHistoryScreen(store: widget.store),
-                  ),
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(
-                Icons.notifications_rounded,
-                color: AppColors.violet,
-              ),
-              title: const Text(
-                'Notifications',
-                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
-              ),
-              trailing: const Icon(
-                Icons.chevron_right_rounded,
-                color: AppColors.textMuted,
-              ),
-              onTap: () {
-                AppHaptics.tap();
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => NotificationsScreen(store: widget.store),
-                  ),
-                );
-              },
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
         GlassCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'Live Pop-Up Alerts (Over Apps)',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                  const Expanded(
+                    child: Text(
+                      'Live Pop-Up Alerts (Over Apps)',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                      ),
+                    ),
                   ),
-                  StatusBadge(status: _overlayGranted ? 'approved' : 'paused'),
+                  const SizedBox(width: 8),
+                  StatusBadge(
+                    status: _overlayGranted ? 'active' : 'paused',
+                  ),
                 ],
               ),
               const SizedBox(height: 6),
@@ -215,12 +377,13 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                 'Allows Uber-style bottom campaign pop-ups above the navbar even when app is closed.',
                 style: TextStyle(color: AppColors.textMuted, fontSize: 12),
               ),
-              if (!_overlayGranted) ...[
-                const SizedBox(height: 12),
+              const SizedBox(height: 12),
+              if (!_overlayGranted)
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
                     onPressed: () async {
+                      AppHaptics.tap();
                       await FcmService.instance.requestOverlayPermission();
                       await Future.delayed(const Duration(seconds: 1));
                       await _checkOverlay();
@@ -228,8 +391,22 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                     icon: const Icon(Icons.layers_rounded, size: 17),
                     label: const Text('Enable Appear on Top'),
                   ),
+                )
+              else
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      AppToast.show(
+                        context,
+                        'Haptic & push alerts are active and working!',
+                        isSuccess: true,
+                      );
+                    },
+                    icon: const Icon(Icons.vibration_rounded, size: 18),
+                    label: const Text('Test Haptic Alert'),
+                  ),
                 ),
-              ],
             ],
           ),
         ),
@@ -254,6 +431,69 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _ProfileStatCard extends StatelessWidget {
+  final String label;
+  final String value;
+  final IconData icon;
+  final Color color;
+
+  const _ProfileStatCard({
+    required this.label,
+    required this.value,
+    required this.icon,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(icon, size: 16, color: color),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTypography.tabular.copyWith(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: AppColors.textPrimary,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -942,8 +942,9 @@ if ($basePath === '.' || $basePath === '/') {
                 <section class="admin-tab d-none" id="tab-agent-detail">
                     <div class="card card-outline card-primary">
                         <div class="card-header">
-                            <div class="d-flex align-items-center gap-2 min-width-0">
+                            <div class="d-flex align-items-center gap-3 min-width-0">
                                 <button type="button" class="btn btn-sm btn-outline-secondary" id="admAgBackBtn"><i class="fas fa-arrow-left"></i><span>All Agents</span></button>
+                                <img src="<?= Security::e($basePath) ?>/assets/img/avatar-agent.png" alt="Agent" width="38" height="38" class="rounded-circle border flex-shrink-0" style="background:#eef2ff;">
                                 <div class="min-width-0">
                                     <div class="font-weight-bold text-truncate" id="admAgName">Agent Workspace</div>
                                     <div class="small text-muted mono text-truncate" id="admAgMeta">-</div>
@@ -951,10 +952,13 @@ if ($basePath === '.' || $basePath === '/') {
                             </div>
                             <div class="card-tools">
                                 <span id="admAgStatusBadge"></span>
-                                <button type="button" class="btn btn-sm btn-outline-primary" id="admAgEditBtn">Edit Profile</button>
-                                <button type="button" class="btn btn-sm btn-outline-success btn-ag-quick-status" data-status="active">Activate</button>
-                                <button type="button" class="btn btn-sm btn-outline-warning btn-ag-quick-status" data-status="inactive">Deactivate</button>
-                                <button type="button" class="btn btn-sm btn-outline-danger btn-ag-quick-status" data-status="suspended">Suspend</button>
+                                <button type="button" class="btn btn-sm btn-outline-primary" id="admAgEditBtn"><i class="fas fa-pen"></i><span>Edit Profile</span></button>
+                                <div class="btn-group">
+                                    <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" id="admAgStatusDropdownBtn" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                                        <i class="fas fa-user-cog"></i><span>Account Status</span>
+                                    </button>
+                                    <div class="dropdown-menu dropdown-menu-right" id="admAgStatusDropdownMenu"></div>
+                                </div>
                             </div>
                         </div>
                     </div>
