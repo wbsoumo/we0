@@ -6,6 +6,7 @@ $(function () {
     let pollTimer = null;
     let pollMs = 3000;
     let lastQueueSyncToken = '';
+    let lastQueueRowsSig = '';
     let lastAdminChatSyncToken = '';
     let campaignChart = null;
     let activeAppId = 0;
@@ -20,7 +21,12 @@ $(function () {
     const assignModal = new bootstrap.Modal('#assignModal');
     const mgrDetailModal = new bootstrap.Modal('#managerDetailModal');
 
-    function checkAuth() {
+    function checkAuth(forceFetch = false) {
+        if (!forceFetch && $('meta[name="pf-has-session"]').attr('content') !== '1') {
+            $('#portalShell').addClass('d-none');
+            $('#authGate').removeClass('d-none');
+            return;
+        }
         PF.api('GET', 'auth/me').done(res => {
             if (res.user.role !== 'super_admin') {
                 PF.toast('Super Admin role required.', 'error');
@@ -47,7 +53,7 @@ $(function () {
             device_type: 'web'
         }).done(res => {
             PF.setCsrf(res.csrf_token);
-            checkAuth();
+            checkAuth(true);
         }).fail(xhr => {
             PF.toast(xhr.responseJSON?.message || 'Sign in failed.', 'error');
         });
@@ -83,7 +89,12 @@ $(function () {
 
     function loadAll() {
         loadManagersCache();
-        loadTabData(currentTab);
+        loadDashboard();
+        if (currentTab !== 'overview' && currentTab !== 'reports') {
+            loadTabData(currentTab);
+        } else if (currentTab === 'reports') {
+            loadAuditLogs();
+        }
     }
 
     $('#refreshAllBtn').on('click', loadAll);
@@ -318,6 +329,7 @@ $(function () {
                 PF.toast(`Agent access ${decision}.`);
                 loadAccessRequests();
                 loadCampaigns();
+                loadDashboard();
             })
             .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
     });
@@ -938,6 +950,9 @@ $(function () {
     // Queue, Auto-Assign & Manual Assignment
     // ------------------------------------------------------------------
     function loadQueue(fromPoll = false) {
+        if (fromPoll && $('#assignModal').hasClass('show')) {
+            return;
+        }
         const campaignId = $('#adminQueueCampaignFilter').val();
         PF.api('GET', 'queue', campaignId ? { campaign_id: campaignId } : {}).done(res => {
             pollMs = Math.max(3000, Number(res.poll_interval || 3) * 1000);
@@ -986,8 +1001,16 @@ $(function () {
 
             const q = res.queue || [];
             $('#queueCountBadge').text(`${q.length} active`);
+            const rowSig = JSON.stringify(q.map(item => [item.id, item.queue_position, item.priority, item.assigned_manager_id, item.status]));
+            if (rowSig === lastQueueRowsSig) {
+                q.forEach(item => {
+                    $(`#queueTableBody tr[data-app-id="${item.id}"] .pf-lock-ttl`).text(item.lock_remaining_sec > 0 ? item.lock_remaining_sec + 's' : '-');
+                });
+                return;
+            }
+            lastQueueRowsSig = rowSig;
             $('#queueTableBody').html(q.map(item => `
-                <tr>
+                <tr data-app-id="${item.id}">
                     <td class="fw-bold">#${item.queue_position || '-'}</td>
                     <td><span class="badge text-bg-light border">P${item.priority || 1}</span></td>
                     <td class="mono fw-semibold"><a href="#" class="text-decoration-none btn-view-app" data-id="${item.id}">${PF.esc(item.app_uid)}</a></td>
@@ -995,14 +1018,14 @@ $(function () {
                     <td>${PF.esc(item.customer_name)}</td>
                     <td>${PF.esc(item.agent_name)}</td>
                     <td>${PF.esc(item.manager_name || 'Unassigned')}${item.manager_availability ? ' ' + PF.statusBadge(item.manager_availability) : ''}</td>
-                    <td>${item.lock_remaining_sec > 0 ? item.lock_remaining_sec + 's' : '-'}</td>
+                    <td class="pf-lock-ttl">${item.lock_remaining_sec > 0 ? item.lock_remaining_sec + 's' : '-'}</td>
                     <td>${PF.statusBadge(item.status)}</td>
                     <td class="text-end"><button class="btn btn-sm btn-outline-primary btn-open-assign" data-id="${item.id}" data-uid="${PF.esc(item.app_uid)}">${item.assigned_manager_id ? 'Reassign' : 'Assign'}</button></td>
                 </tr>`).join('') || '<tr><td colspan="10" class="text-center text-muted py-4">Queue is empty.</td></tr>');
         });
     }
 
-    $('#adminQueueCampaignFilter').on('change', () => { lastQueueSyncToken = ''; loadQueue(false); });
+    $('#adminQueueCampaignFilter').on('change', () => { lastQueueSyncToken = ''; lastQueueRowsSig = ''; loadQueue(false); });
 
     $('#btnQueueAutoAssign').on('click', function () {
         const cid = $('#adminQueueCampaignFilter').val();
@@ -1010,6 +1033,7 @@ $(function () {
             .done(res => {
                 PF.toast(`Auto-assigned ${res.assigned_count || 0} queued lead(s).`);
                 lastQueueSyncToken = '';
+                lastQueueRowsSig = '';
                 loadQueue(false);
                 loadDashboard();
             })
@@ -1021,13 +1045,14 @@ $(function () {
             .done(res => {
                 PF.toast(`Released ${res.released_count || 0} expired lock(s).`);
                 lastQueueSyncToken = '';
+                lastQueueRowsSig = '';
                 loadQueue(false);
                 loadDashboard();
             })
             .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to release expired locks.', 'error'));
     });
 
-    $('#btnQueueRefresh').on('click', () => { lastQueueSyncToken = ''; loadQueue(false); });
+    $('#btnQueueRefresh').on('click', () => { lastQueueSyncToken = ''; lastQueueRowsSig = ''; loadQueue(false); });
 
     $(document).on('click', '.btn-open-assign', function () {
         const appId = Number($(this).data('id'));
@@ -1052,6 +1077,7 @@ $(function () {
             lastQueueSyncToken = '';
             PF.toast('Application assigned.');
             loadQueue(false);
+            loadDashboard();
         }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Assignment failed.', 'error'));
     });
 
@@ -1479,7 +1505,7 @@ $(function () {
             paymentRef = prompt('Enter payment reference ID (optional):') || '';
         }
         PF.api('POST', `withdrawals/${id}/process`, { action, payment_reference: paymentRef })
-            .done(() => { PF.toast('Withdrawal updated.'); loadWalletAndWithdrawals(); })
+            .done(() => { PF.toast('Withdrawal updated.'); loadWalletAndWithdrawals(); loadDashboard(); })
             .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
     });
 

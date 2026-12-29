@@ -121,7 +121,7 @@ class WalletEngine
     {
         $pdo = Database::pdo();
         $sql = 'SELECT u.id AS user_id, u.full_name, u.mobile, u.status,
-                       w.id AS wallet_id, w.currency,
+                       w.id AS wallet_id, COALESCE(w.currency, "INR") AS currency,
                        COALESCE(SUM(CASE WHEN wt.tx_type = "credit" THEN wt.amount ELSE 0 END), 0) AS total_credits,
                        COALESCE(SUM(CASE WHEN wt.tx_type = "debit" THEN wt.amount ELSE 0 END), 0) AS total_debits,
                        COALESCE((SELECT SUM(wr.amount) FROM withdrawal_requests wr WHERE wr.wallet_id = w.id AND wr.status IN ("pending","approved")), 0) AS pending_withdrawals
@@ -129,7 +129,7 @@ class WalletEngine
                 INNER JOIN roles r ON r.id = u.role_id AND r.slug = "field_agent"
                 LEFT JOIN wallets w ON w.user_id = u.id
                 LEFT JOIN wallet_transactions wt ON wt.wallet_id = w.id
-                GROUP BY u.id, w.id
+                GROUP BY u.id, w.id, w.currency
                 ORDER BY total_credits DESC, u.id DESC';
         $rows = $pdo->query($sql)->fetchAll();
         foreach ($rows as &$r) {

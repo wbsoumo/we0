@@ -615,8 +615,11 @@ class ProcessingEngine
                 Response::error('Access denied.', 403);
             }
             $isInternal = false;
-        } elseif ($user['role_slug'] === 'backend_manager' && !$isInternal) {
-            self::requireManagerPermission($pdo, (int) $app['campaign_id'], $user, 'can_chat');
+        } elseif ($user['role_slug'] === 'backend_manager') {
+            if (!empty($app['assigned_manager_id']) && (int) $app['assigned_manager_id'] !== (int) $user['id']) {
+                Response::error('Only the assigned manager can post notes on an assigned lead.', 403);
+            }
+            self::requireManagerPermission($pdo, (int) $app['campaign_id'], $user, $isInternal ? 'can_view_leads' : 'can_chat');
         }
 
         $docId = null;
@@ -698,6 +701,12 @@ class ProcessingEngine
     // ------------------------------------------------------------------
     public static function fetchOtpRequestsForApplication(PDO $pdo, int $appId, array $user, ?array $perms = null): array
     {
+        $pdo->prepare(
+            'UPDATE application_otp_requests
+             SET status = "expired"
+             WHERE application_id = ? AND status = "pending" AND expires_at IS NOT NULL AND expires_at <= NOW()'
+        )->execute([$appId]);
+
         $stmt = $pdo->prepare(
             'SELECT r.*, req.full_name AS requested_by_name, sub.full_name AS submitted_by_name, ver.full_name AS verified_by_name
              FROM application_otp_requests r
@@ -866,7 +875,10 @@ class ProcessingEngine
                 Response::error('Access denied.', 403);
             }
 
-            $rStmt = $pdo->prepare('SELECT * FROM application_otp_requests WHERE id = ? AND application_id = ? LIMIT 1 FOR UPDATE');
+            $rStmt = $pdo->prepare(
+                'SELECT *, CASE WHEN expires_at IS NOT NULL AND expires_at <= NOW() THEN 1 ELSE 0 END AS is_expired_now
+                 FROM application_otp_requests WHERE id = ? AND application_id = ? LIMIT 1 FOR UPDATE'
+            );
             $rStmt->execute([$reqId, $appId]);
             $req = $rStmt->fetch();
             if (!$req) {
@@ -875,8 +887,11 @@ class ProcessingEngine
             if ($req['status'] !== 'pending') {
                 Response::error('This OTP request is already ' . $req['status'] . '. Wait for a fresh request if needed.', 409);
             }
-            if (!empty($req['expires_at']) && strtotime((string) $req['expires_at']) < time()) {
+            if (!empty($req['is_expired_now'])) {
                 $pdo->prepare('UPDATE application_otp_requests SET status = "expired" WHERE id = ?')->execute([$reqId]);
+                if ($pdo->inTransaction()) {
+                    $pdo->commit();
+                }
                 Response::error('OTP request expired. Ask manager to resend OTP request.', 410);
             }
 
@@ -1062,6 +1077,45 @@ class ProcessingEngine
             );
 
             Security::auditLog((int) $manager['id'], 'otp.verified', 'application_otp_request', $reqId, ['application_id' => $appId]);
+
+            return self::getApplicationDetail($appId, $manager);
+        });
+    }
+
+    public static function cancelOtpRequest(int $appId, array $manager, int $reqId): array
+    {
+        return Database::transaction(function (PDO $pdo) use ($appId, $manager, $reqId): array {
+            $stmt = $pdo->prepare('SELECT * FROM applications WHERE id = ? LIMIT 1 FOR UPDATE');
+            $stmt->execute([$appId]);
+            $app = $stmt->fetch();
+            if (!$app) {
+                Response::error('Application not found.', 404);
+            }
+            if ((int) $app['assigned_manager_id'] !== (int) $manager['id'] && $manager['role_slug'] !== 'super_admin') {
+                Response::error('Only the assigned manager can cancel an OTP request.', 403);
+            }
+            self::requireManagerPermission($pdo, (int) $app['campaign_id'], $manager, 'can_request_otp');
+
+            $rStmt = $pdo->prepare('SELECT * FROM application_otp_requests WHERE id = ? AND application_id = ? LIMIT 1 FOR UPDATE');
+            $rStmt->execute([$reqId, $appId]);
+            $req = $rStmt->fetch();
+            if (!$req) {
+                Response::error('OTP request not found.', 404);
+            }
+            if ($req['status'] !== 'pending') {
+                Response::error('Only pending OTP requests can be cancelled.', 409);
+            }
+
+            $pdo->prepare('UPDATE application_otp_requests SET status = "expired", otp_ciphertext = NULL WHERE id = ?')
+                ->execute([$reqId]);
+
+            $fromStatus = (string) $app['status'];
+            $nextStatus = $fromStatus === 'OTP Required' ? 'Processing' : $fromStatus;
+            $pdo->prepare('UPDATE applications SET status = ?, verification_status = "none", lock_version = lock_version + 1 WHERE id = ?')
+                ->execute([$nextStatus, $appId]);
+
+            self::addSystemChatNote($pdo, $appId, (int) $manager['id'], "OTP Request #{$req['sequence_no']} ({$req['request_uid']}) cancelled by Manager.", 'otp_event');
+            Security::auditLog((int) $manager['id'], 'otp.cancelled', 'application_otp_request', $reqId, ['application_id' => $appId]);
 
             return self::getApplicationDetail($appId, $manager);
         });

@@ -13,6 +13,24 @@
     --pf-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
 }
 
+html,
+body.saas-bg {
+    overflow-x: hidden;
+    max-width: 100%;
+}
+
+#portalShell {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: hidden;
+}
+
+#portalShell > .flex-grow-1 {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: hidden;
+}
+
 body.saas-bg {
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     color: var(--pf-text);
@@ -25,6 +43,10 @@ body.saas-bg {
     min-height: 100vh;
 }
 
+.row > * {
+    min-width: 0;
+}
+
 .glass-card {
     background: var(--pf-glass);
     backdrop-filter: blur(16px);
@@ -33,6 +55,12 @@ body.saas-bg {
     border-radius: 16px;
     box-shadow: var(--pf-shadow);
     transition: transform 0.18s ease, box-shadow 0.18s ease;
+    min-width: 0;
+    max-width: 100%;
+}
+
+canvas {
+    max-width: 100% !important;
 }
 
 .glass-card-hover:hover {
@@ -274,5 +302,22 @@ body.saas-bg {
     }
     .glass-sidebar.open {
         left: 0;
+    }
+}
+
+@media (max-width: 575.98px) {
+    .kpi-icon {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+        font-size: 0.95rem;
+        flex-shrink: 0;
+    }
+    .glass-card {
+        border-radius: 12px;
+    }
+    .wa-chat-canvas {
+        height: 340px;
+        padding: 10px;
     }
 }

@@ -62,21 +62,38 @@ class Database
     public static function transaction(callable $callback): mixed
     {
         $pdo = self::pdo();
-        $started = !$pdo->inTransaction();
-        if ($started) {
+        if ($pdo->inTransaction()) {
+            return $callback($pdo);
+        }
+
+        $maxAttempts = 3;
+        for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
             $pdo->beginTransaction();
-        }
-        try {
-            $result = $callback($pdo);
-            if ($started && $pdo->inTransaction()) {
-                $pdo->commit();
+            try {
+                $result = $callback($pdo);
+                if ($pdo->inTransaction()) {
+                    $pdo->commit();
+                }
+                return $result;
+            } catch (PDOException $e) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                $driverCode = (int) ($e->errorInfo[1] ?? 0);
+                $sqlState = (string) ($e->errorInfo[0] ?? $e->getCode());
+                $isTransientRace = in_array($driverCode, [1020, 1213], true) || $sqlState === '40001';
+                if ($isTransientRace && $attempt < $maxAttempts) {
+                    usleep(random_int(15000, 45000));
+                    continue;
+                }
+                throw $e;
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $e;
             }
-            return $result;
-        } catch (Throwable $e) {
-            if ($started && $pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            throw $e;
         }
+        throw new RuntimeException('Transaction retry exhausted.');
     }
 }

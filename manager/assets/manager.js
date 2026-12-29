@@ -8,14 +8,21 @@ $(function () {
     let heartbeatTimer = null;
     let pollMs = 5000;
     let lastSyncToken = '';
+    let lastQueueRowsSig = '';
     let lastChatSyncToken = '';
+    let lastMyAppsSig = '';
     let activeAppId = 0;
     let activeLockVersion = 0;
     let mgrTrendChart = null;
 
     const docPreviewModal = new bootstrap.Modal('#docPreviewModal');
 
-    function checkAuth() {
+    function checkAuth(forceFetch = false) {
+        if (!forceFetch && $('meta[name="pf-has-session"]').attr('content') !== '1') {
+            $('#portalShell').addClass('d-none');
+            $('#authGate').removeClass('d-none');
+            return;
+        }
         PF.api('GET', 'auth/me').done(res => {
             if (!['backend_manager', 'super_admin'].includes(res.user.role)) {
                 PF.toast('Manager or Super Admin access required.', 'error');
@@ -47,7 +54,7 @@ $(function () {
             device_type: 'web'
         }).done(res => {
             PF.setCsrf(res.csrf_token);
-            checkAuth();
+            checkAuth(true);
         }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Sign in failed.', 'error'));
     });
 
@@ -117,7 +124,7 @@ $(function () {
             } else {
                 loadDashboard();
                 if (currentTab === 'queue') loadQueue(true);
-                if (currentTab === 'mine') loadMyApplications();
+                if (currentTab === 'mine') loadMyApplications(true);
             }
             scheduleNextPoll();
         }, currentTab === 'workspace' ? 2000 : pollMs);
@@ -274,6 +281,14 @@ $(function () {
             if (res.sync_token) lastSyncToken = res.sync_token;
 
             const list = res.queue || [];
+            const rowSig = JSON.stringify(list.map(q => [q.id, q.queue_position, q.priority, q.assigned_manager_id, q.status, q.lock_version]));
+            if (fromPoll && rowSig === lastQueueRowsSig) {
+                list.forEach(q => {
+                    $(`#mgrQueueBody tr[data-app-id="${q.id}"] .pf-lock-ttl`).text(q.lock_remaining_sec > 0 ? q.lock_remaining_sec + 's' : '-');
+                });
+                return;
+            }
+            lastQueueRowsSig = rowSig;
             $('#mgrQueueBody').html(list.map(q => {
                 const isMine = currentUser && Number(q.assigned_manager_id) === Number(currentUser.id);
                 const canClaim = q.status === 'Queued';
@@ -286,7 +301,7 @@ $(function () {
                     btn = `<span class="badge text-bg-light border">Locked</span>`;
                 }
                 return `
-                    <tr>
+                    <tr data-app-id="${q.id}">
                         <td class="fw-bold">#${q.queue_position || '-'}</td>
                         <td><span class="badge text-bg-light border">P${q.priority || 1}</span></td>
                         <td class="mono fw-semibold">${PF.esc(q.app_uid)}</td>
@@ -294,7 +309,7 @@ $(function () {
                         <td><div>${PF.esc(q.customer_name)}</div><div class="text-muted">${PF.esc(q.customer_mobile)}</div></td>
                         <td>${PF.esc(q.agent_name)}</td>
                         <td>${PF.esc(q.manager_name || '-')}</td>
-                        <td>${q.lock_remaining_sec > 0 ? q.lock_remaining_sec + 's' : '-'}</td>
+                        <td class="pf-lock-ttl">${q.lock_remaining_sec > 0 ? q.lock_remaining_sec + 's' : '-'}</td>
                         <td>${PF.statusBadge(q.status)}</td>
                         <td class="text-end">${btn}</td>
                     </tr>`;
@@ -302,15 +317,20 @@ $(function () {
         });
     }
 
-    $('#queueCampaignFilter').on('change', () => { lastSyncToken = ''; loadQueue(false); });
+    $('#queueCampaignFilter').on('change', () => { lastSyncToken = ''; lastQueueRowsSig = ''; loadQueue(false); });
 
-    function loadMyApplications() {
+    function loadMyApplications(fromPoll = false) {
         PF.api('GET', 'applications', {
             mine: 1,
             search: $('#mgrAppSearch').val().trim(),
             status: $('#mgrAppStatus').val()
         }).done(res => {
             const list = res.applications || [];
+            const sig = JSON.stringify(list.map(a => [a.id, a.status, a.verification_status, a.lock_version]));
+            if (fromPoll && sig === lastMyAppsSig) {
+                return;
+            }
+            lastMyAppsSig = sig;
             $('#mgrAppsBody').html(list.map(a => `
                 <tr>
                     <td class="mono fw-semibold">${PF.esc(a.app_uid)}</td>
@@ -436,6 +456,10 @@ $(function () {
                             <span class="fs-6 fw-bold mono text-dark">${PF.esc(o.otp_value)}</span>
                         </div>` : (o.otp_masked ? `<div class="text-muted mono mb-1">OTP: ${PF.esc(o.otp_masked)}</div>` : '')}
                     ${o.wrong_reason ? `<div class="text-danger mb-1">Reason: ${PF.esc(o.wrong_reason)}</div>` : ''}
+                    ${o.status === 'pending' ? `
+                        <div class="d-flex justify-content-end">
+                            <button type="button" class="btn btn-xs btn-outline-secondary btn-sm btn-otp-cancel" data-req-id="${o.id}">Cancel Request</button>
+                        </div>` : ''}
                     ${o.status === 'submitted' ? `
                         <div class="d-flex gap-1">
                             <button type="button" class="btn btn-xs btn-success btn-sm flex-grow-1 btn-otp-verify" data-req-id="${o.id}">Mark Verified</button>
@@ -625,6 +649,17 @@ $(function () {
                 renderWorkspace(res.application);
             })
             .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
+    });
+
+    $(document).on('click', '.btn-otp-cancel', function () {
+        if (!activeAppId) return;
+        const reqId = Number($(this).data('req-id'));
+        PF.api('POST', `applications/${activeAppId}/otp-requests/${reqId}/cancel`, {})
+            .done(res => {
+                PF.toast('OTP request cancelled.');
+                renderWorkspace(res.application);
+            })
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Cancel failed.', 'error'));
     });
 
     $(document).on('click', '.btn-proc-status', function () {

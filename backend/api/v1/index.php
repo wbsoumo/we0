@@ -20,9 +20,15 @@ function getRequestInput(): array
 {
     $contentType = strtolower((string) ($_SERVER['CONTENT_TYPE'] ?? ''));
     if (str_contains($contentType, 'application/json')) {
-        $raw = file_get_contents('php://input');
-        $decoded = is_string($raw) ? json_decode($raw, true) : null;
-        return is_array($decoded) ? $decoded : [];
+        $raw = trim((string) file_get_contents('php://input'));
+        if ($raw === '') {
+            return [];
+        }
+        $decoded = json_decode($raw, true);
+        if (json_last_error() !== JSON_ERROR_NONE || !is_array($decoded)) {
+            Response::error('Malformed JSON request body.', 400);
+        }
+        return $decoded;
     }
     return $_POST;
 }
@@ -31,8 +37,13 @@ $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 $route = trim((string) ($_GET['route'] ?? ''), '/');
 $segments = $route === '' ? [] : explode('/', $route);
 $resource = $segments[0] ?? '';
-$idSeg = isset($segments[1]) && ctype_digit($segments[1]) ? (int) $segments[1] : null;
-$subAction = $segments[2] ?? ($segments[1] ?? '');
+$rawSeg1 = $segments[1] ?? '';
+$idSeg = ($rawSeg1 !== '' && ctype_digit($rawSeg1) && (int) $rawSeg1 > 0) ? (int) $rawSeg1 : null;
+$subAction = $segments[2] ?? $rawSeg1;
+
+if ($rawSeg1 !== '' && $idSeg === null && in_array($resource, ['campaigns', 'managers', 'agents', 'roles', 'applications', 'documents', 'withdrawals'], true)) {
+    Response::error('Invalid resource ID.', 400);
+}
 
 try {
     // ------------------------------------------------------------------
@@ -153,6 +164,16 @@ try {
                     Response::error('This private campaign is invite-only.', 403);
                 }
             }
+            if ($user['role_slug'] === 'backend_manager') {
+                $cmChk = Database::pdo()->prepare('SELECT 1 FROM campaign_managers WHERE campaign_id = ? LIMIT 1');
+                $cmChk->execute([$idSeg]);
+                if ($cmChk->fetchColumn() !== false) {
+                    $perms = ProcessingEngine::getManagerCampaignPermissions(Database::pdo(), $idSeg, $user);
+                    if (empty($perms['can_view_leads'])) {
+                        Response::error('Access denied: you are not assigned to this campaign.', 403);
+                    }
+                }
+            }
             Response::success(['campaign' => $c]);
         }
 
@@ -178,6 +199,9 @@ try {
 
         if ($method === 'POST' && $idSeg !== null && $subAction === 'managers') {
             $admin = Security::requireAuth(['super_admin']);
+            if (!CampaignEngine::getCampaign($idSeg)) {
+                Response::error('Campaign not found.', 404);
+            }
             $in = getRequestInput();
             $assignments = is_array($in['manager_assignments'] ?? null) ? $in['manager_assignments'] : [];
             Database::transaction(static function (PDO $pdo) use ($idSeg, $assignments, $admin): void {
@@ -228,6 +252,7 @@ try {
         }
         if ($method === 'POST' && $subAction === 'targets') {
             $admin = Security::requireAuth(['super_admin']);
+            ReportEngine::managerDetailReport($idSeg); // verifies manager exists (404 if not)
             $in = getRequestInput();
             $daily = max(0, min(10000, (int) ($in['daily_target'] ?? 10)));
             $monthly = max(0, min(100000, (int) ($in['monthly_target'] ?? 200)));
@@ -273,6 +298,11 @@ try {
             Response::success(['roles' => $roles]);
         }
         if ($method === 'POST' && $idSeg !== null) {
+            $chkRole = $pdo->prepare('SELECT id FROM roles WHERE id = ? LIMIT 1');
+            $chkRole->execute([$idSeg]);
+            if ($chkRole->fetchColumn() === false) {
+                Response::error('Role not found.', 404);
+            }
             $in = getRequestInput();
             $perms = is_array($in['permissions'] ?? null) ? array_values($in['permissions']) : [];
             $pdo->prepare('UPDATE roles SET permissions_json = ? WHERE id = ?')->execute([json_encode($perms), $idSeg]);
@@ -511,6 +541,11 @@ try {
                 $app = ProcessingEngine::markOtpVerified($idSeg, $manager, $reqIdSeg);
                 Response::success(['application' => $app], 'OTP marked verified.');
             }
+            if ($method === 'POST' && $reqIdSeg !== null && $reqAction === 'cancel') {
+                $manager = Security::requireAuth(['backend_manager', 'super_admin']);
+                $app = ProcessingEngine::cancelOtpRequest($idSeg, $manager, $reqIdSeg);
+                Response::success(['application' => $app], 'OTP request cancelled.');
+            }
         }
 
         if ($method === 'POST' && $idSeg !== null && $subAction === 'decision') {
@@ -733,10 +768,15 @@ try {
     }
 
     Response::error('Endpoint not found.', 404);
+} catch (InvalidArgumentException $e) {
+    Response::error($e->getMessage(), 422);
 } catch (PDOException $e) {
     error_log('[PulseFlow API DB Error] ' . $e->getMessage());
     Response::error('Database operation failed.', 500);
 } catch (Throwable $e) {
     error_log('[PulseFlow API Error] ' . $e->getMessage());
-    Response::error($e->getMessage() ?: 'Unexpected server error.', 500);
+    $msg = env('APP_ENV', 'production') === 'local'
+        ? ($e->getMessage() ?: 'Unexpected server error.')
+        : 'Unexpected server error.';
+    Response::error($msg, 500);
 }

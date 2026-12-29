@@ -5,6 +5,7 @@ require_once dirname(__DIR__) . '/backend/config/env.php';
 require_once dirname(__DIR__) . '/backend/core/Security.php';
 
 $csrf = Security::getCsrfToken();
+$hasSession = !empty($_SESSION['user_id']);
 $scriptDir = rtrim(str_replace('\\', '/', dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/admin/index.php'))), '/');
 $basePath = rtrim(dirname($scriptDir), '/');
 if ($basePath === '.' || $basePath === '/') {
@@ -18,6 +19,7 @@ if ($basePath === '.' || $basePath === '/') {
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="<?= Security::e($csrf) ?>">
     <meta name="pf-base" content="<?= Security::e($basePath) ?>">
+    <meta name="pf-has-session" content="<?= $hasSession ? '1' : '0' ?>">
     <title>Super Admin Portal • PulseFlow</title>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" crossorigin="anonymous">

@@ -13,28 +13,28 @@ class FileStorage
     public static function storeUploadedDocument(array $file): array
     {
         if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
-            throw new RuntimeException('File upload failed with code ' . (int) ($file['error'] ?? -1));
+            throw new InvalidArgumentException('File upload failed with code ' . (int) ($file['error'] ?? -1));
         }
 
         $maxMb = max(1, min(20, (int) (env('MAX_UPLOAD_MB', '5') ?: 5)));
         $maxBytes = $maxMb * 1024 * 1024;
         $size = (int) ($file['size'] ?? 0);
         if ($size <= 0 || $size > $maxBytes) {
-            throw new RuntimeException("File size must be between 1 byte and {$maxMb} MB.");
+            throw new InvalidArgumentException("File size must be between 1 byte and {$maxMb} MB.");
         }
 
         $tmpPath = (string) ($file['tmp_name'] ?? '');
         if ($tmpPath === '' || !is_uploaded_file($tmpPath)) {
             // Allow programmatic/base64 staging via internal helper only if real file exists in test
             if (!is_file($tmpPath)) {
-                throw new RuntimeException('Invalid uploaded file source.');
+                throw new InvalidArgumentException('Invalid uploaded file source.');
             }
         }
 
         $finfo = new finfo(FILEINFO_MIME_TYPE);
         $mime = (string) $finfo->file($tmpPath);
         if (!isset(self::ALLOWED_MIME[$mime])) {
-            throw new RuntimeException('Unsupported file type. Allowed: JPG, PNG, WEBP, PDF.');
+            throw new InvalidArgumentException('Unsupported file type. Allowed: JPG, PNG, WEBP, PDF.');
         }
 
         $ext = self::ALLOWED_MIME[$mime];
@@ -73,7 +73,7 @@ class FileStorage
         }
         $raw = base64_decode($base64Data, true);
         if ($raw === false || $raw === '') {
-            throw new RuntimeException('Invalid base64 document payload.');
+            throw new InvalidArgumentException('Invalid base64 document payload.');
         }
 
         $tmp = tempnam(sys_get_temp_dir(), 'pf_doc_');

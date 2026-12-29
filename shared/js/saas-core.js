@@ -132,6 +132,12 @@ window.PulseFlow = (function ($) {
         }).join('');
     }
 
+    $(document).on('hide.bs.modal', '.modal', function () {
+        if (document.activeElement && this.contains(document.activeElement) && typeof document.activeElement.blur === 'function') {
+            document.activeElement.blur();
+        }
+    });
+
     return {
         esc,
         setCsrf,

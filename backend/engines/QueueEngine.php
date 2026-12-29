@@ -532,11 +532,13 @@ class QueueEngine
             }
 
             // Enforce manager campaign permissions if campaign has explicit managers assigned
-            $where .= ' AND (
-                NOT EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id)
-                OR EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id AND cm.manager_id = ? AND cm.can_view_leads = 1 AND cm.can_update_status = 1)
-            )';
-            $params[] = $managerId;
+            if ($manager['role_slug'] !== 'super_admin') {
+                $where .= ' AND (
+                    NOT EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id)
+                    OR EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id AND cm.manager_id = ? AND cm.can_view_leads = 1 AND cm.can_update_status = 1)
+                )';
+                $params[] = $managerId;
+            }
 
             $sql = 'SELECT a.id, a.campaign_id, a.agent_id, a.app_uid, a.lock_version, c.lock_ttl_seconds
                     FROM applications a
@@ -787,8 +789,10 @@ class QueueEngine
             'avg_wait_seconds'     => (int) ($countsRow['avg_wait_seconds'] ?? 0),
         ];
 
+        $stableCounts = $counts;
+        unset($stableCounts['avg_wait_seconds']);
         $syncToken = hash('sha256', json_encode([
-            'counts'      => $counts,
+            'counts'      => $stableCounts,
             'last_updated'=> $countsRow['last_updated'] ?? '',
             'managers'    => array_map(static fn($m) => [$m['id'], $m['availability_status'], $m['active_locks'], $m['is_live']], $managers),
         ]));
