@@ -463,44 +463,52 @@ if ($basePath === '.' || $basePath === '/') {
                 <!-- TAB: REPORTS -->
                 <section class="admin-tab d-none" id="tab-reports">
                     <div class="card card-outline card-primary">
-                        <div class="card-header"><h2 class="card-title">Campaign Performance Report</h2></div>
-                        <div class="card-body p-0">
+                        <div class="card-header">
+                            <h2 class="card-title"><i class="fas fa-chart-pie text-primary mr-1"></i>Analytics &amp; Reporting Center</h2>
+                            <div class="card-tools">
+                                <button type="button" class="btn btn-sm btn-outline-primary" id="btnOpenReportFilters"><i class="fas fa-filter"></i><span>Analytics Filters</span></button>
+                                <button type="button" class="btn btn-sm btn-outline-info" id="btnOpenReportColumns"><i class="fas fa-columns"></i><span>Extra Parameters</span></button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnExportReportCsv"><i class="fas fa-download"></i><span>Export CSV</span></button>
+                                <button type="button" class="btn btn-sm btn-gradient-primary" id="btnRefreshReport"><i class="fas fa-sync-alt"></i><span>Refresh</span></button>
+                            </div>
+                        </div>
+                        <div class="card-body pb-2">
+                            <ul class="nav nav-pills mb-3 gap-2" id="reportTypeTabs" role="tablist">
+                                <li class="nav-item"><a class="nav-link active" href="#" data-report-type="agents"><i class="fas fa-users mr-1"></i>Field Agent Report</a></li>
+                                <li class="nav-item"><a class="nav-link" href="#" data-report-type="managers"><i class="fas fa-user-tie mr-1"></i>Manager's Report</a></li>
+                                <li class="nav-item"><a class="nav-link" href="#" data-report-type="overall"><i class="fas fa-globe mr-1"></i>Overall Website Report</a></li>
+                                <li class="nav-item"><a class="nav-link" href="#" data-report-type="campaigns"><i class="fas fa-bullhorn mr-1"></i>Campaign-wise Report</a></li>
+                            </ul>
+
+                            <div class="row align-items-center mb-3">
+                                <div class="col-md-5 mb-2 mb-md-0">
+                                    <input type="search" class="form-control form-control-sm" id="repSearchInput" placeholder="Search Agent Code, ID, name, mobile, campaign, date...">
+                                </div>
+                                <div class="col-md-3 mb-2 mb-md-0">
+                                    <select class="custom-select custom-select-sm" id="repQuickStatusFilter">
+                                        <option value="">All Statuses</option>
+                                        <option value="active">Active</option>
+                                        <option value="inactive">Inactive</option>
+                                        <option value="suspended">Suspended</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-4 text-md-right">
+                                    <span class="badge badge-light border text-muted px-2 py-1" id="repActiveFiltersBadge">Filters: All Time &bull; All Campaigns</span>
+                                </div>
+                            </div>
+
+                            <div class="row mb-2" id="repSummaryRow"></div>
+                        </div>
+                        <div class="card-body p-0 border-top">
                             <div class="table-responsive">
-                                <table class="table table-sm small mb-0">
-                                    <thead><tr><th>Campaign</th><th>Status</th><th>Total</th><th>Queued</th><th>Approved</th><th>Rejected</th></tr></thead>
-                                    <tbody id="reportCampaignsBody"></tbody>
+                                <table class="table table-hover table-sm small mb-0" id="reportsMainTable">
+                                    <thead id="repTableHead"></thead>
+                                    <tbody id="repTableBody"></tbody>
                                 </table>
                             </div>
                         </div>
                     </div>
-                    <div class="row">
-                        <div class="col-lg-6 mb-3">
-                            <div class="card h-100 mb-0">
-                                <div class="card-header"><h2 class="card-title">Agent Performance</h2></div>
-                                <div class="card-body p-0">
-                                    <div class="table-responsive">
-                                        <table class="table table-sm small mb-0">
-                                            <thead><tr><th>Agent</th><th>Submitted</th><th>Approved</th><th>Earned</th></tr></thead>
-                                            <tbody id="reportAgentsBody"></tbody>
-                                        </table>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="col-lg-6 mb-3">
-                            <div class="card h-100 mb-0">
-                                <div class="card-header"><h2 class="card-title">Manager Performance &amp; Expected Targets</h2></div>
-                                <div class="card-body p-0">
-                                    <div class="table-responsive">
-                                        <table class="table table-sm small mb-0">
-                                            <thead><tr><th>Manager</th><th>Daily (Act/Tgt)</th><th>Monthly (Act/Tgt)</th><th>Approved / Hold / Rej</th><th class="text-right">Action</th></tr></thead>
-                                            <tbody id="reportManagersBody"></tbody>
-                                        </table>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
+
                     <div class="card">
                         <div class="card-header">
                             <h2 class="card-title">Platform Audit &amp; Activity Logs</h2>
@@ -509,7 +517,7 @@ if ($basePath === '.' || $basePath === '/') {
                             </div>
                         </div>
                         <div class="card-body p-0">
-                            <div class="table-responsive" style="max-height:360px;">
+                            <div class="table-responsive" style="max-height:320px;">
                                 <table class="table table-sm small mb-0">
                                     <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead>
                                     <tbody id="auditLogsBody"></tbody>
@@ -1335,6 +1343,106 @@ if ($basePath === '.' || $basePath === '/') {
                     <div class="progress-bar progress-bar-striped progress-bar-animated bg-primary" style="width:100%;"></div>
                 </div>
                 <button type="button" class="btn btn-sm btn-gradient-primary btn-block d-none" id="notifSendingDoneBtn" data-dismiss="modal">Done</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Report Analytics Filters Modal -->
+<div class="modal fade" id="reportFiltersModal" tabindex="-1" role="dialog">
+    <div class="modal-dialog modal-dialog-scrollable" role="document">
+        <form id="reportFiltersForm" class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title font-weight-bold mb-0"><i class="fas fa-filter mr-2 text-primary"></i>Report Analytics Filters</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <div class="modal-body vstack gap-3">
+                <div>
+                    <label class="small font-weight-bold">Date Range Preset</label>
+                    <select class="custom-select custom-select-sm" id="repFilterPreset">
+                        <option value="all">All Time</option>
+                        <option value="today">Today</option>
+                        <option value="yesterday">Yesterday</option>
+                        <option value="last7">Last 7 Days</option>
+                        <option value="last30">Last 30 Days</option>
+                        <option value="this_month">This Month</option>
+                        <option value="custom">Custom Date Range</option>
+                    </select>
+                </div>
+                <div class="row">
+                    <div class="col-6"><label class="small font-weight-bold">From Date</label><input type="date" class="form-control form-control-sm" id="repFilterDateFrom"></div>
+                    <div class="col-6"><label class="small font-weight-bold">To Date</label><input type="date" class="form-control form-control-sm" id="repFilterDateTo"></div>
+                </div>
+                <div class="row">
+                    <div class="col-6"><label class="small font-weight-bold">Time From (Hour Window)</label><input type="time" class="form-control form-control-sm" id="repFilterTimeFrom"></div>
+                    <div class="col-6"><label class="small font-weight-bold">Time To (Hour Window)</label><input type="time" class="form-control form-control-sm" id="repFilterTimeTo"></div>
+                </div>
+                <div class="row">
+                    <div class="col-6">
+                        <label class="small font-weight-bold">Time-wise Grouping</label>
+                        <select class="custom-select custom-select-sm" id="repFilterGroupBy">
+                            <option value="daily">Date-wise (Daily)</option>
+                            <option value="hourly">Time-wise (Hourly Slots)</option>
+                            <option value="monthly">Month-wise</option>
+                        </select>
+                    </div>
+                    <div class="col-6">
+                        <label class="small font-weight-bold">Campaign Filter</label>
+                        <select class="custom-select custom-select-sm" id="repFilterCampaignId">
+                            <option value="">All Campaigns</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnResetReportFilters">Reset All</button>
+                <button type="submit" class="btn btn-sm btn-gradient-primary"><i class="fas fa-check mr-1"></i>Apply Filters</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Report Extra Parameters / Columns Selector Modal -->
+<div class="modal fade" id="reportColumnsModal" tabindex="-1" role="dialog">
+    <div class="modal-dialog modal-dialog-scrollable" role="document">
+        <form id="reportColumnsForm" class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <h5 class="modal-title font-weight-bold mb-0"><i class="fas fa-columns mr-2 text-info"></i>Select Report Parameters</h5>
+                    <small class="text-muted" id="repColsModalSub">Choose columns to show in table and CSV export.</small>
+                </div>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <div class="modal-body">
+                <div class="d-flex justify-content-between mb-2">
+                    <button type="button" class="btn btn-xs btn-outline-primary" id="btnSelectAllReportCols">Select All</button>
+                    <button type="button" class="btn btn-xs btn-outline-secondary" id="btnDefaultReportCols">Reset Defaults</button>
+                </div>
+                <div id="repColumnsCheckboxes" class="vstack gap-2"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-sm btn-gradient-primary">Apply Columns</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Detailed Agent Drilldown Report Modal (Filtered Analytics) -->
+<div class="modal fade" id="reportAgentDetailModal" tabindex="-1" role="dialog">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <h5 class="modal-title font-weight-bold mb-0" id="repAgDetTitle">In-Detail Agent Report</h5>
+                    <small class="text-muted" id="repAgDetMeta">-</small>
+                </div>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <div class="modal-body" id="repAgDetBody"></div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-sm btn-outline-primary" id="repAgDetOpenProfileBtn"><i class="fas fa-id-card mr-1"></i>Open Full Agent Workspace</button>
+                <button type="button" class="btn btn-sm btn-secondary" data-dismiss="modal">Close</button>
             </div>
         </div>
     </div>

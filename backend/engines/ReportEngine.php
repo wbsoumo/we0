@@ -371,6 +371,7 @@ class ReportEngine
             'summary'       => [
                 'total_submitted' => (int) ($summary['total_submitted'] ?? 0),
                 'in_progress'     => (int) ($summary['in_progress'] ?? 0),
+                'pending_count'   => (int) ($summary['in_progress'] ?? 0),
                 'approved_count'  => (int) ($summary['approved_count'] ?? 0),
                 'rejected_count'  => (int) ($summary['rejected_count'] ?? 0),
                 'on_hold_count'   => (int) ($summary['on_hold_count'] ?? 0),
@@ -414,5 +415,418 @@ class ReportEngine
             'approved_count'  => (int) ($stats['approved_count'] ?? 0),
             'rejected_count'  => (int) ($stats['rejected_count'] ?? 0),
         ];
+    }
+
+    private static function buildAppFilterSql(array $filters, string $alias = 'a'): array
+    {
+        $clauses = ['1=1'];
+        $params = [];
+
+        if (!empty($filters['campaign_id'])) {
+            $clauses[] = "{$alias}.campaign_id = ?";
+            $params[] = (int) $filters['campaign_id'];
+        }
+        if (!empty($filters['date_from']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $filters['date_from'])) {
+            $clauses[] = "DATE({$alias}.created_at) >= ?";
+            $params[] = (string) $filters['date_from'];
+        }
+        if (!empty($filters['date_to']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $filters['date_to'])) {
+            $clauses[] = "DATE({$alias}.created_at) <= ?";
+            $params[] = (string) $filters['date_to'];
+        }
+        if (!empty($filters['time_from']) && preg_match('/^\d{2}:\d{2}(:\d{2})?$/', (string) $filters['time_from'])) {
+            $tf = strlen((string) $filters['time_from']) === 5 ? $filters['time_from'] . ':00' : (string) $filters['time_from'];
+            $clauses[] = "TIME({$alias}.created_at) >= ?";
+            $params[] = $tf;
+        }
+        if (!empty($filters['time_to']) && preg_match('/^\d{2}:\d{2}(:\d{2})?$/', (string) $filters['time_to'])) {
+            $tt = strlen((string) $filters['time_to']) === 5 ? $filters['time_to'] . ':59' : (string) $filters['time_to'];
+            $clauses[] = "TIME({$alias}.created_at) <= ?";
+            $params[] = $tt;
+        }
+
+        return ['sql' => implode(' AND ', $clauses), 'params' => $params];
+    }
+
+    public static function generateReport(string $type, array $filters = []): array
+    {
+        $pdo = Database::pdo();
+        $hbTtl = max(30, (int) (env('MANAGER_HEARTBEAT_TTL_SECONDS', '90') ?: 90));
+        $appFilter = self::buildAppFilterSql($filters, 'a');
+        $search = trim((string) ($filters['search'] ?? ''));
+        $statusFilter = trim((string) ($filters['status'] ?? ''));
+
+        if ($type === 'agents') {
+            $whereUser = ' WHERE 1=1';
+            $uParams = [];
+            if ($statusFilter !== '' && in_array($statusFilter, ['active', 'inactive', 'suspended'], true)) {
+                $whereUser .= ' AND u.status = ?';
+                $uParams[] = $statusFilter;
+            }
+            if ($search !== '') {
+                $like = '%' . $search . '%';
+                $whereUser .= ' AND (CAST(u.id AS CHAR) = ? OR COALESCE(u.agent_code, "") LIKE ? OR u.full_name LIKE ? OR u.mobile LIKE ? OR COALESCE(u.email, "") LIKE ?)';
+                array_push($uParams, $search, $like, $like, $like, $like);
+            }
+
+            $sql = "SELECT u.id, COALESCE(u.agent_code, CONCAT('AG', LPAD(u.id, 4, '0'))) AS agent_code,
+                           u.full_name, u.mobile, u.email, u.status, u.last_login_at, u.created_at,
+                           COUNT(CASE WHEN a.id IS NOT NULL AND a.status != 'Draft' THEN 1 END) AS total_done,
+                           SUM(CASE WHEN a.status IN ('Approved', 'Completed') THEN 1 ELSE 0 END) AS approved_done,
+                           SUM(CASE WHEN a.status IN ('Queued','Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted') THEN 1 ELSE 0 END) AS pending_done,
+                           SUM(CASE WHEN a.status = 'On Hold' THEN 1 ELSE 0 END) AS hold_count,
+                           SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count,
+                           SUM(CASE WHEN a.status = 'Draft' THEN 1 ELSE 0 END) AS drafts_count,
+                           SUM(CASE WHEN a.status IN ('OTP Required', 'Verification Pending') THEN 1 ELSE 0 END) AS otp_pending_count,
+                           COALESCE(SUM(CASE WHEN a.status IN ('Approved', 'Completed') THEN a.commission_snapshot ELSE 0 END), 0) AS filtered_commission,
+                           COALESCE((SELECT SUM(wt.amount) FROM wallet_transactions wt WHERE wt.user_id = u.id AND wt.tx_type = 'credit' AND wt.category = 'commission'), 0) AS total_earned,
+                           COALESCE((SELECT SUM(wt.amount) FROM wallet_transactions wt WHERE wt.user_id = u.id AND wt.tx_type = 'debit'), 0) AS total_debits,
+                           COALESCE((SELECT SUM(wr.amount) FROM withdrawal_requests wr WHERE wr.user_id = u.id AND wr.status IN ('pending','approved')), 0) AS pending_withdrawals,
+                           COALESCE((SELECT SUM(wr.amount) FROM withdrawal_requests wr WHERE wr.user_id = u.id AND wr.status = 'paid'), 0) AS paid_withdrawals
+                    FROM users u
+                    INNER JOIN roles r ON r.id = u.role_id AND r.slug = 'field_agent'
+                    LEFT JOIN applications a ON a.agent_id = u.id AND {$appFilter['sql']}
+                    {$whereUser}
+                    GROUP BY u.id
+                    ORDER BY total_done DESC, approved_done DESC, u.id DESC
+                    LIMIT 500";
+            $stmt = $pdo->prepare($sql);
+            $stmt->execute(array_merge($appFilter['params'], $uParams));
+            $rows = $stmt->fetchAll();
+
+            $sumTotal = 0;
+            $sumApproved = 0;
+            $sumPending = 0;
+            $sumRejected = 0;
+            foreach ($rows as &$r) {
+                $r['id'] = (int) $r['id'];
+                $r['total_done'] = (int) ($r['total_done'] ?? 0);
+                $r['approved_done'] = (int) ($r['approved_done'] ?? 0);
+                $r['pending_done'] = (int) ($r['pending_done'] ?? 0);
+                $r['hold_count'] = (int) ($r['hold_count'] ?? 0);
+                $r['rejected_count'] = (int) ($r['rejected_count'] ?? 0);
+                $r['drafts_count'] = (int) ($r['drafts_count'] ?? 0);
+                $r['otp_pending_count'] = (int) ($r['otp_pending_count'] ?? 0);
+                $r['approval_rate'] = $r['total_done'] > 0 ? round(($r['approved_done'] / $r['total_done']) * 100, 1) : 0.0;
+                $r['filtered_commission'] = round((float) ($r['filtered_commission'] ?? 0), 2);
+                $r['total_earned'] = round((float) ($r['total_earned'] ?? 0), 2);
+                $r['paid_withdrawals'] = round((float) ($r['paid_withdrawals'] ?? 0), 2);
+                $r['available_balance'] = round(max(0.0, (float) $r['total_earned'] - (float) $r['total_debits'] - (float) $r['pending_withdrawals']), 2);
+                $sumTotal += $r['total_done'];
+                $sumApproved += $r['approved_done'];
+                $sumPending += $r['pending_done'];
+                $sumRejected += $r['rejected_count'];
+            }
+            return [
+                'type' => 'agents',
+                'summary' => [
+                    'entities' => count($rows),
+                    'total_done' => $sumTotal,
+                    'approved_done' => $sumApproved,
+                    'pending_done' => $sumPending,
+                    'rejected_count' => $sumRejected,
+                ],
+                'rows' => $rows,
+            ];
+        }
+
+        if ($type === 'managers') {
+            $whereMgr = ' WHERE 1=1';
+            $mParams = [];
+            if ($statusFilter !== '' && in_array($statusFilter, ['active', 'inactive', 'suspended', 'online', 'busy', 'offline'], true)) {
+                if (in_array($statusFilter, ['active', 'inactive', 'suspended'], true)) {
+                    $whereMgr .= ' AND u.status = ?';
+                } else {
+                    $whereMgr .= ' AND u.availability_status = ?';
+                }
+                $mParams[] = $statusFilter;
+            }
+            if ($search !== '') {
+                $like = '%' . $search . '%';
+                $whereMgr .= ' AND (CAST(u.id AS CHAR) = ? OR u.full_name LIKE ? OR u.mobile LIKE ? OR COALESCE(u.email, "") LIKE ?)';
+                array_push($mParams, $search, $like, $like, $like);
+            }
+
+            $sql = "SELECT u.id, u.full_name, u.email, u.mobile, u.status,
+                           CASE
+                               WHEN u.availability_status IN ('online','busy') AND u.last_heartbeat_at IS NOT NULL AND u.last_heartbeat_at >= DATE_SUB(NOW(), INTERVAL {$hbTtl} SECOND)
+                               THEN u.availability_status
+                               ELSE 'offline'
+                           END AS availability_status,
+                           u.max_active_leads, u.daily_target, u.monthly_target, u.last_heartbeat_at, u.last_login_at,
+                           COUNT(a.id) AS total_handled,
+                           SUM(CASE WHEN a.status IN ('Assigned','Processing','OTP Required','Documents Required','Verification Pending') THEN 1 ELSE 0 END) AS active_assigned,
+                           SUM(CASE WHEN a.status IN ('Processing Completed','Pending Admin Review','Completed','In Review','Approved') THEN 1 ELSE 0 END) AS completed_done,
+                           SUM(CASE WHEN a.status = 'Approved' THEN 1 ELSE 0 END) AS approved_done,
+                           SUM(CASE WHEN a.status IN ('Pending Admin Review','Processing Completed','In Review','Verification Successful') THEN 1 ELSE 0 END) AS pending_review,
+                           SUM(CASE WHEN a.status = 'On Hold' THEN 1 ELSE 0 END) AS hold_count,
+                           SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count,
+                           SUM(CASE WHEN a.status IN ('Processing Completed','Pending Admin Review','Completed','In Review','Approved','Rejected') AND DATE(COALESCE(a.approved_at, a.completed_at, a.updated_at)) = CURDATE() THEN 1 ELSE 0 END) AS today_completed,
+                           SUM(CASE WHEN a.status IN ('Processing Completed','Pending Admin Review','Completed','In Review','Approved','Rejected') AND DATE_FORMAT(COALESCE(a.approved_at, a.completed_at, a.updated_at), '%Y-%m') = DATE_FORMAT(NOW(), '%Y-%m') THEN 1 ELSE 0 END) AS month_completed,
+                           (SELECT COUNT(*) FROM application_otp_requests r2 WHERE r2.requested_by = u.id) AS otp_requests_handled
+                    FROM users u
+                    INNER JOIN roles r ON r.id = u.role_id AND r.slug = 'backend_manager'
+                    LEFT JOIN applications a ON a.assigned_manager_id = u.id AND {$appFilter['sql']}
+                    {$whereMgr}
+                    GROUP BY u.id
+                    ORDER BY completed_done DESC, total_handled DESC, u.id DESC
+                    LIMIT 500";
+            $stmt = $pdo->prepare($sql);
+            $stmt->execute(array_merge($appFilter['params'], $mParams));
+            $rows = $stmt->fetchAll();
+
+            $sumHandled = 0;
+            $sumCompleted = 0;
+            $sumActive = 0;
+            $sumRejected = 0;
+            foreach ($rows as &$r) {
+                $r['id'] = (int) $r['id'];
+                $r['max_active_leads'] = (int) ($r['max_active_leads'] ?? 5);
+                $r['daily_target'] = (int) ($r['daily_target'] ?? 10);
+                $r['monthly_target'] = (int) ($r['monthly_target'] ?? 200);
+                $r['total_handled'] = (int) ($r['total_handled'] ?? 0);
+                $r['active_assigned'] = (int) ($r['active_assigned'] ?? 0);
+                $r['completed_done'] = (int) ($r['completed_done'] ?? 0);
+                $r['approved_done'] = (int) ($r['approved_done'] ?? 0);
+                $r['pending_review'] = (int) ($r['pending_review'] ?? 0);
+                $r['hold_count'] = (int) ($r['hold_count'] ?? 0);
+                $r['rejected_count'] = (int) ($r['rejected_count'] ?? 0);
+                $r['today_completed'] = (int) ($r['today_completed'] ?? 0);
+                $r['month_completed'] = (int) ($r['month_completed'] ?? 0);
+                $r['otp_requests_handled'] = (int) ($r['otp_requests_handled'] ?? 0);
+                $r['daily_progress_pct'] = $r['daily_target'] > 0 ? min(100, (int) round(($r['today_completed'] / $r['daily_target']) * 100)) : 100;
+                $r['monthly_progress_pct'] = $r['monthly_target'] > 0 ? min(100, (int) round(($r['month_completed'] / $r['monthly_target']) * 100)) : 100;
+                $r['completion_rate'] = $r['total_handled'] > 0 ? round(($r['completed_done'] / $r['total_handled']) * 100, 1) : 0.0;
+                $sumHandled += $r['total_handled'];
+                $sumCompleted += $r['completed_done'];
+                $sumActive += $r['active_assigned'];
+                $sumRejected += $r['rejected_count'];
+            }
+            return [
+                'type' => 'managers',
+                'summary' => [
+                    'entities' => count($rows),
+                    'total_done' => $sumHandled,
+                    'approved_done' => $sumCompleted,
+                    'pending_done' => $sumActive,
+                    'rejected_count' => $sumRejected,
+                ],
+                'rows' => $rows,
+            ];
+        }
+
+        if ($type === 'campaigns') {
+            $whereCamp = ' WHERE 1=1';
+            $cParams = [];
+            if ($statusFilter !== '' && in_array($statusFilter, ['draft', 'published', 'paused', 'closed'], true)) {
+                $whereCamp .= ' AND c.status = ?';
+                $cParams[] = $statusFilter;
+            }
+            if (!empty($filters['campaign_id'])) {
+                $whereCamp .= ' AND c.id = ?';
+                $cParams[] = (int) $filters['campaign_id'];
+            }
+            if ($search !== '') {
+                $like = '%' . $search . '%';
+                $whereCamp .= ' AND (CAST(c.id AS CHAR) = ? OR c.title LIKE ? OR c.category LIKE ?)';
+                array_push($cParams, $search, $like, $like);
+            }
+
+            $sql = "SELECT c.id, c.title, c.category, c.status, c.visibility, c.commission_amount,
+                           COUNT(CASE WHEN a.id IS NOT NULL AND a.status != 'Draft' THEN 1 END) AS total_done,
+                           SUM(CASE WHEN a.status IN ('Approved', 'Completed') THEN 1 ELSE 0 END) AS approved_done,
+                           SUM(CASE WHEN a.status IN ('Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted') THEN 1 ELSE 0 END) AS pending_done,
+                           SUM(CASE WHEN a.status = 'Queued' THEN 1 ELSE 0 END) AS queued_count,
+                           SUM(CASE WHEN a.status = 'On Hold' THEN 1 ELSE 0 END) AS hold_count,
+                           SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count,
+                           SUM(CASE WHEN a.status = 'Draft' THEN 1 ELSE 0 END) AS drafts_count,
+                           COALESCE(SUM(CASE WHEN a.status IN ('Approved', 'Completed') THEN a.commission_snapshot ELSE 0 END), 0) AS total_payout,
+                           (SELECT COUNT(*) FROM campaign_agent_access caa WHERE caa.campaign_id = c.id AND caa.status = 'approved') AS approved_agents,
+                           (SELECT COUNT(*) FROM campaign_agent_access caa WHERE caa.campaign_id = c.id AND caa.status = 'pending') AS pending_access
+                    FROM campaigns c
+                    LEFT JOIN applications a ON a.campaign_id = c.id AND {$appFilter['sql']}
+                    {$whereCamp}
+                    GROUP BY c.id
+                    ORDER BY total_done DESC, c.id DESC";
+            $stmt = $pdo->prepare($sql);
+            $stmt->execute(array_merge($appFilter['params'], $cParams));
+            $rows = $stmt->fetchAll();
+
+            $sumTotal = 0;
+            $sumApproved = 0;
+            $sumPending = 0;
+            $sumRejected = 0;
+            foreach ($rows as &$r) {
+                $r['id'] = (int) $r['id'];
+                $r['commission_amount'] = round((float) ($r['commission_amount'] ?? 0), 2);
+                $r['total_done'] = (int) ($r['total_done'] ?? 0);
+                $r['approved_done'] = (int) ($r['approved_done'] ?? 0);
+                $r['pending_done'] = (int) ($r['pending_done'] ?? 0);
+                $r['queued_count'] = (int) ($r['queued_count'] ?? 0);
+                $r['hold_count'] = (int) ($r['hold_count'] ?? 0);
+                $r['rejected_count'] = (int) ($r['rejected_count'] ?? 0);
+                $r['drafts_count'] = (int) ($r['drafts_count'] ?? 0);
+                $r['total_payout'] = round((float) ($r['total_payout'] ?? 0), 2);
+                $r['approved_agents'] = (int) ($r['approved_agents'] ?? 0);
+                $r['pending_access'] = (int) ($r['pending_access'] ?? 0);
+                $r['approval_rate'] = $r['total_done'] > 0 ? round(($r['approved_done'] / $r['total_done']) * 100, 1) : 0.0;
+                $sumTotal += $r['total_done'];
+                $sumApproved += $r['approved_done'];
+                $sumPending += $r['pending_done'] + $r['queued_count'];
+                $sumRejected += $r['rejected_count'];
+            }
+            return [
+                'type' => 'campaigns',
+                'summary' => [
+                    'entities' => count($rows),
+                    'total_done' => $sumTotal,
+                    'approved_done' => $sumApproved,
+                    'pending_done' => $sumPending,
+                    'rejected_count' => $sumRejected,
+                ],
+                'rows' => $rows,
+            ];
+        }
+
+        // Default: Overall Website Report (time-wise / date-wise breakdown)
+        $groupBy = in_array(($filters['group_by'] ?? 'daily'), ['daily', 'hourly', 'monthly'], true)
+            ? (string) $filters['group_by']
+            : 'daily';
+
+        $periodExpr = match ($groupBy) {
+            'hourly'  => "DATE_FORMAT(a.created_at, '%H:00')",
+            'monthly' => "DATE_FORMAT(a.created_at, '%Y-%m')",
+            default   => "DATE(a.created_at)",
+        };
+
+        $sql = "SELECT {$periodExpr} AS period_label,
+                       COUNT(CASE WHEN a.status != 'Draft' THEN 1 END) AS total_done,
+                       SUM(CASE WHEN a.status IN ('Approved', 'Completed') THEN 1 ELSE 0 END) AS approved_done,
+                       SUM(CASE WHEN a.status IN ('Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted') THEN 1 ELSE 0 END) AS pending_done,
+                       SUM(CASE WHEN a.status = 'Queued' THEN 1 ELSE 0 END) AS queued_count,
+                       SUM(CASE WHEN a.status = 'On Hold' THEN 1 ELSE 0 END) AS hold_count,
+                       SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count,
+                       SUM(CASE WHEN a.status = 'Draft' THEN 1 ELSE 0 END) AS drafts_count,
+                       COUNT(DISTINCT a.agent_id) AS active_agents,
+                       COUNT(DISTINCT CASE WHEN a.assigned_manager_id IS NOT NULL THEN a.assigned_manager_id END) AS active_managers,
+                       COALESCE(SUM(CASE WHEN a.status IN ('Approved', 'Completed') THEN a.commission_snapshot ELSE 0 END), 0) AS commission_credited
+                FROM applications a
+                WHERE {$appFilter['sql']}
+                GROUP BY period_label
+                ORDER BY period_label DESC
+                LIMIT 365";
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($appFilter['params']);
+        $rows = $stmt->fetchAll();
+
+        if ($search !== '') {
+            $qLower = strtolower($search);
+            $rows = array_values(array_filter($rows, static fn(array $r): bool => str_contains(strtolower((string) $r['period_label']), $qLower)));
+        }
+
+        $sumTotal = 0;
+        $sumApproved = 0;
+        $sumPending = 0;
+        $sumRejected = 0;
+        foreach ($rows as &$r) {
+            $r['total_done'] = (int) ($r['total_done'] ?? 0);
+            $r['approved_done'] = (int) ($r['approved_done'] ?? 0);
+            $r['pending_done'] = (int) ($r['pending_done'] ?? 0);
+            $r['queued_count'] = (int) ($r['queued_count'] ?? 0);
+            $r['hold_count'] = (int) ($r['hold_count'] ?? 0);
+            $r['rejected_count'] = (int) ($r['rejected_count'] ?? 0);
+            $r['drafts_count'] = (int) ($r['drafts_count'] ?? 0);
+            $r['active_agents'] = (int) ($r['active_agents'] ?? 0);
+            $r['active_managers'] = (int) ($r['active_managers'] ?? 0);
+            $r['commission_credited'] = round((float) ($r['commission_credited'] ?? 0), 2);
+            $r['approval_rate'] = $r['total_done'] > 0 ? round(($r['approved_done'] / $r['total_done']) * 100, 1) : 0.0;
+            $sumTotal += $r['total_done'];
+            $sumApproved += $r['approved_done'];
+            $sumPending += $r['pending_done'] + $r['queued_count'];
+            $sumRejected += $r['rejected_count'];
+        }
+
+        return [
+            'type' => 'overall',
+            'group_by' => $groupBy,
+            'summary' => [
+                'entities' => count($rows),
+                'total_done' => $sumTotal,
+                'approved_done' => $sumApproved,
+                'pending_done' => $sumPending,
+                'rejected_count' => $sumRejected,
+            ],
+            'rows' => $rows,
+        ];
+    }
+
+    public static function filteredAgentDetailReport(int $agentId, array $filters = []): array
+    {
+        $pdo = Database::pdo();
+        $base = self::agentDetailReport($agentId);
+        $appFilter = self::buildAppFilterSql($filters, 'a');
+
+        // Campaign-wise breakdown for this agent
+        $cStmt = $pdo->prepare(
+            "SELECT c.id AS campaign_id, c.title AS campaign_title, c.category,
+                    COUNT(CASE WHEN a.status != 'Draft' THEN 1 END) AS total_done,
+                    SUM(CASE WHEN a.status IN ('Approved', 'Completed') THEN 1 ELSE 0 END) AS approved_done,
+                    SUM(CASE WHEN a.status IN ('Queued','Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted') THEN 1 ELSE 0 END) AS pending_done,
+                    SUM(CASE WHEN a.status = 'On Hold' THEN 1 ELSE 0 END) AS hold_count,
+                    SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count,
+                    COALESCE(SUM(CASE WHEN a.status IN ('Approved', 'Completed') THEN a.commission_snapshot ELSE 0 END), 0) AS earned_commission
+             FROM applications a
+             INNER JOIN campaigns c ON c.id = a.campaign_id
+             WHERE a.agent_id = ? AND {$appFilter['sql']}
+             GROUP BY c.id
+             ORDER BY total_done DESC"
+        );
+        $cStmt->execute(array_merge([$agentId], $appFilter['params']));
+        $byCampaign = $cStmt->fetchAll();
+
+        // Time/Date-wise breakdown for this agent
+        $groupBy = in_array(($filters['group_by'] ?? 'daily'), ['daily', 'hourly', 'monthly'], true)
+            ? (string) $filters['group_by']
+            : 'daily';
+        $periodExpr = match ($groupBy) {
+            'hourly'  => "DATE_FORMAT(a.created_at, '%H:00')",
+            'monthly' => "DATE_FORMAT(a.created_at, '%Y-%m')",
+            default   => "DATE(a.created_at)",
+        };
+        $tStmt = $pdo->prepare(
+            "SELECT {$periodExpr} AS period_label,
+                    COUNT(CASE WHEN a.status != 'Draft' THEN 1 END) AS total_done,
+                    SUM(CASE WHEN a.status IN ('Approved', 'Completed') THEN 1 ELSE 0 END) AS approved_done,
+                    SUM(CASE WHEN a.status IN ('Queued','Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted') THEN 1 ELSE 0 END) AS pending_done,
+                    SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count
+             FROM applications a
+             WHERE a.agent_id = ? AND {$appFilter['sql']}
+             GROUP BY period_label
+             ORDER BY period_label DESC
+             LIMIT 90"
+        );
+        $tStmt->execute(array_merge([$agentId], $appFilter['params']));
+        $byPeriod = $tStmt->fetchAll();
+
+        // Filtered leads list
+        $lStmt = $pdo->prepare(
+            "SELECT a.id, a.app_uid, a.customer_name, a.customer_mobile, a.status,
+                    a.commission_snapshot, a.created_at, c.title AS campaign_title, mg.full_name AS manager_name
+             FROM applications a
+             INNER JOIN campaigns c ON c.id = a.campaign_id
+             LEFT JOIN users mg ON mg.id = a.assigned_manager_id
+             WHERE a.agent_id = ? AND {$appFilter['sql']}
+             ORDER BY a.id DESC LIMIT 200"
+        );
+        $lStmt->execute(array_merge([$agentId], $appFilter['params']));
+        $filteredLeads = $lStmt->fetchAll();
+
+        $base['filtered'] = [
+            'filters'      => $filters,
+            'by_campaign'  => $byCampaign,
+            'by_period'    => $byPeriod,
+            'applications' => $filteredLeads,
+        ];
+        return $base;
     }
 }

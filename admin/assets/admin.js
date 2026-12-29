@@ -50,6 +50,22 @@ $(function () {
     let isSendingNotif = false;
     let lastNotifRes = { notifications: [], dispatches: [] };
     const notifSendingModal = makeModal('#notifSendingModal');
+    const reportFiltersModal = makeModal('#reportFiltersModal');
+    const reportColumnsModal = makeModal('#reportColumnsModal');
+    const reportAgentDetailModal = makeModal('#reportAgentDetailModal');
+    let currentReportType = 'agents';
+    let lastReportRes = null;
+    let repFilters = {
+        preset: 'all',
+        date_from: '',
+        date_to: '',
+        time_from: '',
+        time_to: '',
+        group_by: 'daily',
+        campaign_id: '',
+        status: '',
+        search: ''
+    };
 
     function checkAuth(forceFetch = false) {
         if (!forceFetch && $('meta[name="pf-has-session"]').attr('content') !== '1') {
@@ -139,7 +155,8 @@ $(function () {
     }
 
     function loadTabData(tab) {
-        if (tab === 'overview' || tab === 'reports') { loadDashboard(); if (tab === 'reports') loadAuditLogs(); }
+        if (tab === 'overview') loadDashboard();
+        if (tab === 'reports') { loadReports(); loadAuditLogs(); }
         if (tab === 'campaigns') { loadCampaigns(); loadAccessRequests(); }
         if (tab === 'applications' || tab === 'overview') loadApplications();
         if (tab === 'application-workspace' && activeAppId > 0) refreshAdminAppWorkspace(false);
@@ -245,32 +262,6 @@ $(function () {
 
             const campRep = res.campaign_report || [];
             renderCampaignChart(campRep);
-            $('#reportCampaignsBody').html(campRep.map(c => `
-                <tr>
-                    <td class="font-weight-bold">${PF.esc(c.title)}</td>
-                    <td>${PF.statusBadge(c.status)}</td>
-                    <td>${c.total_apps}</td>
-                    <td>${c.queued_apps || 0}</td>
-                    <td>${c.approved_apps || 0}</td>
-                    <td>${c.rejected_apps || 0}</td>
-                </tr>`).join('') || '<tr><td colspan="6" class="text-center text-muted py-3">No campaigns yet.</td></tr>');
-
-            $('#reportAgentsBody').html((res.agent_report || []).map(a => `
-                <tr>
-                    <td><div class="d-flex align-items-center gap-2">${PF.avatar(a.full_name)}<div><div class="font-weight-bold">${PF.esc(a.full_name)}</div><div class="text-muted small">${PF.esc(a.mobile)}</div></div></div></td>
-                    <td>${a.total_submitted}</td>
-                    <td>${a.approved_count || 0}</td>
-                    <td class="font-weight-bold">${PF.money(a.earned_total)}</td>
-                </tr>`).join('') || '<tr><td colspan="4" class="text-center text-muted py-3">No agents.</td></tr>');
-
-            $('#reportManagersBody').html((res.manager_report || []).map(m => `
-                <tr>
-                    <td><div class="d-flex align-items-center gap-2">${PF.avatar(m.full_name, 'backend_manager')}<div><div class="font-weight-bold">${PF.esc(m.full_name)}</div><div class="mt-1">${PF.statusBadge(m.availability_status || 'offline')}</div></div></div></td>
-                    <td>${m.today_completed || 0} / <strong>${m.daily_target || 10}</strong> <span class="badge badge-light border">${m.daily_progress_pct || 0}%</span></td>
-                    <td>${m.month_completed || 0} / <strong>${m.monthly_target || 200}</strong> <span class="badge badge-light border">${m.monthly_progress_pct || 0}%</span></td>
-                    <td><span class="text-success font-weight-bold">${m.approved_count || 0}</span> / <span class="text-muted">${m.on_hold_count || 0}</span> / <span class="text-danger">${m.rejected_count || 0}</span></td>
-                    <td class="text-right"><div class="pf-actions"><button class="btn btn-sm btn-outline-primary btn-view-mgr" data-id="${m.id}">Details</button></div></td>
-                </tr>`).join('') || '<tr><td colspan="5" class="text-center text-muted py-3">No managers.</td></tr>');
         });
     }
 
@@ -2380,6 +2371,433 @@ $(function () {
                 renderFcmStatus(res.fcm);
                 PF.toast('Firebase credentials removed from server.');
             });
+    });
+
+    // ------------------------------------------------------------------
+    // Unified 4-Type Reports Center (Field Agent, Manager, Overall, Campaign)
+    // ------------------------------------------------------------------
+    const REPORT_COLUMN_CATALOG = {
+        agents: [
+            { key: 'agent_code', label: 'Agent Code', def: true, fmt: r => `<span class="mono font-weight-bold text-primary">${PF.esc(r.agent_code)}</span>`, raw: r => r.agent_code },
+            { key: 'id', label: 'Agent ID', def: true, fmt: r => `<span class="mono">#${r.id}</span>`, raw: r => r.id },
+            { key: 'full_name', label: 'Agent Name', def: true, fmt: r => `<div class="d-flex align-items-center gap-2">${PF.avatar(r.full_name, 'field_agent')}<span class="font-weight-bold">${PF.esc(r.full_name)}</span></div>`, raw: r => r.full_name },
+            { key: 'mobile', label: 'Mobile', def: false, fmt: r => `<span class="mono">${PF.esc(r.mobile)}</span>`, raw: r => r.mobile },
+            { key: 'email', label: 'Email', def: false, fmt: r => PF.esc(r.email || '-'), raw: r => r.email || '' },
+            { key: 'status', label: 'Account Status', def: true, fmt: r => PF.statusBadge(r.status), raw: r => r.status },
+            { key: 'total_done', label: 'Total Done', def: true, fmt: r => `<strong>${r.total_done}</strong>`, raw: r => r.total_done },
+            { key: 'approved_done', label: 'Approved Done', def: true, fmt: r => `<span class="text-success font-weight-bold">${r.approved_done}</span>`, raw: r => r.approved_done },
+            { key: 'pending_done', label: 'Pending Done', def: true, fmt: r => `<span class="text-warning font-weight-bold">${r.pending_done}</span>`, raw: r => r.pending_done },
+            { key: 'rejected_count', label: 'Rejected', def: true, fmt: r => `<span class="text-danger font-weight-bold">${r.rejected_count}</span>`, raw: r => r.rejected_count },
+            { key: 'hold_count', label: 'On Hold', def: false, fmt: r => r.hold_count, raw: r => r.hold_count },
+            { key: 'drafts_count', label: 'Drafts Saved', def: false, fmt: r => r.drafts_count, raw: r => r.drafts_count },
+            { key: 'otp_pending_count', label: 'OTP Pending', def: false, fmt: r => r.otp_pending_count, raw: r => r.otp_pending_count },
+            { key: 'approval_rate', label: 'Approval Rate %', def: false, fmt: r => `<span class="badge badge-light border">${r.approval_rate}%</span>`, raw: r => r.approval_rate + '%' },
+            { key: 'filtered_commission', label: 'Filtered Earned', def: false, fmt: r => PF.money(r.filtered_commission), raw: r => r.filtered_commission },
+            { key: 'total_earned', label: 'Total Commission', def: false, fmt: r => `<strong>${PF.money(r.total_earned)}</strong>`, raw: r => r.total_earned },
+            { key: 'available_balance', label: 'Available Balance', def: false, fmt: r => `<span class="text-success font-weight-bold">${PF.money(r.available_balance)}</span>`, raw: r => r.available_balance },
+            { key: 'paid_withdrawals', label: 'Withdrawn Paid', def: false, fmt: r => PF.money(r.paid_withdrawals), raw: r => r.paid_withdrawals },
+            { key: 'last_login_at', label: 'Last Login', def: false, fmt: r => `<small class="text-muted">${PF.esc(r.last_login_at || 'Never')}</small>`, raw: r => r.last_login_at || '' },
+            { key: 'created_at', label: 'Joined Date', def: false, fmt: r => `<small class="text-muted">${PF.esc(r.created_at)}</small>`, raw: r => r.created_at }
+        ],
+        managers: [
+            { key: 'id', label: 'Manager ID', def: false, fmt: r => `<span class="mono">#${r.id}</span>`, raw: r => r.id },
+            { key: 'full_name', label: 'Manager Name', def: true, fmt: r => `<div class="d-flex align-items-center gap-2">${PF.avatar(r.full_name, 'backend_manager')}<span class="font-weight-bold">${PF.esc(r.full_name)}</span></div>`, raw: r => r.full_name },
+            { key: 'mobile', label: 'Mobile', def: false, fmt: r => `<span class="mono">${PF.esc(r.mobile)}</span>`, raw: r => r.mobile },
+            { key: 'email', label: 'Email', def: false, fmt: r => PF.esc(r.email || '-'), raw: r => r.email || '' },
+            { key: 'availability_status', label: 'Availability', def: true, fmt: r => PF.statusBadge(r.availability_status || 'offline'), raw: r => r.availability_status },
+            { key: 'active_assigned', label: 'Active Assigned', def: true, fmt: r => `${r.active_assigned} / ${r.max_active_leads}`, raw: r => r.active_assigned },
+            { key: 'total_handled', label: 'Total Handled', def: true, fmt: r => `<strong>${r.total_handled}</strong>`, raw: r => r.total_handled },
+            { key: 'completed_done', label: 'Completed Done', def: true, fmt: r => `<span class="text-primary font-weight-bold">${r.completed_done}</span>`, raw: r => r.completed_done },
+            { key: 'approved_done', label: 'Approved Done', def: true, fmt: r => `<span class="text-success font-weight-bold">${r.approved_done}</span>`, raw: r => r.approved_done },
+            { key: 'pending_review', label: 'Pending Review', def: true, fmt: r => `<span class="text-warning font-weight-bold">${r.pending_review}</span>`, raw: r => r.pending_review },
+            { key: 'rejected_count', label: 'Rejected', def: true, fmt: r => `<span class="text-danger font-weight-bold">${r.rejected_count}</span>`, raw: r => r.rejected_count },
+            { key: 'hold_count', label: 'On Hold', def: false, fmt: r => r.hold_count, raw: r => r.hold_count },
+            { key: 'today_completed', label: 'Daily Done / Target', def: false, fmt: r => `${r.today_completed} / ${r.daily_target} (${r.daily_progress_pct}%)`, raw: r => `${r.today_completed}/${r.daily_target}` },
+            { key: 'month_completed', label: 'Monthly Done / Target', def: false, fmt: r => `${r.month_completed} / ${r.monthly_target} (${r.monthly_progress_pct}%)`, raw: r => `${r.month_completed}/${r.monthly_target}` },
+            { key: 'completion_rate', label: 'Completion Rate %', def: false, fmt: r => `${r.completion_rate}%`, raw: r => r.completion_rate + '%' },
+            { key: 'otp_requests_handled', label: 'OTP Requests Handled', def: false, fmt: r => r.otp_requests_handled, raw: r => r.otp_requests_handled },
+            { key: 'last_heartbeat_at', label: 'Last Heartbeat', def: false, fmt: r => `<small class="text-muted">${PF.esc(r.last_heartbeat_at || '-')}</small>`, raw: r => r.last_heartbeat_at || '' }
+        ],
+        overall: [
+            { key: 'period_label', label: 'Date / Time Period', def: true, fmt: r => `<span class="mono font-weight-bold">${PF.esc(r.period_label || '-')}</span>`, raw: r => r.period_label },
+            { key: 'total_done', label: 'Total Done', def: true, fmt: r => `<strong>${r.total_done}</strong>`, raw: r => r.total_done },
+            { key: 'approved_done', label: 'Approved Done', def: true, fmt: r => `<span class="text-success font-weight-bold">${r.approved_done}</span>`, raw: r => r.approved_done },
+            { key: 'pending_done', label: 'Pending Done', def: true, fmt: r => `<span class="text-warning font-weight-bold">${r.pending_done}</span>`, raw: r => r.pending_done },
+            { key: 'queued_count', label: 'Queued', def: true, fmt: r => r.queued_count, raw: r => r.queued_count },
+            { key: 'rejected_count', label: 'Rejected', def: true, fmt: r => `<span class="text-danger font-weight-bold">${r.rejected_count}</span>`, raw: r => r.rejected_count },
+            { key: 'commission_credited', label: 'Commission Earned', def: true, fmt: r => `<strong>${PF.money(r.commission_credited)}</strong>`, raw: r => r.commission_credited },
+            { key: 'approval_rate', label: 'Approval Rate %', def: false, fmt: r => `${r.approval_rate}%`, raw: r => r.approval_rate + '%' },
+            { key: 'hold_count', label: 'On Hold', def: false, fmt: r => r.hold_count, raw: r => r.hold_count },
+            { key: 'drafts_count', label: 'Drafts Saved', def: false, fmt: r => r.drafts_count, raw: r => r.drafts_count },
+            { key: 'active_agents', label: 'Active Agents', def: false, fmt: r => r.active_agents, raw: r => r.active_agents },
+            { key: 'active_managers', label: 'Active Managers', def: false, fmt: r => r.active_managers, raw: r => r.active_managers }
+        ],
+        campaigns: [
+            { key: 'id', label: 'Campaign ID', def: true, fmt: r => `<span class="mono">#${r.id}</span>`, raw: r => r.id },
+            { key: 'title', label: 'Campaign Name', def: true, fmt: r => `<span class="font-weight-bold">${PF.esc(r.title)}</span>`, raw: r => r.title },
+            { key: 'category', label: 'Category', def: true, fmt: r => PF.esc(r.category), raw: r => r.category },
+            { key: 'status', label: 'Status', def: true, fmt: r => PF.statusBadge(r.status), raw: r => r.status },
+            { key: 'total_done', label: 'Total Done', def: true, fmt: r => `<strong>${r.total_done}</strong>`, raw: r => r.total_done },
+            { key: 'approved_done', label: 'Approved Done', def: true, fmt: r => `<span class="text-success font-weight-bold">${r.approved_done}</span>`, raw: r => r.approved_done },
+            { key: 'pending_done', label: 'Pending Done', def: true, fmt: r => `<span class="text-warning font-weight-bold">${r.pending_done}</span>`, raw: r => r.pending_done },
+            { key: 'queued_count', label: 'Queued', def: true, fmt: r => r.queued_count, raw: r => r.queued_count },
+            { key: 'rejected_count', label: 'Rejected', def: true, fmt: r => `<span class="text-danger font-weight-bold">${r.rejected_count}</span>`, raw: r => r.rejected_count },
+            { key: 'visibility', label: 'Visibility', def: false, fmt: r => PF.statusBadge(r.visibility), raw: r => r.visibility },
+            { key: 'commission_amount', label: 'Commission / Lead', def: false, fmt: r => PF.money(r.commission_amount), raw: r => r.commission_amount },
+            { key: 'total_payout', label: 'Total Payout', def: false, fmt: r => `<strong>${PF.money(r.total_payout)}</strong>`, raw: r => r.total_payout },
+            { key: 'approval_rate', label: 'Approval Rate %', def: false, fmt: r => `${r.approval_rate}%`, raw: r => r.approval_rate + '%' },
+            { key: 'hold_count', label: 'On Hold', def: false, fmt: r => r.hold_count, raw: r => r.hold_count },
+            { key: 'drafts_count', label: 'Drafts', def: false, fmt: r => r.drafts_count, raw: r => r.drafts_count },
+            { key: 'approved_agents', label: 'Approved Agents', def: false, fmt: r => r.approved_agents, raw: r => r.approved_agents },
+            { key: 'pending_access', label: 'Pending Access Req', def: false, fmt: r => r.pending_access, raw: r => r.pending_access }
+        ]
+    };
+
+    const selectedReportColumns = {
+        agents: new Set(REPORT_COLUMN_CATALOG.agents.filter(c => c.def).map(c => c.key)),
+        managers: new Set(REPORT_COLUMN_CATALOG.managers.filter(c => c.def).map(c => c.key)),
+        overall: new Set(REPORT_COLUMN_CATALOG.overall.filter(c => c.def).map(c => c.key)),
+        campaigns: new Set(REPORT_COLUMN_CATALOG.campaigns.filter(c => c.def).map(c => c.key))
+    };
+
+    function syncReportStatusDropdown() {
+        const $sel = $('#repQuickStatusFilter');
+        const cur = repFilters.status || '';
+        let opts = '<option value="">All Statuses</option>';
+        if (currentReportType === 'agents') {
+            opts += '<option value="active">Active Accounts</option><option value="inactive">Inactive Accounts</option><option value="suspended">Suspended Accounts</option>';
+        } else if (currentReportType === 'managers') {
+            opts += '<option value="online">Online Managers</option><option value="busy">Busy Managers</option><option value="offline">Offline Managers</option><option value="active">Active Accounts</option>';
+        } else if (currentReportType === 'campaigns') {
+            opts += '<option value="published">Published</option><option value="paused">Paused</option><option value="draft">Draft</option><option value="closed">Closed</option>';
+        }
+        $sel.html(opts).prop('disabled', currentReportType === 'overall');
+        if ($sel.find(`option[value="${cur}"]`).length) $sel.val(cur);
+        else { $sel.val(''); repFilters.status = ''; }
+    }
+
+    function updateReportFilterBadge() {
+        const parts = [];
+        if (repFilters.date_from || repFilters.date_to) {
+            parts.push(`${repFilters.date_from || '...'} to ${repFilters.date_to || '...'}`);
+        } else {
+            parts.push('All Time');
+        }
+        if (repFilters.time_from || repFilters.time_to) {
+            parts.push(`Time ${repFilters.time_from || '00:00'}-${repFilters.time_to || '23:59'}`);
+        }
+        if (repFilters.campaign_id) {
+            const c = (cachedCampaigns || []).find(x => String(x.id) === String(repFilters.campaign_id));
+            parts.push(c ? c.title : `Campaign #${repFilters.campaign_id}`);
+        } else {
+            parts.push('All Campaigns');
+        }
+        if (currentReportType === 'overall') {
+            parts.push(repFilters.group_by.toUpperCase());
+        }
+        $('#repActiveFiltersBadge').text(`Filters: ${parts.join(' • ')}`);
+    }
+
+    function populateReportCampaignFilter() {
+        const cur = repFilters.campaign_id || '';
+        $('#repFilterCampaignId').html(
+            '<option value="">All Campaigns</option>' +
+            (cachedCampaigns || []).map(c => `<option value="${c.id}">${PF.esc(c.title)}</option>`).join('')
+        ).val(cur);
+    }
+
+    function loadReports() {
+        syncReportStatusDropdown();
+        updateReportFilterBadge();
+        if (!cachedCampaigns.length) {
+            PF.api('GET', 'campaigns').done(res => {
+                cachedCampaigns = res.campaigns || [];
+                populateReportCampaignFilter();
+            });
+        } else {
+            populateReportCampaignFilter();
+        }
+
+        const params = {
+            type: currentReportType,
+            search: repFilters.search,
+            status: repFilters.status,
+            campaign_id: repFilters.campaign_id,
+            date_from: repFilters.date_from,
+            date_to: repFilters.date_to,
+            time_from: repFilters.time_from,
+            time_to: repFilters.time_to,
+            group_by: repFilters.group_by
+        };
+
+        PF.api('GET', 'reports', params).done(res => {
+            lastReportRes = res.report || { type: currentReportType, summary: {}, rows: [] };
+            renderReportsView();
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to load report.', 'error'));
+    }
+
+    function renderReportsView() {
+        const rep = lastReportRes || { summary: {}, rows: [] };
+        const s = rep.summary || {};
+        const rows = rep.rows || [];
+        const hasActionCol = currentReportType === 'agents' || currentReportType === 'managers';
+
+        const entityLabel = {
+            agents: 'Agents Listed',
+            managers: 'Managers Listed',
+            overall: 'Time Periods',
+            campaigns: 'Campaigns Listed'
+        }[currentReportType] || 'Records';
+
+        const cards = [
+            [entityLabel, s.entities ?? rows.length, 'text-dark'],
+            ['Total Done', s.total_done ?? 0, 'text-primary'],
+            ['Approved Done', s.approved_done ?? 0, 'text-success'],
+            ['Pending Done', s.pending_done ?? 0, 'text-warning'],
+            ['Rejected', s.rejected_count ?? 0, 'text-danger']
+        ];
+        $('#repSummaryRow').html(cards.map(([lbl, val, cls]) => `
+            <div class="col-6 col-md-4 col-lg mb-2">
+                <div class="pf-kpi-card text-center py-2">
+                    <div class="pf-kpi-label">${PF.esc(lbl)}</div>
+                    <div class="pf-kpi-val ${cls}" style="font-size:1.25rem;">${val}</div>
+                </div>
+            </div>`).join(''));
+
+        const activeCols = REPORT_COLUMN_CATALOG[currentReportType].filter(c => selectedReportColumns[currentReportType].has(c.key));
+        $('#repTableHead').html(
+            `<tr>${activeCols.map(c => `<th>${PF.esc(c.label)}</th>`).join('')}${hasActionCol ? '<th class="text-right">In-Detail</th>' : ''}</tr>`
+        );
+
+        $('#repTableBody').html(rows.map(r => {
+            const cells = activeCols.map(c => `<td>${c.fmt(r)}</td>`).join('');
+            let actCell = '';
+            if (currentReportType === 'agents') {
+                actCell = `<td class="text-right"><div class="pf-actions"><button type="button" class="btn btn-xs btn-outline-primary btn-rep-agent-detail" data-id="${r.id}"><i class="fas fa-chart-bar"></i><span>In-Detail</span></button></div></td>`;
+            } else if (currentReportType === 'managers') {
+                actCell = `<td class="text-right"><div class="pf-actions"><button type="button" class="btn btn-xs btn-outline-info btn-view-mgr" data-id="${r.id}"><i class="fas fa-chart-bar"></i><span>Details</span></button></div></td>`;
+            }
+            return `<tr>${cells}${actCell}</tr>`;
+        }).join('') || `<tr><td colspan="${activeCols.length + (hasActionCol ? 1 : 0)}" class="text-center text-muted py-4">No matching report data found for these filters.</td></tr>`);
+    }
+
+    $('#reportTypeTabs a').on('click', function (e) {
+        e.preventDefault();
+        $('#reportTypeTabs a').removeClass('active');
+        $(this).addClass('active');
+        currentReportType = $(this).data('report-type') || 'agents';
+        repFilters.status = '';
+        loadReports();
+    });
+
+    let repSearchTimer = null;
+    $('#repSearchInput').on('input', function () {
+        repFilters.search = $(this).val().trim();
+        clearTimeout(repSearchTimer);
+        repSearchTimer = setTimeout(loadReports, 280);
+    });
+    $('#repQuickStatusFilter').on('change', function () {
+        repFilters.status = $(this).val() || '';
+        loadReports();
+    });
+    $('#btnRefreshReport').on('click', loadReports);
+
+    $('#btnOpenReportFilters').on('click', function () {
+        populateReportCampaignFilter();
+        $('#repFilterPreset').val(repFilters.preset || 'all');
+        $('#repFilterDateFrom').val(repFilters.date_from || '');
+        $('#repFilterDateTo').val(repFilters.date_to || '');
+        $('#repFilterTimeFrom').val(repFilters.time_from || '');
+        $('#repFilterTimeTo').val(repFilters.time_to || '');
+        $('#repFilterGroupBy').val(repFilters.group_by || 'daily');
+        reportFiltersModal.show();
+    });
+
+    $('#repFilterPreset').on('change', function () {
+        const p = $(this).val();
+        const fmt = d => d.toISOString().slice(0, 10);
+        const now = new Date();
+        if (p === 'all') {
+            $('#repFilterDateFrom, #repFilterDateTo').val('');
+        } else if (p === 'today') {
+            $('#repFilterDateFrom, #repFilterDateTo').val(fmt(now));
+        } else if (p === 'yesterday') {
+            const y = new Date(now);
+            y.setDate(y.getDate() - 1);
+            $('#repFilterDateFrom, #repFilterDateTo').val(fmt(y));
+        } else if (p === 'last7') {
+            const s = new Date(now);
+            s.setDate(s.getDate() - 6);
+            $('#repFilterDateFrom').val(fmt(s));
+            $('#repFilterDateTo').val(fmt(now));
+        } else if (p === 'last30') {
+            const s = new Date(now);
+            s.setDate(s.getDate() - 29);
+            $('#repFilterDateFrom').val(fmt(s));
+            $('#repFilterDateTo').val(fmt(now));
+        } else if (p === 'this_month') {
+            const s = new Date(now.getFullYear(), now.getMonth(), 1);
+            $('#repFilterDateFrom').val(fmt(s));
+            $('#repFilterDateTo').val(fmt(now));
+        }
+    });
+
+    $('#reportFiltersForm').on('submit', function (e) {
+        e.preventDefault();
+        repFilters.preset = $('#repFilterPreset').val() || 'custom';
+        repFilters.date_from = $('#repFilterDateFrom').val() || '';
+        repFilters.date_to = $('#repFilterDateTo').val() || '';
+        repFilters.time_from = $('#repFilterTimeFrom').val() || '';
+        repFilters.time_to = $('#repFilterTimeTo').val() || '';
+        repFilters.group_by = $('#repFilterGroupBy').val() || 'daily';
+        repFilters.campaign_id = $('#repFilterCampaignId').val() || '';
+        reportFiltersModal.hide();
+        loadReports();
+    });
+
+    $('#btnResetReportFilters').on('click', function () {
+        repFilters = {
+            preset: 'all', date_from: '', date_to: '', time_from: '', time_to: '',
+            group_by: 'daily', campaign_id: '', status: '', search: ''
+        };
+        $('#repSearchInput').val('');
+        $('#repQuickStatusFilter').val('');
+        reportFiltersModal.hide();
+        loadReports();
+    });
+
+    function renderColumnsModalCheckboxes() {
+        const cols = REPORT_COLUMN_CATALOG[currentReportType] || [];
+        const curSet = selectedReportColumns[currentReportType];
+        $('#repColsModalSub').text(`Select visible columns/parameters for ${currentReportType.toUpperCase()} report.`);
+        $('#repColumnsCheckboxes').html(cols.map(c => `
+            <label class="pf-inset-card p-2 px-3 d-flex align-items-center justify-content-between mb-0" style="cursor:pointer;">
+                <span class="small font-weight-bold">${PF.esc(c.label)}</span>
+                <input type="checkbox" class="rep-col-chk" value="${PF.esc(c.key)}" ${curSet.has(c.key) ? 'checked' : ''}>
+            </label>`).join(''));
+    }
+
+    $('#btnOpenReportColumns').on('click', function () {
+        renderColumnsModalCheckboxes();
+        reportColumnsModal.show();
+    });
+
+    $('#btnSelectAllReportCols').on('click', () => $('.rep-col-chk').prop('checked', true));
+    $('#btnDefaultReportCols').on('click', function () {
+        const cols = REPORT_COLUMN_CATALOG[currentReportType] || [];
+        selectedReportColumns[currentReportType] = new Set(cols.filter(c => c.def).map(c => c.key));
+        renderColumnsModalCheckboxes();
+    });
+
+    $('#reportColumnsForm').on('submit', function (e) {
+        e.preventDefault();
+        const picked = $('.rep-col-chk:checked').map(function () { return $(this).val(); }).get();
+        if (!picked.length) {
+            PF.toast('Select at least one parameter to display.', 'warning');
+            return;
+        }
+        selectedReportColumns[currentReportType] = new Set(picked);
+        reportColumnsModal.hide();
+        renderReportsView();
+    });
+
+    $('#btnExportReportCsv').on('click', function () {
+        const rows = (lastReportRes && lastReportRes.rows) ? lastReportRes.rows : [];
+        if (!rows.length) {
+            PF.toast('No report rows to export.', 'warning');
+            return;
+        }
+        const activeCols = REPORT_COLUMN_CATALOG[currentReportType].filter(c => selectedReportColumns[currentReportType].has(c.key));
+        PF.exportCsv(
+            `pulseflow-${currentReportType}-report.csv`,
+            activeCols.map(c => c.label),
+            rows.map(r => activeCols.map(c => c.raw(r)))
+        );
+    });
+
+    $(document).on('click', '.btn-rep-agent-detail', function () {
+        const agentId = Number($(this).data('id'));
+        PF.api('GET', `reports/agent/${agentId}`, {
+            campaign_id: repFilters.campaign_id,
+            date_from: repFilters.date_from,
+            date_to: repFilters.date_to,
+            time_from: repFilters.time_from,
+            time_to: repFilters.time_to,
+            group_by: repFilters.group_by
+        }).done(res => {
+            const rep = res.report || {};
+            const p = rep.profile || {};
+            const f = rep.filtered || {};
+            const w = rep.wallet || {};
+            const leads = f.applications || [];
+            const byCamp = f.by_campaign || [];
+            const byPeriod = f.by_period || [];
+
+            $('#repAgDetTitle').text(`${p.full_name || 'Agent'} (${p.agent_code || 'AG' + String(p.id || 0).padStart(4, '0')}) — In-Detail Report`);
+            $('#repAgDetMeta').text(`ID #${p.id || '-'} • ${p.mobile || '-'} • Status: ${p.status || 'active'} • Balance: ${PF.money(w.available_balance || 0)}`);
+            $('#repAgDetOpenProfileBtn').data('id', p.id);
+
+            const campRows = byCamp.map(c => `
+                <tr>
+                    <td class="font-weight-bold">${PF.esc(c.campaign_title)}</td>
+                    <td>${c.total_done}</td>
+                    <td class="text-success font-weight-bold">${c.approved_done}</td>
+                    <td class="text-warning">${c.pending_done}</td>
+                    <td class="text-danger">${c.rejected_count}</td>
+                    <td>${PF.money(c.earned_commission)}</td>
+                </tr>`).join('') || '<tr><td colspan="6" class="text-center text-muted py-2">No campaign activity in selected range.</td></tr>';
+
+            const periodRows = byPeriod.map(pr => `
+                <tr>
+                    <td class="mono font-weight-bold">${PF.esc(pr.period_label)}</td>
+                    <td>${pr.total_done}</td>
+                    <td class="text-success font-weight-bold">${pr.approved_done}</td>
+                    <td class="text-warning">${pr.pending_done}</td>
+                    <td class="text-danger">${pr.rejected_count}</td>
+                </tr>`).join('') || '<tr><td colspan="5" class="text-center text-muted py-2">No period activity in selected range.</td></tr>';
+
+            const leadRows = leads.map(l => `
+                <tr>
+                    <td class="mono font-weight-bold">${PF.esc(l.app_uid)}</td>
+                    <td>${PF.esc(l.campaign_title)}</td>
+                    <td>${PF.esc(l.customer_name)} (${PF.esc(l.customer_mobile)})</td>
+                    <td>${PF.esc(l.manager_name || 'Unassigned')}</td>
+                    <td>${PF.statusBadge(l.status)}</td>
+                    <td class="text-muted">${PF.esc(l.created_at)}</td>
+                </tr>`).join('') || '<tr><td colspan="6" class="text-center text-muted py-2">No leads found for active filters.</td></tr>';
+
+            $('#repAgDetBody').html(`
+                <div class="row mb-3">
+                    <div class="col-md-6 mb-2 mb-md-0">
+                        <div class="card h-100 mb-0">
+                            <div class="card-header py-2"><h6 class="card-title mb-0">Campaign-wise Breakdown</h6></div>
+                            <div class="card-body p-0"><div class="table-responsive" style="max-height:220px;"><table class="table table-sm small mb-0"><thead><tr><th>Campaign</th><th>Done</th><th>Appr</th><th>Pend</th><th>Rej</th><th>Earned</th></tr></thead><tbody>${campRows}</tbody></table></div></div>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="card h-100 mb-0">
+                            <div class="card-header py-2"><h6 class="card-title mb-0">${repFilters.group_by === 'hourly' ? 'Time-wise (Hourly)' : 'Date-wise'} Breakdown</h6></div>
+                            <div class="card-body p-0"><div class="table-responsive" style="max-height:220px;"><table class="table table-sm small mb-0"><thead><tr><th>Period</th><th>Done</th><th>Appr</th><th>Pend</th><th>Rej</th></tr></thead><tbody>${periodRows}</tbody></table></div></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="card mb-0">
+                    <div class="card-header py-2"><h6 class="card-title mb-0">Filtered Lead Submissions (${leads.length})</h6></div>
+                    <div class="card-body p-0"><div class="table-responsive" style="max-height:260px;"><table class="table table-sm small mb-0"><thead><tr><th>App ID</th><th>Campaign</th><th>Customer</th><th>Manager</th><th>Status</th><th>Submitted At</th></tr></thead><tbody>${leadRows}</tbody></table></div></div>
+                </div>
+            `);
+            reportAgentDetailModal.show();
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Unable to load agent report.', 'error'));
+    });
+
+    $('#repAgDetOpenProfileBtn').on('click', function () {
+        const aid = Number($(this).data('id'));
+        reportAgentDetailModal.hide();
+        if (aid > 0) {
+            activeAgentDetailId = aid;
+            $('#admAgentWsNavItem').removeClass('d-none');
+            switchTab('agent-detail');
+        }
     });
 
     checkAuth();

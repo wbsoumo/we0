@@ -297,6 +297,28 @@ try {
         Response::success(['report' => ReportEngine::agentDetailReport($idSeg)]);
     }
 
+    if ($resource === 'reports' && $method === 'GET') {
+        Security::requireAuth(['super_admin']);
+        Security::closeSessionIfOpen();
+        $filters = [
+            'campaign_id' => $_GET['campaign_id'] ?? null,
+            'date_from'   => $_GET['date_from'] ?? null,
+            'date_to'     => $_GET['date_to'] ?? null,
+            'time_from'   => $_GET['time_from'] ?? null,
+            'time_to'     => $_GET['time_to'] ?? null,
+            'status'      => $_GET['status'] ?? null,
+            'search'      => $_GET['search'] ?? null,
+            'group_by'    => $_GET['group_by'] ?? 'daily',
+        ];
+        if (($segments[1] ?? '') === 'agent' && !empty($segments[2]) && ctype_digit((string) $segments[2])) {
+            Response::success(['report' => ReportEngine::filteredAgentDetailReport((int) $segments[2], $filters)]);
+        }
+        $type = in_array(($_GET['type'] ?? 'agents'), ['agents', 'managers', 'overall', 'campaigns'], true)
+            ? (string) $_GET['type']
+            : 'agents';
+        Response::success(['report' => ReportEngine::generateReport($type, $filters)]);
+    }
+
     if ($resource === 'users') {
         $admin = Security::requireAuth(['super_admin']);
         if ($method === 'GET') {
