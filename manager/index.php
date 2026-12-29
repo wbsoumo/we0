@@ -50,7 +50,8 @@ if ($basePath === '.' || $basePath === '/') {
             <span class="badge text-bg-secondary">Manager</span>
         </div>
         <ul class="nav nav-pills flex-column gap-1 mb-auto" id="managerNav">
-            <li><a href="#queue" class="nav-link active" data-tab="queue"><i class="bi bi-layers"></i>Live Queue</a></li>
+            <li><a href="#dashboard" class="nav-link active" data-tab="dashboard"><i class="bi bi-speedometer2"></i>Dashboard</a></li>
+            <li><a href="#queue" class="nav-link" data-tab="queue"><i class="bi bi-layers"></i>Live Queue</a></li>
             <li><a href="#mine" class="nav-link" data-tab="mine"><i class="bi bi-briefcase"></i>My Applications</a></li>
             <li class="d-none" id="mgrWorkspaceNavItem"><a href="#workspace" class="nav-link" data-tab="workspace"><i class="bi bi-chat-square-text"></i>Active Workspace</a></li>
             <li><a href="#campaigns" class="nav-link" data-tab="campaigns"><i class="bi bi-megaphone"></i>Live Campaigns</a></li>
@@ -66,7 +67,7 @@ if ($basePath === '.' || $basePath === '/') {
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
             <div class="d-flex align-items-center gap-2">
                 <button class="btn btn-sm btn-outline-secondary d-lg-none" id="mobileSidebarBtn"><i class="bi bi-list"></i></button>
-                <h1 class="h4 fw-bold mb-0" id="pageHeading">Live Queue</h1>
+                <h1 class="h4 fw-bold mb-0" id="pageHeading">Dashboard</h1>
             </div>
             <div class="d-flex align-items-center gap-2">
                 <select class="form-select form-select-sm" id="managerAvailabilitySelect" style="width:auto;">
@@ -82,8 +83,69 @@ if ($basePath === '.' || $basePath === '/') {
         <!-- KPIs -->
         <div class="row g-3 mb-4" id="managerKpiRow"></div>
 
+        <!-- TAB: MANAGER DASHBOARD -->
+        <section class="mgr-tab" id="tab-dashboard">
+            <div class="row g-4 mb-4">
+                <div class="col-lg-5">
+                    <div class="glass-card p-3 p-md-4 h-100">
+                        <h2 class="h6 fw-semibold mb-3">Expected Performance Targets</h2>
+                        <div class="mb-3">
+                            <div class="d-flex justify-content-between small fw-semibold mb-1">
+                                <span>Today's Completion</span>
+                                <span id="mgrDailyTargetText">0 / 10 (0%)</span>
+                            </div>
+                            <div class="progress" style="height:10px;">
+                                <div class="progress-bar bg-primary" id="mgrDailyTargetBar" style="width:0%"></div>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <div class="d-flex justify-content-between small fw-semibold mb-1">
+                                <span>Monthly Target</span>
+                                <span id="mgrMonthlyTargetText">0 / 200 (0%)</span>
+                            </div>
+                            <div class="progress" style="height:10px;">
+                                <div class="progress-bar bg-success" id="mgrMonthlyTargetBar" style="width:0%"></div>
+                            </div>
+                        </div>
+                        <div class="row g-2 text-center mt-2" id="mgrOutcomeMiniRow"></div>
+                    </div>
+                </div>
+                <div class="col-lg-7">
+                    <div class="glass-card p-3 p-md-4 h-100">
+                        <h2 class="h6 fw-semibold mb-3">7-Day Processing Trend vs Daily Target</h2>
+                        <canvas id="mgrTrendChart" height="150"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <div class="row g-4">
+                <div class="col-lg-7">
+                    <div class="glass-card p-3 p-md-4 h-100">
+                        <h2 class="h6 fw-semibold mb-3">Assigned Projects &amp; Active Permissions</h2>
+                        <div class="table-responsive">
+                            <table class="table table-sm align-middle small mb-0">
+                                <thead><tr><th>Campaign</th><th>Handled / Done</th><th>Granted Permissions</th></tr></thead>
+                                <tbody id="mgrDashCampaignsBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-lg-5">
+                    <div class="glass-card p-3 p-md-4 h-100">
+                        <h2 class="h6 fw-semibold mb-3">Recent Handled Leads</h2>
+                        <div class="table-responsive">
+                            <table class="table table-sm align-middle small mb-0">
+                                <thead><tr><th>Lead</th><th>Campaign</th><th>Status</th><th></th></tr></thead>
+                                <tbody id="mgrDashRecentBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
         <!-- TAB: QUEUE -->
-        <section class="mgr-tab" id="tab-queue">
+        <section class="mgr-tab d-none" id="tab-queue">
             <div class="glass-card p-3 p-md-4">
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                     <h2 class="h6 fw-semibold mb-0">Incoming &amp; Active Queue</h2>
@@ -302,6 +364,7 @@ if ($basePath === '.' || $basePath === '/') {
 
 <script src="https://code.jquery.com/jquery-3.7.1.min.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" crossorigin="anonymous"></script>
 <script src="<?= Security::e($basePath) ?>/shared/js/saas-core.js"></script>
 <script src="<?= Security::e($scriptDir) ?>/assets/manager.js"></script>
 </body>

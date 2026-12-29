@@ -228,7 +228,7 @@ if ($basePath === '.' || $basePath === '/') {
                 </div>
                 <div class="table-responsive">
                     <table class="table table-hover align-middle small mb-0">
-                        <thead><tr><th>Name</th><th>Mobile</th><th>Email</th><th>Active / Max</th><th>Processed</th><th>Status</th><th class="text-end">Actions</th></tr></thead>
+                        <thead><tr><th>Name</th><th>Mobile</th><th>Email</th><th>Active / Max</th><th>Targets (Day / Mo)</th><th>Processed</th><th>Status</th><th class="text-end">Actions</th></tr></thead>
                         <tbody id="managersTableBody"></tbody>
                     </table>
                 </div>
@@ -301,10 +301,10 @@ if ($basePath === '.' || $basePath === '/') {
                 </div>
                 <div class="col-lg-6">
                     <div class="glass-card p-3 p-md-4">
-                        <h2 class="h6 fw-semibold mb-3">Manager Performance</h2>
+                        <h2 class="h6 fw-semibold mb-3">Manager Performance &amp; Expected Targets</h2>
                         <div class="table-responsive">
                             <table class="table table-sm align-middle small mb-0">
-                                <thead><tr><th>Manager</th><th>Handled</th><th>Active</th><th>Completed</th></tr></thead>
+                                <thead><tr><th>Manager</th><th>Daily (Act/Tgt)</th><th>Monthly (Act/Tgt)</th><th>Approved / Hold / Rej</th><th></th></tr></thead>
                                 <tbody id="reportManagersBody"></tbody>
                             </table>
                         </div>
@@ -568,7 +568,13 @@ if ($basePath === '.' || $basePath === '/') {
                 <input type="hidden" id="usrId" value="0">
                 <div><label class="form-label small fw-semibold">Role</label><select class="form-select form-select-sm" id="usrRole"><option value="field_agent">Field Agent</option><option value="backend_manager">Backend Manager</option><option value="super_admin">Super Admin</option></select></div>
                 <div id="usrAgentCodeWrap"><label class="form-label small fw-semibold">Agent ID (auto-generated if blank)</label><input class="form-control form-control-sm mono" id="usrAgentCode" placeholder="e.g. AG1001"></div>
-                <div id="usrMaxLeadsWrap" class="d-none"><label class="form-label small fw-semibold">Max Concurrent Active Leads</label><input type="number" min="1" max="100" class="form-control form-control-sm" id="usrMaxLeads" value="5"></div>
+                <div id="usrMaxLeadsWrap" class="d-none">
+                    <div class="row g-2">
+                        <div class="col-4"><label class="form-label small fw-semibold">Max Active</label><input type="number" min="1" max="100" class="form-control form-control-sm" id="usrMaxLeads" value="5"></div>
+                        <div class="col-4"><label class="form-label small fw-semibold">Daily Target</label><input type="number" min="0" max="10000" class="form-control form-control-sm" id="usrDailyTarget" value="10"></div>
+                        <div class="col-4"><label class="form-label small fw-semibold">Monthly Target</label><input type="number" min="0" max="100000" class="form-control form-control-sm" id="usrMonthlyTarget" value="200"></div>
+                    </div>
+                </div>
                 <div><label class="form-label small fw-semibold">Full Name *</label><input class="form-control form-control-sm" id="usrName" required></div>
                 <div><label class="form-label small fw-semibold">Mobile *</label><input class="form-control form-control-sm" id="usrMobile" required></div>
                 <div><label class="form-label small fw-semibold">Email</label><input type="email" class="form-control form-control-sm" id="usrEmail"></div>
@@ -603,6 +609,22 @@ if ($basePath === '.' || $basePath === '/') {
                     <button type="button" class="btn btn-sm btn-gradient-emerald" id="btnAdminApprove">Approve &amp; Credit</button>
                 </div>
             </div>
+        </div>
+    </div>
+</div>
+
+<!-- Full Manager Details & Target Report Modal -->
+<div class="modal fade" id="managerDetailModal" tabindex="-1">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <h5 class="modal-title fw-bold mb-0" id="mgrDetailTitle">Manager Details</h5>
+                    <small class="text-muted" id="mgrDetailMeta">-</small>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body" id="mgrDetailBody"></div>
         </div>
     </div>
 </div>

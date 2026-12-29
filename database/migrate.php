@@ -184,7 +184,23 @@ function runDatabaseMigrations(PDO $pdo): array
         $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['005_complete_workflow']);
     }
 
-    return ['executed_statements' => $totalExecuted, 'version' => '005_complete_workflow'];
+    // Migration 006: Manager Expected Daily & Monthly Targets
+    $check006 = $pdo->prepare('SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1');
+    $check006->execute(['006_manager_targets']);
+    if ($check006->fetchColumn() === false) {
+        $m6File = __DIR__ . '/migrations/006_manager_targets.sql';
+        if (is_file($m6File)) {
+            $m6Sql = file_get_contents($m6File);
+            if ($m6Sql !== false) {
+                $totalExecuted += executeSqlStatements($pdo, $m6Sql);
+            }
+        }
+        ensureColumnExists($pdo, 'users', 'daily_target', 'INT UNSIGNED NOT NULL DEFAULT 10 AFTER `max_active_leads`');
+        ensureColumnExists($pdo, 'users', 'monthly_target', 'INT UNSIGNED NOT NULL DEFAULT 200 AFTER `daily_target`');
+        $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['006_manager_targets']);
+    }
+
+    return ['executed_statements' => $totalExecuted, 'version' => '006_manager_targets'];
 }
 
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {

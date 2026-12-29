@@ -369,6 +369,8 @@ class AuthEngine
             'status'              => (string) $user['status'],
             'availability_status' => (string) ($user['availability_status'] ?? 'offline'),
             'max_active_leads'    => (int) ($user['max_active_leads'] ?? 5),
+            'daily_target'        => (int) ($user['daily_target'] ?? 10),
+            'monthly_target'      => (int) ($user['monthly_target'] ?? 200),
             'permissions'         => isset($user['permissions_json'])
                 ? (json_decode((string) $user['permissions_json'], true) ?: [])
                 : ($user['permissions'] ?? []),
@@ -380,7 +382,7 @@ class AuthEngine
         $pdo = Database::pdo();
         $hbTtl = max(30, (int) (env('MANAGER_HEARTBEAT_TTL_SECONDS', '90') ?: 90));
         $sql = "SELECT u.id, u.agent_code, u.full_name, u.email, u.mobile, u.status,
-                       u.max_active_leads,
+                       u.max_active_leads, u.daily_target, u.monthly_target,
                        CASE
                            WHEN u.availability_status IN ('online','busy') AND u.last_heartbeat_at IS NOT NULL AND u.last_heartbeat_at >= DATE_SUB(NOW(), INTERVAL {$hbTtl} SECOND)
                            THEN u.availability_status
@@ -390,7 +392,9 @@ class AuthEngine
                        r.slug AS role_slug, r.name AS role_name,
                        (SELECT COUNT(*) FROM applications a WHERE a.agent_id = u.id) AS submitted_apps,
                        (SELECT COUNT(*) FROM applications a WHERE a.assigned_manager_id = u.id AND a.status IN ('Assigned','Processing','OTP Required','Documents Required','Verification Pending')) AS active_leads,
-                       (SELECT COUNT(*) FROM applications a WHERE a.assigned_manager_id = u.id AND a.status IN ('Processing Completed','Completed','Approved','Pending Admin Review')) AS processed_apps
+                       (SELECT COUNT(*) FROM applications a WHERE a.assigned_manager_id = u.id AND a.status IN ('Processing Completed','Completed','Approved','Pending Admin Review')) AS processed_apps,
+                       (SELECT COUNT(*) FROM applications a WHERE a.assigned_manager_id = u.id AND a.status IN ('Processing Completed','Completed','Approved','Pending Admin Review','Rejected') AND DATE(COALESCE(a.approved_at, a.completed_at, a.updated_at)) = CURDATE()) AS today_completed,
+                       (SELECT COUNT(*) FROM applications a WHERE a.assigned_manager_id = u.id AND a.status IN ('Processing Completed','Completed','Approved','Pending Admin Review','Rejected') AND DATE_FORMAT(COALESCE(a.approved_at, a.completed_at, a.updated_at), '%Y-%m') = DATE_FORMAT(NOW(), '%Y-%m')) AS month_completed
                 FROM users u
                 INNER JOIN roles r ON r.id = u.role_id";
         $params = [];
@@ -405,9 +409,13 @@ class AuthEngine
         foreach ($rows as &$r) {
             $r['id'] = (int) $r['id'];
             $r['max_active_leads'] = (int) ($r['max_active_leads'] ?? 5);
+            $r['daily_target'] = (int) ($r['daily_target'] ?? 10);
+            $r['monthly_target'] = (int) ($r['monthly_target'] ?? 200);
             $r['submitted_apps'] = (int) ($r['submitted_apps'] ?? 0);
             $r['active_leads'] = (int) ($r['active_leads'] ?? 0);
             $r['processed_apps'] = (int) ($r['processed_apps'] ?? 0);
+            $r['today_completed'] = (int) ($r['today_completed'] ?? 0);
+            $r['month_completed'] = (int) ($r['month_completed'] ?? 0);
         }
         return $rows;
     }
@@ -426,6 +434,8 @@ class AuthEngine
         $agentCodeRaw = strtoupper(preg_replace('/[^A-Za-z0-9_-]/', '', (string) ($input['agent_code'] ?? '')));
         $agentCode = $agentCodeRaw !== '' ? mb_substr($agentCodeRaw, 0, 32, 'UTF-8') : null;
         $maxActiveLeads = max(1, min(100, (int) ($input['max_active_leads'] ?? 5)));
+        $dailyTarget = max(0, min(10000, (int) ($input['daily_target'] ?? 10)));
+        $monthlyTarget = max(0, min(100000, (int) ($input['monthly_target'] ?? 200)));
 
         if ($fullName === '' || $mobile === null) {
             Response::error('Full name and valid 10-15 digit mobile number are required.', 422);
@@ -462,16 +472,16 @@ class AuthEngine
 
             if ($password !== '') {
                 $hash = password_hash($password, PASSWORD_DEFAULT);
-                $upd = $pdo->prepare('UPDATE users SET role_id = ?, agent_code = ?, full_name = ?, email = ?, mobile = ?, password_hash = ?, status = ?, max_active_leads = ? WHERE id = ?');
-                $upd->execute([(int) $roleId, $agentCode, $fullName, $email, $mobile, $hash, $status, $maxActiveLeads, $id]);
+                $upd = $pdo->prepare('UPDATE users SET role_id = ?, agent_code = ?, full_name = ?, email = ?, mobile = ?, password_hash = ?, status = ?, max_active_leads = ?, daily_target = ?, monthly_target = ? WHERE id = ?');
+                $upd->execute([(int) $roleId, $agentCode, $fullName, $email, $mobile, $hash, $status, $maxActiveLeads, $dailyTarget, $monthlyTarget, $id]);
             } else {
-                $upd = $pdo->prepare('UPDATE users SET role_id = ?, agent_code = ?, full_name = ?, email = ?, mobile = ?, status = ?, max_active_leads = ? WHERE id = ?');
-                $upd->execute([(int) $roleId, $agentCode, $fullName, $email, $mobile, $status, $maxActiveLeads, $id]);
+                $upd = $pdo->prepare('UPDATE users SET role_id = ?, agent_code = ?, full_name = ?, email = ?, mobile = ?, status = ?, max_active_leads = ?, daily_target = ?, monthly_target = ? WHERE id = ?');
+                $upd->execute([(int) $roleId, $agentCode, $fullName, $email, $mobile, $status, $maxActiveLeads, $dailyTarget, $monthlyTarget, $id]);
             }
             if ($roleSlug === 'field_agent') {
                 self::ensureWallet($pdo, $id);
             }
-            Security::auditLog($actorId, 'user.updated', 'user', $id, ['role' => $roleSlug, 'status' => $status, 'max_active_leads' => $maxActiveLeads]);
+            Security::auditLog($actorId, 'user.updated', 'user', $id, ['role' => $roleSlug, 'status' => $status, 'max_active_leads' => $maxActiveLeads, 'daily_target' => $dailyTarget, 'monthly_target' => $monthlyTarget]);
             return ['id' => $id, 'agent_code' => $agentCode];
         }
 
@@ -486,8 +496,8 @@ class AuthEngine
         }
 
         $hash = $password !== '' ? password_hash($password, PASSWORD_DEFAULT) : null;
-        $ins = $pdo->prepare('INSERT INTO users (role_id, agent_code, full_name, email, mobile, password_hash, status, max_active_leads) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-        $ins->execute([(int) $roleId, $agentCode, $fullName, $email, $mobile, $hash, $status, $maxActiveLeads]);
+        $ins = $pdo->prepare('INSERT INTO users (role_id, agent_code, full_name, email, mobile, password_hash, status, max_active_leads, daily_target, monthly_target) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        $ins->execute([(int) $roleId, $agentCode, $fullName, $email, $mobile, $hash, $status, $maxActiveLeads, $dailyTarget, $monthlyTarget]);
         $newId = (int) $pdo->lastInsertId();
 
         if ($roleSlug === 'field_agent') {

@@ -100,7 +100,7 @@ class Security
             $tokenHash = self::hashToken($bearer);
             $stmt = $pdo->prepare(
                 'SELECT u.id, u.agent_code, u.full_name, u.email, u.mobile, u.status, u.role_id,
-                        u.availability_status, u.max_active_leads,
+                        u.availability_status, u.max_active_leads, u.daily_target, u.monthly_target,
                         r.slug AS role_slug, r.name AS role_name, r.permissions_json,
                         s.id AS session_id, s.device_type
                  FROM user_sessions s
@@ -128,7 +128,7 @@ class Security
 
         $stmt = $pdo->prepare(
             'SELECT u.id, u.agent_code, u.full_name, u.email, u.mobile, u.status, u.role_id,
-                    u.availability_status, u.max_active_leads,
+                    u.availability_status, u.max_active_leads, u.daily_target, u.monthly_target,
                     r.slug AS role_slug, r.name AS role_name, r.permissions_json
              FROM users u
              INNER JOIN roles r ON r.id = u.role_id

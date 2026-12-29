@@ -2,15 +2,16 @@ $(function () {
     'use strict';
     const PF = window.PulseFlow;
 
-    let currentTab = 'queue';
+    let currentTab = 'dashboard';
     let currentUser = null;
     let pollTimer = null;
     let heartbeatTimer = null;
-    let pollMs = 3000;
+    let pollMs = 5000;
     let lastSyncToken = '';
     let lastChatSyncToken = '';
     let activeAppId = 0;
     let activeLockVersion = 0;
+    let mgrTrendChart = null;
 
     const docPreviewModal = new bootstrap.Modal('#docPreviewModal');
 
@@ -128,11 +129,13 @@ $(function () {
 
     function loadDashboard() {
         PF.api('GET', 'dashboard').done(res => {
+            const m = res.metrics || {};
+            const p = res.profile || {};
             const cards = [
-                ['Assigned Active', res.assigned_active, 'bi-briefcase', 'kpi-blue'],
+                ['Assigned Active', `${res.assigned_active ?? 0} / ${p.max_active_leads ?? 5}`, 'bi-briefcase', 'kpi-blue'],
                 ['Pending Queue', res.pending_queue, 'bi-layers', 'kpi-amber'],
-                ['Completed', res.completed_total, 'bi-check2-circle', 'kpi-emerald'],
-                ['Live Campaigns', res.live_campaigns, 'bi-megaphone', 'kpi-violet']
+                ['Today / Target', `${m.today_completed ?? 0} / ${m.daily_target ?? 10}`, 'bi-check2-circle', 'kpi-emerald'],
+                ['Month / Target', `${m.month_completed ?? 0} / ${m.monthly_target ?? 200}`, 'bi-graph-up-arrow', 'kpi-violet']
             ];
             $('#managerKpiRow').html(cards.map(([label, val, icon, cls]) => `
                 <div class="col-6 col-lg-3">
@@ -141,9 +144,82 @@ $(function () {
                             <span class="small text-muted fw-semibold">${PF.esc(label)}</span>
                             <span class="kpi-icon ${cls}"><i class="bi ${icon}"></i></span>
                         </div>
-                        <div class="fs-4 fw-bold">${val ?? 0}</div>
+                        <div class="fs-4 fw-bold">${PF.esc(val ?? 0)}</div>
                     </div>
                 </div>`).join(''));
+
+            const dPct = Number(m.daily_progress_pct ?? 0);
+            const mPct = Number(m.monthly_progress_pct ?? 0);
+            $('#mgrDailyTargetText').text(`${m.today_completed ?? 0} / ${m.daily_target ?? 10} (${dPct}%)`);
+            $('#mgrDailyTargetBar').css('width', `${dPct}%`);
+            $('#mgrMonthlyTargetText').text(`${m.month_completed ?? 0} / ${m.monthly_target ?? 200} (${mPct}%)`);
+            $('#mgrMonthlyTargetBar').css('width', `${mPct}%`);
+
+            const outcomes = [
+                ['Approved', m.approved_count ?? 0, 'text-success'],
+                ['Pending Review', m.pending_review_count ?? 0, 'text-warning'],
+                ['On Hold', m.on_hold_count ?? 0, 'text-secondary'],
+                ['Rejected', m.rejected_count ?? 0, 'text-danger'],
+                ['OTPs Handled', m.otp_requests_handled ?? 0, 'text-primary'],
+                ['Completion Rate', (m.completion_rate_pct ?? 0) + '%', 'text-success']
+            ];
+            $('#mgrOutcomeMiniRow').html(outcomes.map(([lbl, v, cls]) => `
+                <div class="col-4">
+                    <div class="p-2 rounded border bg-white">
+                        <div class="text-muted" style="font-size:0.72rem;">${PF.esc(lbl)}</div>
+                        <div class="fw-bold ${cls}">${PF.esc(v)}</div>
+                    </div>
+                </div>`).join(''));
+
+            renderTrendChart(res.daily_trend || []);
+
+            const permLabels = [
+                ['can_view_leads', 'Leads'], ['can_view_customer', 'Customer'], ['can_view_docs', 'Docs'],
+                ['can_chat', 'Chat'], ['can_request_otp', 'Req OTP'], ['can_mark_wrong_otp', 'Wrong OTP'],
+                ['can_update_status', 'Status'], ['can_complete', 'Complete'], ['can_push_admin_review', 'Review'],
+                ['can_direct_approve', 'Direct Appr'], ['can_approve_with_credit', 'Appr+Credit'],
+                ['can_reject', 'Reject'], ['can_hold', 'Hold']
+            ];
+            $('#mgrDashCampaignsBody').html((res.assigned_campaigns || []).map(c => {
+                const badges = permLabels
+                    .filter(([k]) => Number(c[k]) === 1)
+                    .map(([, l]) => `<span class="badge text-bg-light border me-1 mb-1">${PF.esc(l)}</span>`)
+                    .join('');
+                return `
+                    <tr>
+                        <td><div class="fw-semibold">${PF.esc(c.title)}</div><div class="text-muted">${PF.statusBadge(c.status)}</div></td>
+                        <td class="text-nowrap">${c.total_assigned || 0} / <strong>${c.total_completed || 0}</strong></td>
+                        <td>${badges || '<span class="text-muted">None</span>'}</td>
+                    </tr>`;
+            }).join('') || '<tr><td colspan="3" class="text-center text-muted py-3">Default access to live campaigns.</td></tr>');
+
+            $('#mgrDashRecentBody').html((res.recent_applications || []).slice(0, 8).map(a => `
+                <tr>
+                    <td><div class="mono fw-semibold">${PF.esc(a.app_uid)}</div><div class="text-muted">${PF.esc(a.customer_name)}</div></td>
+                    <td>${PF.esc(a.campaign_title)}</td>
+                    <td>${PF.statusBadge(a.status)}</td>
+                    <td class="text-end"><button class="btn btn-sm btn-outline-primary btn-open-proc" data-id="${a.id}">Open</button></td>
+                </tr>`).join('') || '<tr><td colspan="4" class="text-center text-muted py-3">No leads handled yet.</td></tr>');
+        });
+    }
+
+    function renderTrendChart(rows) {
+        const ctx = document.getElementById('mgrTrendChart');
+        if (!ctx || typeof Chart === 'undefined') return;
+        const labels = rows.map(r => r.label);
+        const completed = rows.map(r => Number(r.completed || 0));
+        const target = rows.map(r => Number(r.target || 0));
+        if (mgrTrendChart) mgrTrendChart.destroy();
+        mgrTrendChart = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels,
+                datasets: [
+                    { label: 'Completed', data: completed, backgroundColor: 'rgba(16, 185, 129, 0.8)', borderRadius: 6 },
+                    { label: 'Daily Target', data: target, type: 'line', borderColor: 'rgba(37, 99, 235, 0.85)', borderDash: [5, 4], pointRadius: 2, tension: 0.2 }
+                ]
+            },
+            options: { responsive: true, plugins: { legend: { position: 'bottom' } }, scales: { y: { beginAtZero: true } } }
         });
     }
 

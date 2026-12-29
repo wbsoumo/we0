@@ -41,7 +41,7 @@ class Database
             $needsMigration = $hasMigTable === false;
             if (!$needsMigration) {
                 $chk = self::$pdo->prepare('SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1');
-                $chk->execute(['005_complete_workflow']);
+                $chk->execute(['006_manager_targets']);
                 $needsMigration = $chk->fetchColumn() === false;
             }
             if ($needsMigration) {

@@ -14,6 +14,7 @@ $(function () {
     const userModal = new bootstrap.Modal('#userModal');
     const appModal = new bootstrap.Modal('#appDetailModal');
     const assignModal = new bootstrap.Modal('#assignModal');
+    const mgrDetailModal = new bootstrap.Modal('#managerDetailModal');
 
     function checkAuth() {
         PF.api('GET', 'auth/me').done(res => {
@@ -178,11 +179,12 @@ $(function () {
 
             $('#reportManagersBody').html((res.manager_report || []).map(m => `
                 <tr>
-                    <td><div class="fw-semibold">${PF.esc(m.full_name)}</div></td>
-                    <td>${m.total_handled}</td>
-                    <td>${m.active_assigned || 0}</td>
-                    <td class="fw-semibold">${m.completed_count || 0}</td>
-                </tr>`).join('') || '<tr><td colspan="4" class="text-center text-muted py-3">No managers.</td></tr>');
+                    <td><div class="fw-semibold">${PF.esc(m.full_name)}</div><div class="text-muted">${PF.statusBadge(m.availability_status || 'offline')}</div></td>
+                    <td>${m.today_completed || 0} / <strong>${m.daily_target || 10}</strong> <span class="badge text-bg-light border">${m.daily_progress_pct || 0}%</span></td>
+                    <td>${m.month_completed || 0} / <strong>${m.monthly_target || 200}</strong> <span class="badge text-bg-light border">${m.monthly_progress_pct || 0}%</span></td>
+                    <td><span class="text-success fw-semibold">${m.approved_count || 0}</span> / <span class="text-muted">${m.on_hold_count || 0}</span> / <span class="text-danger">${m.rejected_count || 0}</span></td>
+                    <td class="text-end"><button class="btn btn-sm btn-outline-primary btn-view-mgr" data-id="${m.id}">Details</button></td>
+                </tr>`).join('') || '<tr><td colspan="5" class="text-center text-muted py-3">No managers.</td></tr>');
         });
     }
 
@@ -775,15 +777,137 @@ $(function () {
                         <td class="mono">${PF.esc(u.mobile)}</td>
                         <td>${PF.esc(u.email || '-')}</td>
                         <td><span class="badge text-bg-light border">${u.active_leads ?? 0} / ${u.max_active_leads ?? 5}</span></td>
+                        <td><span class="badge text-bg-light border">Day: ${u.today_completed ?? 0}/${u.daily_target ?? 10}</span> <span class="badge text-bg-light border">Mo: ${u.month_completed ?? 0}/${u.monthly_target ?? 200}</span></td>
                         <td>${u.processed_apps}</td>
                         <td>${PF.statusBadge(u.status)} ${u.availability_status ? PF.statusBadge(u.availability_status) : ''}</td>
-                        <td class="text-end">
+                        <td class="text-end text-nowrap">
+                            <button class="btn btn-sm btn-outline-info btn-view-mgr" data-id="${u.id}">Details</button>
                             <button class="btn btn-sm btn-outline-primary btn-edit-user" data-user='${PF.esc(JSON.stringify(u))}'>Edit</button>
                         </td>
-                    </tr>`).join('') || '<tr><td colspan="7" class="text-center text-muted py-4">No managers found.</td></tr>');
+                    </tr>`).join('') || '<tr><td colspan="8" class="text-center text-muted py-4">No managers found.</td></tr>');
             }
         });
     }
+
+    function renderManagerDetailModal(rep) {
+        const p = rep.profile || {};
+        const m = rep.metrics || {};
+        $('#mgrDetailTitle').text(`${p.full_name || 'Manager'} • Performance & Details`);
+        $('#mgrDetailMeta').text(`${p.mobile || ''} • ${p.email || 'No email'} • Availability: ${p.availability_status || 'offline'} • Last Login: ${p.last_login_at || 'Never'}`);
+
+        const permCols = [
+            ['can_view_leads', 'Leads'], ['can_view_customer', 'Customer'], ['can_view_docs', 'Docs'],
+            ['can_chat', 'Chat'], ['can_request_otp', 'Req OTP'], ['can_mark_wrong_otp', 'Wrong OTP'],
+            ['can_update_status', 'Status'], ['can_complete', 'Complete'], ['can_push_admin_review', 'Push Review'],
+            ['can_direct_approve', 'Direct Appr'], ['can_approve_with_credit', 'Appr+Credit'],
+            ['can_reject', 'Reject'], ['can_hold', 'Hold']
+        ];
+
+        const campsHtml = (rep.assigned_campaigns || []).map(c => {
+            const badges = permCols
+                .filter(([k]) => Number(c[k]) === 1)
+                .map(([, lbl]) => `<span class="badge text-bg-light border me-1 mb-1">${PF.esc(lbl)}</span>`)
+                .join('');
+            return `<tr><td class="fw-semibold">${PF.esc(c.title)}</td><td>${PF.statusBadge(c.status)}</td><td>${c.total_assigned || 0} / <strong>${c.total_completed || 0}</strong></td><td>${badges || '-'}</td></tr>`;
+        }).join('') || '<tr><td colspan="4" class="text-center text-muted py-2">No campaign-specific restriction (uses default queue access).</td></tr>';
+
+        const recentAppsHtml = (rep.recent_applications || []).map(a => `
+            <tr>
+                <td class="mono fw-semibold">${PF.esc(a.app_uid)}</td>
+                <td>${PF.esc(a.campaign_title)}</td>
+                <td>${PF.esc(a.customer_name)}</td>
+                <td>${PF.statusBadge(a.status)}</td>
+                <td class="text-muted">${PF.esc(a.updated_at)}</td>
+            </tr>`).join('') || '<tr><td colspan="5" class="text-center text-muted py-2">No leads assigned yet.</td></tr>';
+
+        const auditHtml = (rep.recent_audit || []).map(l => `
+            <li class="list-group-item px-0 py-1 d-flex justify-content-between small">
+                <span class="mono fw-semibold">${PF.esc(l.action)}</span>
+                <span class="text-muted">${PF.esc(l.created_at)}</span>
+            </li>`).join('') || '<li class="list-group-item px-0 text-muted small">No recent activity.</li>';
+
+        $('#mgrDetailBody').html(`
+            <div class="row g-3 mb-3">
+                <div class="col-md-5">
+                    <div class="p-3 rounded border bg-light h-100">
+                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Expected Targets &amp; Workload Cap</h6>
+                        <form id="mgrTargetForm" data-id="${p.id}" class="row g-2 align-items-end">
+                            <div class="col-4"><label class="form-label small mb-1">Daily Target</label><input type="number" min="0" max="10000" class="form-control form-control-sm" id="detDailyTarget" value="${m.daily_target ?? 10}"></div>
+                            <div class="col-4"><label class="form-label small mb-1">Monthly Target</label><input type="number" min="0" max="100000" class="form-control form-control-sm" id="detMonthlyTarget" value="${m.monthly_target ?? 200}"></div>
+                            <div class="col-4"><label class="form-label small mb-1">Max Active</label><input type="number" min="1" max="100" class="form-control form-control-sm" id="detMaxActive" value="${p.max_active_leads ?? 5}"></div>
+                            <div class="col-12 mt-2"><button type="submit" class="btn btn-sm btn-gradient-primary w-100">Update Expected Report Targets</button></div>
+                        </form>
+                    </div>
+                </div>
+                <div class="col-md-7">
+                    <div class="p-3 rounded border bg-light h-100">
+                        <h6 class="small fw-bold text-uppercase text-muted mb-2">Target Achievement &amp; Lead Metrics</h6>
+                        <div class="row g-2 small mb-2">
+                            <div class="col-6">
+                                <div class="d-flex justify-content-between fw-semibold mb-1"><span>Daily Progress</span><span>${m.today_completed ?? 0} / ${m.daily_target ?? 10} (${m.daily_progress_pct ?? 0}%)</span></div>
+                                <div class="progress" style="height:8px;"><div class="progress-bar bg-primary" style="width:${m.daily_progress_pct ?? 0}%"></div></div>
+                            </div>
+                            <div class="col-6">
+                                <div class="d-flex justify-content-between fw-semibold mb-1"><span>Monthly Progress</span><span>${m.month_completed ?? 0} / ${m.monthly_target ?? 200} (${m.monthly_progress_pct ?? 0}%)</span></div>
+                                <div class="progress" style="height:8px;"><div class="progress-bar bg-success" style="width:${m.monthly_progress_pct ?? 0}%"></div></div>
+                            </div>
+                        </div>
+                        <div class="row g-2 text-center small mt-2">
+                            <div class="col-3"><div class="p-2 bg-white rounded border"><div class="text-muted">Active</div><strong>${m.active_assigned ?? 0}</strong></div></div>
+                            <div class="col-3"><div class="p-2 bg-white rounded border"><div class="text-muted">Approved</div><strong class="text-success">${m.approved_count ?? 0}</strong></div></div>
+                            <div class="col-3"><div class="p-2 bg-white rounded border"><div class="text-muted">Hold / Rej</div><strong>${m.on_hold_count ?? 0} / <span class="text-danger">${m.rejected_count ?? 0}</span></strong></div></div>
+                            <div class="col-3"><div class="p-2 bg-white rounded border"><div class="text-muted">OTPs</div><strong class="text-primary">${m.otp_requests_handled ?? 0}</strong></div></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <h6 class="small fw-bold text-uppercase text-muted mb-2">Assigned Campaigns &amp; Project Permissions</h6>
+            <div class="table-responsive mb-3">
+                <table class="table table-sm table-bordered align-middle small mb-0">
+                    <thead><tr><th>Campaign</th><th>Status</th><th>Handled / Done</th><th>Permissions</th></tr></thead>
+                    <tbody>${campsHtml}</tbody>
+                </table>
+            </div>
+            <div class="row g-3">
+                <div class="col-lg-8">
+                    <h6 class="small fw-bold text-uppercase text-muted mb-2">Recent Leads Handled</h6>
+                    <div class="table-responsive" style="max-height:220px;">
+                        <table class="table table-sm align-middle small mb-0">
+                            <thead><tr><th>App ID</th><th>Campaign</th><th>Customer</th><th>Status</th><th>Updated</th></tr></thead>
+                            <tbody>${recentAppsHtml}</tbody>
+                        </table>
+                    </div>
+                </div>
+                <div class="col-lg-4">
+                    <h6 class="small fw-bold text-uppercase text-muted mb-2">Recent Activity Log</h6>
+                    <ul class="list-group list-group-flush" style="max-height:220px;overflow-y:auto;">${auditHtml}</ul>
+                </div>
+            </div>
+        `);
+    }
+
+    $(document).on('click', '.btn-view-mgr', function () {
+        const id = Number($(this).data('id'));
+        PF.api('GET', `managers/${id}/report`).done(res => {
+            renderManagerDetailModal(res.report);
+            mgrDetailModal.show();
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Unable to load manager report.', 'error'));
+    });
+
+    $(document).on('submit', '#mgrTargetForm', function (e) {
+        e.preventDefault();
+        const id = Number($(this).data('id'));
+        PF.api('POST', `managers/${id}/targets`, {
+            daily_target: Number($('#detDailyTarget').val() || 0),
+            monthly_target: Number($('#detMonthlyTarget').val() || 0),
+            max_active_leads: Number($('#detMaxActive').val() || 5)
+        }).done(res => {
+            PF.toast('Manager expected targets updated.');
+            renderManagerDetailModal(res.report);
+            loadDashboard();
+            loadUsers('backend_manager', '#managersTableBody');
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to update targets.', 'error'));
+    });
 
     function syncUserRoleFields() {
         const role = $('#usrRole').val();
@@ -798,6 +922,8 @@ $(function () {
         $('#usrId').val(0);
         $('#usrRole').val($(this).data('role'));
         $('#usrMaxLeads').val(5);
+        $('#usrDailyTarget').val(10);
+        $('#usrMonthlyTarget').val(200);
         syncUserRoleFields();
         $('#userModalTitle').text('Create User');
         userModal.show();
@@ -809,6 +935,8 @@ $(function () {
         $('#usrRole').val(u.role_slug);
         $('#usrAgentCode').val(u.agent_code || '');
         $('#usrMaxLeads').val(u.max_active_leads || 5);
+        $('#usrDailyTarget').val(u.daily_target ?? 10);
+        $('#usrMonthlyTarget').val(u.monthly_target ?? 200);
         $('#usrName').val(u.full_name);
         $('#usrMobile').val(u.mobile);
         $('#usrEmail').val(u.email || '');
@@ -826,6 +954,8 @@ $(function () {
             role: $('#usrRole').val(),
             agent_code: $('#usrAgentCode').val().trim(),
             max_active_leads: Number($('#usrMaxLeads').val() || 5),
+            daily_target: Number($('#usrDailyTarget').val() ?? 10),
+            monthly_target: Number($('#usrMonthlyTarget').val() ?? 200),
             full_name: $('#usrName').val().trim(),
             mobile: $('#usrMobile').val().trim(),
             email: $('#usrEmail').val().trim(),

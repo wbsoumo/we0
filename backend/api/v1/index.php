@@ -216,8 +216,34 @@ try {
     }
 
     // ------------------------------------------------------------------
-    // Users & RBAC (Super Admin)
+    // Users & RBAC (Super Admin) & Manager Reports
     // ------------------------------------------------------------------
+    if ($resource === 'managers' && $idSeg !== null) {
+        if ($method === 'GET' && $subAction === 'report') {
+            $user = Security::requireAuth(['super_admin', 'backend_manager']);
+            if ($user['role_slug'] === 'backend_manager' && (int) $user['id'] !== $idSeg) {
+                Response::error('Access denied.', 403);
+            }
+            Response::success(['report' => ReportEngine::managerDetailReport($idSeg)]);
+        }
+        if ($method === 'POST' && $subAction === 'targets') {
+            $admin = Security::requireAuth(['super_admin']);
+            $in = getRequestInput();
+            $daily = max(0, min(10000, (int) ($in['daily_target'] ?? 10)));
+            $monthly = max(0, min(100000, (int) ($in['monthly_target'] ?? 200)));
+            $maxActive = max(1, min(100, (int) ($in['max_active_leads'] ?? 5)));
+            $pdo = Database::pdo();
+            $upd = $pdo->prepare('UPDATE users SET daily_target = ?, monthly_target = ?, max_active_leads = ? WHERE id = ?');
+            $upd->execute([$daily, $monthly, $maxActive, $idSeg]);
+            Security::auditLog((int) $admin['id'], 'manager.targets_updated', 'user', $idSeg, [
+                'daily_target' => $daily,
+                'monthly_target' => $monthly,
+                'max_active_leads' => $maxActive,
+            ]);
+            Response::success(['report' => ReportEngine::managerDetailReport($idSeg)], 'Manager targets updated.');
+        }
+    }
+
     if ($resource === 'users') {
         $admin = Security::requireAuth(['super_admin']);
         if ($method === 'GET') {

@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS `users` (
     `status` ENUM('active', 'inactive', 'suspended') NOT NULL DEFAULT 'active',
     `availability_status` ENUM('online', 'busy', 'offline') NOT NULL DEFAULT 'offline',
     `max_active_leads` INT UNSIGNED NOT NULL DEFAULT 5,
+    `daily_target` INT UNSIGNED NOT NULL DEFAULT 10,
+    `monthly_target` INT UNSIGNED NOT NULL DEFAULT 200,
     `last_assigned_at` DATETIME DEFAULT NULL,
     `last_heartbeat_at` DATETIME DEFAULT NULL,
     `fcm_token` VARCHAR(255) DEFAULT NULL,
@@ -463,6 +465,8 @@ INSERT IGNORE INTO `system_settings` (`setting_key`, `setting_value`) VALUES
 ('min_withdrawal_amount', '100.00'),
 ('auto_assign_enabled', '1'),
 ('queue_poll_interval_seconds', '5'),
-('default_max_active_leads', '5');
+('default_max_active_leads', '5'),
+('default_manager_daily_target', '10'),
+('default_manager_monthly_target', '200');
 
 SET FOREIGN_KEY_CHECKS = 1;
