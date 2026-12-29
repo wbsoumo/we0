@@ -232,6 +232,7 @@ try {
 
         if ($method === 'POST' && $idSeg !== null && $subAction === 'apply') {
             $agent = Security::requireAuth(['field_agent']);
+            Security::requireRolePermission($agent, 'campaigns.request_access');
             $in = getRequestInput();
             $res = CampaignEngine::applyForCampaign($idSeg, $agent, (string) ($in['note'] ?? ''));
             Response::success(['access' => $res], 'Application to join campaign submitted.');
@@ -264,8 +265,11 @@ try {
     if ($resource === 'managers' && $idSeg !== null) {
         if ($method === 'GET' && $subAction === 'report') {
             $user = Security::requireAuth(['super_admin', 'backend_manager']);
-            if ($user['role_slug'] === 'backend_manager' && (int) $user['id'] !== $idSeg) {
-                Response::error('Access denied.', 403);
+            if ($user['role_slug'] === 'backend_manager') {
+                Security::requireRolePermission($user, 'reports.own');
+                if ((int) $user['id'] !== $idSeg) {
+                    Response::error('Access denied.', 403);
+                }
             }
             Response::success(['report' => ReportEngine::managerDetailReport($idSeg)]);
         }
@@ -313,24 +317,56 @@ try {
     if ($resource === 'roles') {
         $admin = Security::requireAuth(['super_admin']);
         $pdo = Database::pdo();
+        $roleCatalog = [
+            'backend_manager' => [
+                'campaigns.view'       => 'View Assigned Campaigns',
+                'queue.claim'          => 'Claim Leads from Queue',
+                'applications.process' => 'Process Assigned Leads & Take Final Actions',
+                'otp.initiate'         => 'Request & Verify Customer OTPs',
+                'notes.create'         => 'Chat with Agents & Internal Remarks',
+                'reports.own'          => 'View Own Processing Reports',
+            ],
+            'field_agent' => [
+                'campaigns.view_live'      => 'Browse Live & Approved Campaigns',
+                'campaigns.request_access' => 'Request Access to Approval Offers',
+                'applications.submit'      => 'Submit Customer Leads & Drafts',
+                'applications.view_own'    => 'View Own Lead History & Chat',
+                'wallet.view_own'          => 'View Wallet Balance & Transactions',
+                'withdrawals.request'      => 'Request Wallet Withdrawals',
+                'notifications.view_own'   => 'Receive Live Notifications & Alerts',
+            ],
+        ];
         if ($method === 'GET') {
+            Security::closeSessionIfOpen();
             $roles = $pdo->query('SELECT * FROM roles ORDER BY id ASC')->fetchAll();
             foreach ($roles as &$r) {
                 $r['permissions'] = json_decode((string) $r['permissions_json'], true) ?: [];
+                $r['locked'] = ($r['slug'] === 'super_admin');
+                $r['available_permissions'] = $roleCatalog[$r['slug']] ?? [];
             }
             Response::success(['roles' => $roles]);
         }
         if ($method === 'POST' && $idSeg !== null) {
-            $chkRole = $pdo->prepare('SELECT id FROM roles WHERE id = ? LIMIT 1');
+            $chkRole = $pdo->prepare('SELECT id, slug, name FROM roles WHERE id = ? LIMIT 1');
             $chkRole->execute([$idSeg]);
-            if ($chkRole->fetchColumn() === false) {
+            $roleRow = $chkRole->fetch();
+            if (!$roleRow) {
                 Response::error('Role not found.', 404);
             }
+            $slug = (string) $roleRow['slug'];
+            if ($slug === 'super_admin') {
+                Response::error('Super Admin permissions are permanently locked and cannot be modified.', 403);
+            }
+            $allowedKeys = array_keys($roleCatalog[$slug] ?? []);
             $in = getRequestInput();
-            $perms = is_array($in['permissions'] ?? null) ? array_values($in['permissions']) : [];
+            $rawPerms = is_array($in['permissions'] ?? null) ? $in['permissions'] : [];
+            $perms = array_values(array_unique(array_intersect(
+                array_map(static fn($p): string => trim((string) $p), $rawPerms),
+                $allowedKeys
+            )));
             $pdo->prepare('UPDATE roles SET permissions_json = ? WHERE id = ?')->execute([json_encode($perms), $idSeg]);
-            Security::auditLog((int) $admin['id'], 'role.permissions_updated', 'role', $idSeg);
-            Response::success([], 'Role permissions updated.');
+            Security::auditLog((int) $admin['id'], 'role.permissions_updated', 'role', $idSeg, ['slug' => $slug, 'permissions' => $perms]);
+            Response::success(['permissions' => $perms], 'Role permissions updated.');
         }
     }
 
@@ -393,6 +429,7 @@ try {
         }
         if ($method === 'POST' && ($segments[1] ?? '') === 'claim') {
             $manager = Security::requireAuth(['backend_manager', 'super_admin']);
+            Security::requireRolePermission($manager, 'queue.claim');
             $in = getRequestInput();
             $appId = !empty($in['application_id']) ? (int) $in['application_id'] : null;
             $campaignId = !empty($in['campaign_id']) ? (int) $in['campaign_id'] : null;
@@ -450,6 +487,7 @@ try {
 
         if ($method === 'POST' && $idSeg === null) {
             $agent = Security::requireAuth(['field_agent', 'super_admin']);
+            Security::requireRolePermission($agent, 'applications.submit');
             Security::checkRateLimit('app_submit', (string) $agent['id'], 30, 60);
             $in = getRequestInput();
             $campaignId = (int) ($in['campaign_id'] ?? 0);
@@ -479,6 +517,7 @@ try {
 
         if ($method === 'POST' && $idSeg !== null && $subAction === 'submit-draft') {
             $agent = Security::requireAuth(['field_agent', 'super_admin']);
+            Security::requireRolePermission($agent, 'applications.submit');
             $app = QueueEngine::launchDraftApplication($idSeg, $agent);
             Response::success(['application' => $app], 'Draft lead sent to queue.');
         }
@@ -497,6 +536,7 @@ try {
 
         if ($method === 'POST' && $idSeg !== null && $subAction === 'status') {
             $manager = Security::requireAuth(['backend_manager', 'super_admin']);
+            Security::requireRolePermission($manager, 'applications.process');
             $in = getRequestInput();
             $expectedVer = !empty($in['lock_version']) ? (int) $in['lock_version'] : null;
             $app = ProcessingEngine::managerUpdateStatus(
@@ -511,6 +551,9 @@ try {
 
         if ($method === 'POST' && $idSeg !== null && $subAction === 'notes') {
             $user = Security::requireAuth();
+            if ($user['role_slug'] === 'backend_manager') {
+                Security::requireRolePermission($user, 'notes.create');
+            }
             $in = getRequestInput();
             $isInternal = !isset($in['is_internal'])
                 ? ($user['role_slug'] !== 'field_agent')
@@ -527,6 +570,7 @@ try {
 
         if ($method === 'POST' && $idSeg !== null && $subAction === 'final-action') {
             $manager = Security::requireAuth(['backend_manager', 'super_admin']);
+            Security::requireRolePermission($manager, 'applications.process');
             $in = getRequestInput();
             $expectedVer = !empty($in['lock_version']) ? (int) $in['lock_version'] : null;
             $app = ProcessingEngine::managerFinalAction(
@@ -549,6 +593,7 @@ try {
             }
             if ($method === 'POST' && $reqIdSeg === null) {
                 $manager = Security::requireAuth(['backend_manager', 'super_admin']);
+                Security::requireRolePermission($manager, 'otp.initiate');
                 $in = getRequestInput();
                 $app = ProcessingEngine::requestCustomerOtp(
                     $idSeg,
@@ -654,6 +699,9 @@ try {
     if ($resource === 'wallet') {
         if ($method === 'GET' && ($segments[1] ?? '') === '') {
             $user = Security::requireAuth();
+            if ($user['role_slug'] === 'field_agent') {
+                Security::requireRolePermission($user, 'wallet.view_own');
+            }
             Security::closeSessionIfOpen();
             $limit = max(10, min(500, (int) ($_GET['limit'] ?? 200)));
             $page = max(1, (int) ($_GET['page'] ?? 1));
@@ -706,6 +754,7 @@ try {
         }
         if ($method === 'POST' && $idSeg === null) {
             $agent = Security::requireAuth(['field_agent']);
+            Security::requireRolePermission($agent, 'withdrawals.request');
             Security::checkRateLimit('withdrawal_req', (string) $agent['id'], 10, 300);
             $in = getRequestInput();
             $wr = WalletEngine::requestWithdrawal(
@@ -736,6 +785,9 @@ try {
     if ($resource === 'notifications') {
         if ($method === 'GET') {
             $user = Security::requireAuth();
+            if ($user['role_slug'] === 'field_agent') {
+                Security::requireRolePermission($user, 'notifications.view_own');
+            }
             Security::closeSessionIfOpen();
             $limit = max(10, min(200, (int) ($_GET['limit'] ?? 50)));
             $page = max(1, (int) ($_GET['page'] ?? 1));

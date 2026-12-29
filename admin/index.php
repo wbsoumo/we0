@@ -1075,6 +1075,33 @@ if ($basePath === '.' || $basePath === '/') {
     </div>
 </div>
 
+<!-- Role Permissions Popup Modal -->
+<div class="modal fade" id="rbacPermModal" tabindex="-1" role="dialog">
+    <div class="modal-dialog modal-dialog-scrollable" role="document">
+        <form id="rbacPermForm" class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <h5 class="modal-title font-weight-bold mb-0" id="rbacModalTitle">Manage Role Permissions</h5>
+                    <small class="text-muted" id="rbacModalSubtitle">-</small>
+                </div>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="rbacRoleId" value="0">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="small font-weight-bold text-muted">Allowed Access Options</span>
+                    <button type="button" class="btn btn-xs btn-outline-primary" id="rbacSelectAllBtn">Toggle All</button>
+                </div>
+                <div id="rbacModalCheckboxes" class="vstack gap-2"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-sm btn-gradient-primary"><i class="fas fa-save mr-1"></i>Save Permissions</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script src="https://code.jquery.com/jquery-3.7.1.min.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/admin-lte@3.2/dist/js/adminlte.min.js" crossorigin="anonymous"></script>

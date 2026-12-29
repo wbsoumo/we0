@@ -218,6 +218,16 @@ function runDatabaseMigrations(PDO $pdo): array
                ON a.campaign_id = c.id
              SET c.next_queue_seq = GREATEST(c.next_queue_seq, COALESCE(a.max_q, 0))'
         );
+        // Ensure existing field_agent role includes campaigns.request_access cleanly
+        $faStmt = $pdo->query('SELECT id, permissions_json FROM roles WHERE slug = "field_agent" LIMIT 1')->fetch();
+        if ($faStmt) {
+            $faPerms = json_decode((string) ($faStmt['permissions_json'] ?? '[]'), true) ?: [];
+            if (in_array('campaigns.view_live', $faPerms, true) && !in_array('campaigns.request_access', $faPerms, true)) {
+                $faPerms[] = 'campaigns.request_access';
+                $pdo->prepare('UPDATE roles SET permissions_json = ? WHERE id = ?')
+                    ->execute([json_encode(array_values($faPerms)), (int) $faStmt['id']]);
+            }
+        }
         $pdo->prepare('INSERT IGNORE INTO schema_migrations (version) VALUES (?)')->execute(['007_production_hardening']);
     }
 

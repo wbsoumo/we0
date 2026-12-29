@@ -482,7 +482,7 @@ CREATE TABLE IF NOT EXISTS `schema_migrations` (
 INSERT IGNORE INTO `roles` (`id`, `slug`, `name`, `permissions_json`) VALUES
 (1, 'super_admin', 'Super Admin', JSON_ARRAY('*')),
 (2, 'backend_manager', 'Backend Manager', JSON_ARRAY('campaigns.view', 'queue.claim', 'applications.process', 'otp.initiate', 'notes.create', 'reports.own')),
-(3, 'field_agent', 'Field Agent', JSON_ARRAY('campaigns.view_live', 'applications.submit', 'applications.view_own', 'wallet.view_own', 'withdrawals.request', 'notifications.view_own'));
+(3, 'field_agent', 'Field Agent', JSON_ARRAY('campaigns.view_live', 'campaigns.request_access', 'applications.submit', 'applications.view_own', 'wallet.view_own', 'withdrawals.request', 'notifications.view_own'));
 
 INSERT IGNORE INTO `system_settings` (`setting_key`, `setting_value`) VALUES
 ('platform_name', 'PulseFlow Campaign Platform'),

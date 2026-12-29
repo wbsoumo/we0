@@ -39,6 +39,8 @@ $(function () {
     const adminDocModal = makeModal('#adminDocPreviewModal');
     const assignModal = makeModal('#assignModal');
     const mgrDetailModal = makeModal('#managerDetailModal');
+    const rbacModal = makeModal('#rbacPermModal');
+    let cachedRoles = [];
 
     function checkAuth(forceFetch = false) {
         if (!forceFetch && $('meta[name="pf-has-session"]').attr('content') !== '1') {
@@ -1729,21 +1731,110 @@ $(function () {
         });
 
         PF.api('GET', 'roles').done(res => {
-            $('#rbacRolesWrap').html((res.roles || []).map(r => `
-                <div class="pf-inset-card p-3 mb-2">
-                    <div class="d-flex justify-content-between align-items-center mb-2">
-                        <strong>${PF.esc(r.name)}</strong>
-                        <span class="badge badge-light border mono">${PF.esc(r.slug)}</span>
-                    </div>
-                    <div class="input-group input-group-sm">
-                        <input class="form-control mono role-perms-input" value="${PF.esc((r.permissions || []).join(', '))}">
-                        <div class="input-group-append">
-                            <button class="btn btn-outline-primary btn-save-role" data-id="${r.id}">Save</button>
-                        </div>
-                    </div>
-                </div>`).join(''));
+            cachedRoles = res.roles || [];
+            renderRbacRoles();
         });
     }
+
+    const RBAC_LABELS = {
+        'campaigns.view': 'View Assigned Campaigns',
+        'queue.claim': 'Claim Leads from Queue',
+        'applications.process': 'Process Assigned Leads & Documents',
+        'otp.initiate': 'Request & Verify Customer OTPs',
+        'notes.create': 'Chat with Agents & Internal Remarks',
+        'reports.own': 'View Own Processing Reports',
+        'applications.direct_approve': 'Direct Lead Approval (If Campaign Allows)',
+        'applications.reject_hold': 'Reject or Hold Assigned Leads',
+        'campaigns.view_live': 'Browse Live & Approved Campaigns',
+        'campaigns.request_access': 'Request Access to Approval Offers',
+        'applications.submit': 'Submit Customer Leads & Drafts',
+        'applications.view_own': 'View Own Lead History & Chat',
+        'wallet.view_own': 'View Wallet Balance & Transactions',
+        'withdrawals.request': 'Request Wallet Withdrawals',
+        'notifications.view_own': 'Receive Live Notifications & Alerts'
+    };
+
+    function renderRbacRoles() {
+        $('#rbacRolesWrap').html((cachedRoles || []).map(r => {
+            const isLocked = Boolean(r.locked || r.slug === 'super_admin');
+            const catalog = r.available_permissions || {};
+            const activeList = r.permissions || [];
+            let badgesHtml = '';
+            if (isLocked) {
+                badgesHtml = '<span class="badge badge-primary px-2 py-1"><i class="fas fa-lock mr-1"></i>Full System Access (Protected)</span>';
+            } else {
+                const readable = activeList
+                    .map(k => catalog[k] || RBAC_LABELS[k] || '')
+                    .filter(Boolean);
+                badgesHtml = readable.length
+                    ? readable.map(lbl => `<span class="badge badge-light border mr-1 mb-1 px-2 py-1">${PF.esc(lbl)}</span>`).join('')
+                    : '<span class="text-muted small">No access permissions enabled yet.</span>';
+            }
+            const actionBtn = isLocked
+                ? '<span class="badge badge-light border text-muted"><i class="fas fa-shield-alt mr-1"></i>Locked</span>'
+                : `<button type="button" class="btn btn-sm btn-outline-primary btn-open-rbac" data-id="${r.id}"><i class="fas fa-sliders-h mr-1"></i>Configure Access</button>`;
+            return `
+                <div class="pf-inset-card p-3 mb-2">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <div>
+                            <strong class="d-block">${PF.esc(r.name)}</strong>
+                            <small class="text-muted">${isLocked ? 'Core administrator role cannot be altered.' : (r.slug === 'backend_manager' ? 'Scoped to lead processing & manager actions only.' : 'Scoped to field agent mobile actions only.')}</small>
+                        </div>
+                        ${actionBtn}
+                    </div>
+                    <div class="d-flex flex-wrap">${badgesHtml}</div>
+                </div>`;
+        }).join(''));
+    }
+
+    $(document).on('click', '.btn-open-rbac', function () {
+        const id = Number($(this).data('id'));
+        const role = (cachedRoles || []).find(r => Number(r.id) === id);
+        if (!role || role.locked || role.slug === 'super_admin') {
+            PF.toast('Super Admin permissions cannot be modified.', 'warning');
+            return;
+        }
+        const catalog = role.available_permissions || {};
+        const curSet = new Set(role.permissions || []);
+        $('#rbacRoleId').val(role.id);
+        $('#rbacModalTitle').text(`${role.name} Access`);
+        $('#rbacModalSubtitle').text(
+            role.slug === 'backend_manager'
+                ? 'Choose which Manager capabilities to allow (Super Admin rights excluded).'
+                : 'Choose which Field Agent app capabilities to allow.'
+        );
+        $('#rbacModalCheckboxes').html(Object.entries(catalog).map(([key, label]) => `
+            <label class="pf-inset-card p-2 px-3 d-flex align-items-center justify-content-between mb-0" style="cursor:pointer;">
+                <span class="small font-weight-bold mr-2">${PF.esc(label)}</span>
+                <div class="custom-control custom-switch m-0">
+                    <input type="checkbox" class="custom-control-input rbac-perm-chk" id="rbacChk_${PF.esc(key).replace(/[^a-zA-Z0-9]/g, '_')}" value="${PF.esc(key)}" ${curSet.has(key) ? 'checked' : ''}>
+                    <label class="custom-control-label" for="rbacChk_${PF.esc(key).replace(/[^a-zA-Z0-9]/g, '_')}"></label>
+                </div>
+            </label>`).join(''));
+        rbacModal.show();
+    });
+
+    $('#rbacSelectAllBtn').on('click', function () {
+        const $checks = $('.rbac-perm-chk');
+        const allChecked = $checks.length > 0 && $checks.filter(':checked').length === $checks.length;
+        $checks.prop('checked', !allChecked);
+    });
+
+    $('#rbacPermForm').on('submit', function (e) {
+        e.preventDefault();
+        const id = Number($('#rbacRoleId').val());
+        const perms = $('.rbac-perm-chk:checked').map(function () { return $(this).val(); }).get();
+        PF.api('POST', 'roles/' + id, { permissions: perms })
+            .done(res => {
+                const saved = res.permissions || perms;
+                const target = (cachedRoles || []).find(r => Number(r.id) === id);
+                if (target) target.permissions = saved;
+                renderRbacRoles();
+                rbacModal.hide();
+                PF.toast('Role permissions updated.');
+            })
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Unable to update role permissions.', 'error'));
+    });
 
     $('#settingsForm').on('submit', function (e) {
         e.preventDefault();
@@ -1780,12 +1871,6 @@ $(function () {
                 renderFcmStatus(res.fcm);
                 PF.toast('Firebase credentials removed from server.');
             });
-    });
-
-    $(document).on('click', '.btn-save-role', function () {
-        const id = $(this).data('id');
-        const perms = $(this).closest('.input-group').find('.role-perms-input').val().split(',').map(s => s.trim()).filter(Boolean);
-        PF.api('POST', 'roles/' + id, { permissions: perms }).done(() => PF.toast('Role permissions updated.'));
     });
 
     checkAuth();

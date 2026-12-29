@@ -185,6 +185,25 @@ class Security
         return $user;
     }
 
+    public static function hasRolePermission(array $user, string $perm): bool
+    {
+        if (($user['role_slug'] ?? '') === 'super_admin') {
+            return true;
+        }
+        $perms = $user['permissions'] ?? [];
+        if (in_array('*', $perms, true)) {
+            return true;
+        }
+        return in_array($perm, $perms, true);
+    }
+
+    public static function requireRolePermission(array $user, string $perm): void
+    {
+        if (!self::hasRolePermission($user, $perm)) {
+            Response::error('Your role does not currently have access to perform this action.', 403);
+        }
+    }
+
     public static function requireCsrfForPublicPost(): void
     {
         $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
