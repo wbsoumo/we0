@@ -589,6 +589,16 @@ try {
             Response::success(['application' => ProcessingEngine::markChatRead($idSeg, $user)], 'Chat marked read.');
         }
 
+        if ($method === 'POST' && $idSeg !== null && $subAction === 'start-session') {
+            $user = Security::requireAuth(['backend_manager', 'super_admin']);
+            Security::requireRolePermission($user, 'applications.process');
+            $app = ProcessingEngine::startApplicationSession($idSeg, $user);
+            Response::success([
+                'application'        => $app,
+                'session_started_at' => $app['session_started_at'] ?? gmdate('c'),
+            ], 'Application session started.');
+        }
+
         if ($method === 'POST' && $idSeg !== null && $subAction === 'status') {
             $manager = Security::requireAuth(['backend_manager', 'super_admin']);
             Security::requireRolePermission($manager, 'applications.process');

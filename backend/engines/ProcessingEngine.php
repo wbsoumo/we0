@@ -384,6 +384,93 @@ class ProcessingEngine
         $pdo->prepare($sql)->execute([(int) $user['id'], $appId]);
     }
 
+    public static function startApplicationSession(int $appId, array $user): array
+    {
+        $role = (string) ($user['role_slug'] ?? '');
+        if (!in_array($role, ['super_admin', 'backend_manager'], true)) {
+            Response::error('Only Admin or Manager can start a processing session.', 403);
+        }
+
+        Database::transaction(function (PDO $pdo) use ($appId, $user, $role): void {
+            $stmt = $pdo->prepare(
+                'SELECT a.*, c.lock_ttl_seconds
+                 FROM applications a
+                 INNER JOIN campaigns c ON c.id = a.campaign_id
+                 WHERE a.id = ? LIMIT 1 FOR UPDATE'
+            );
+            $stmt->execute([$appId]);
+            $app = $stmt->fetch();
+            if (!$app) {
+                Response::error('Application not found.', 404);
+            }
+            $fromStatus = (string) $app['status'];
+            if ($fromStatus === 'Draft') {
+                Response::error('Draft leads must be submitted to queue before starting a session.', 409);
+            }
+
+            $cid = (int) $app['campaign_id'];
+            if ($role === 'backend_manager') {
+                self::requireManagerPermission($pdo, $cid, $user, 'can_view_leads');
+                $curMgr = $app['assigned_manager_id'] !== null ? (int) $app['assigned_manager_id'] : null;
+                if ($curMgr !== null && $curMgr !== (int) $user['id']) {
+                    $expired = !empty($app['lock_expires_at']) && strtotime((string) $app['lock_expires_at']) < time();
+                    if (!$expired && in_array($fromStatus, ['Assigned', 'Processing', 'OTP Required', 'Documents Required', 'Verification Pending'], true)) {
+                        Response::error('Application is currently locked by another manager.', 409);
+                    }
+                }
+            }
+
+            $ttl = max(60, (int) ($app['lock_ttl_seconds'] ?? 300));
+            $uid = (int) $user['id'];
+            if (in_array($fromStatus, ['New', 'Submitted', 'Queued', 'Assigned'], true)) {
+                $assignMgrId = $app['assigned_manager_id'] !== null ? (int) $app['assigned_manager_id'] : ($role === 'backend_manager' ? $uid : null);
+                $pdo->prepare(
+                    "UPDATE applications
+                     SET status = 'Processing',
+                         assigned_manager_id = ?,
+                         assigned_at = COALESCE(assigned_at, NOW()),
+                         lock_expires_at = DATE_ADD(NOW(), INTERVAL {$ttl} SECOND),
+                         lock_version = lock_version + 1
+                     WHERE id = ?"
+                )->execute([$assignMgrId, $appId]);
+
+                $pdo->prepare(
+                    'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
+                     VALUES (?, ?, "Processing", ?, ?)'
+                )->execute([$appId, $fromStatus, $uid, 'Application processing session started']);
+
+                self::addSystemChatNote($pdo, $appId, $uid, 'Processing session started by ' . ($user['full_name'] ?? 'Reviewer') . '.');
+                NotificationEngine::notifyUser(
+                    (int) $app['agent_id'],
+                    'processing_started',
+                    'Processing Started: ' . $app['app_uid'],
+                    ($user['full_name'] ?? 'Manager') . ' started working on your lead.',
+                    'application',
+                    $appId,
+                    'pulseflow://application/' . $appId . '/chat'
+                );
+            } elseif (in_array($fromStatus, ['Processing', 'OTP Required', 'Documents Required', 'Verification Pending'], true)) {
+                if ((int) ($app['assigned_manager_id'] ?? 0) === $uid || $role === 'super_admin') {
+                    $pdo->prepare(
+                        "UPDATE applications
+                         SET lock_expires_at = DATE_ADD(NOW(), INTERVAL {$ttl} SECOND),
+                             lock_version = lock_version + 1
+                         WHERE id = ?"
+                    )->execute([$appId]);
+                }
+            }
+
+            if ($role === 'backend_manager') {
+                $pdo->prepare('UPDATE users SET last_heartbeat_at = NOW() WHERE id = ?')->execute([$uid]);
+            }
+            Security::auditLog($uid, 'application.session_started', 'application', $appId, ['from_status' => $fromStatus]);
+        });
+
+        $detail = self::getApplicationDetail($appId, $user, true);
+        $detail['session_started_at'] = gmdate('c');
+        return $detail;
+    }
+
     public static function managerUpdateStatus(int $appId, array $manager, string $toStatus, string $note = '', ?int $expectedLockVersion = null): array
     {
         $allowedManagerTargets = [

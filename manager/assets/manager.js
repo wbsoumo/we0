@@ -31,6 +31,11 @@ $(function () {
         show: () => $('#docPreviewModal').modal('show'),
         hide: () => $('#docPreviewModal').modal('hide')
     };
+    const mgrInspectModal = {
+        show: () => $('#mgrInspectModal').modal('show'),
+        hide: () => $('#mgrInspectModal').modal('hide')
+    };
+    let inspectAppId = 0;
 
     function checkAuth(forceFetch = false) {
         if (!forceFetch && $('meta[name="pf-has-session"]').attr('content') !== '1') {
@@ -148,7 +153,7 @@ $(function () {
     });
 
     function getMgrPollInterval() {
-        if (currentTab === 'workspace' && activeAppId > 0) return 3000;
+        if (currentTab === 'workspace' && activeAppId > 0) return 2000;
         if (currentTab === 'queue') return Math.max(5000, pollMs);
         if (currentTab === 'mine') return 10000;
         return 30000; // Dashboard refreshes every 30s without resetting Chart.js
@@ -275,7 +280,7 @@ $(function () {
                     <td><div class="mono font-weight-bold">${PF.esc(a.app_uid)}</div><div class="text-muted">${PF.esc(a.customer_name)}</div></td>
                     <td>${PF.esc(a.campaign_title)}</td>
                     <td>${PF.statusBadge(a.status)}</td>
-                    <td class="text-right"><div class="pf-actions"><button class="btn btn-sm btn-outline-primary btn-open-proc" data-id="${a.id}">Open</button></div></td>
+                    <td class="text-right"><div class="pf-actions"><button class="btn btn-sm btn-outline-secondary btn-mgr-inspect" data-id="${a.id}">Inspect</button><button class="btn btn-sm btn-outline-primary btn-open-proc" data-id="${a.id}">Open</button></div></td>
                 </tr>`).join('') || '<tr><td colspan="4" class="text-center text-muted py-3">No leads handled yet.</td></tr>');
         });
     }
@@ -372,9 +377,9 @@ $(function () {
                 const canClaim = q.status === 'Queued';
                 let btn = '';
                 if (canClaim) {
-                    btn = `<button class="btn btn-sm btn-gradient-primary btn-claim-row" data-id="${q.id}" data-ver="${q.lock_version || 1}">Claim</button>`;
+                    btn = `<button class="btn btn-sm btn-outline-secondary btn-mgr-inspect" data-id="${q.id}">Inspect</button><button class="btn btn-sm btn-gradient-primary btn-claim-row" data-id="${q.id}" data-ver="${q.lock_version || 1}">Claim</button>`;
                 } else if (isMine || (currentUser && currentUser.role === 'super_admin')) {
-                    btn = `<button class="btn btn-sm btn-outline-primary btn-open-proc" data-id="${q.id}">Process</button>`;
+                    btn = `<button class="btn btn-sm btn-outline-secondary btn-mgr-inspect" data-id="${q.id}">Inspect</button><button class="btn btn-sm btn-outline-primary btn-open-proc" data-id="${q.id}">Process</button>`;
                 } else {
                     btn = `<span class="badge badge-light border">Locked</span>`;
                 }
@@ -417,7 +422,7 @@ $(function () {
                     <td>${PF.esc(a.agent_name)}</td>
                     <td>${PF.statusBadge(a.verification_status)}</td>
                     <td>${PF.statusBadge(a.status)}</td>
-                    <td class="text-right"><div class="pf-actions"><button class="btn btn-sm btn-outline-primary btn-open-proc" data-id="${a.id}">Open</button></div></td>
+                    <td class="text-right"><div class="pf-actions"><button class="btn btn-sm btn-outline-secondary btn-mgr-inspect" data-id="${a.id}">Inspect</button><button class="btn btn-sm btn-outline-primary btn-open-proc" data-id="${a.id}">Open</button></div></td>
                 </tr>`).join('') || '<tr><td colspan="7" class="text-center text-muted py-4">No assigned applications.</td></tr>');
         });
     }
@@ -614,9 +619,52 @@ $(function () {
             </li>`).join(''));
     }
 
+    $(document).on('click', '.btn-mgr-inspect', function () {
+        const id = Number($(this).data('id'));
+        inspectAppId = id;
+        PF.api('GET', `applications/${id}`, { _t: Date.now() }).done(res => {
+            const a = res.application;
+            if (!a) return;
+            $('#mgrInspectTitle').text(`${a.app_uid} • ${a.campaign_title}`);
+            $('#mgrInspectSub').text(`Status: ${a.status} • Agent: ${a.agent_name || '-'} (${a.agent_mobile || '-'})`);
+            const fieldsHtml = PF.renderDynamicFormValues(a.fields || [], a.form_data || {}, a.documents || [], `${PF.apiBase}/documents`);
+            $('#mgrInspectBody').html(`
+                <div class="pf-inset-card p-3 mb-3">
+                    <div class="row small">
+                        <div class="col-md-4"><div class="text-muted">Customer Name</div><div class="font-weight-bold">${PF.esc(a.customer_name)}</div></div>
+                        <div class="col-md-4"><div class="text-muted">Customer Mobile</div><div class="font-weight-bold mono">${PF.esc(a.customer_mobile)}</div></div>
+                        <div class="col-md-4"><div class="text-muted">Status</div><div>${PF.statusBadge(a.status)}</div></div>
+                    </div>
+                </div>
+                <div class="row">${fieldsHtml}</div>
+            `);
+            mgrInspectModal.show();
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Unable to load lead details.', 'error'));
+    });
+
+    $('#mgrInspectOpenWsBtn').on('click', function () {
+        mgrInspectModal.hide();
+        if (inspectAppId > 0) openWorkspace(inspectAppId);
+    });
+
+    $('#mgrInspectStartBtn').on('click', function () {
+        if (!inspectAppId) return;
+        const label = $('#mgrInspectTitle').text();
+        mgrInspectModal.hide();
+        PF.startApplicationSessionFlow(inspectAppId, label, () => loadAll());
+    });
+
+    $('#wsStartSessionBtn').on('click', function () {
+        if (!activeAppId) return;
+        PF.startApplicationSessionFlow(activeAppId, $('#procTitle').text(), a => {
+            if (a) renderWorkspace(a);
+            loadAll();
+        });
+    });
+
     function refreshWorkspace(fromPoll = false) {
         if (!activeAppId) return;
-        PF.api('GET', `applications/${activeAppId}?mark_read=1`).done(res => {
+        PF.api('GET', `applications/${activeAppId}`, { mark_read: 1, _t: Date.now() }).done(res => {
             const a = res.application;
             if (fromPoll && a.chat_sync_token && a.chat_sync_token === lastChatSyncToken) {
                 return;
@@ -812,6 +860,16 @@ $(function () {
         $('#wsChatFilePreview').addClass('d-none');
     });
 
+    $('#procNoteInput').on('input', function () {
+        this.style.height = 'auto';
+        this.style.height = Math.min(132, Math.max(46, this.scrollHeight)) + 'px';
+    }).on('keydown', function (e) {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            $('#procNoteForm').trigger('submit');
+        }
+    });
+
     $('#procNoteForm').on('submit', function (e) {
         e.preventDefault();
         if (!activeAppId) return;
@@ -834,7 +892,7 @@ $(function () {
             });
         }
         req.done(res => {
-            $('#procNoteInput').val('');
+            $('#procNoteInput').val('').css('height', '46px');
             $('#wsChatFileInput').val('');
             $('#wsChatFilePreview').addClass('d-none');
             renderWorkspace(res.application);

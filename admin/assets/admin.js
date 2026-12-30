@@ -161,6 +161,7 @@ $(function () {
             : ($navLink.find('p').clone().children().remove().end().text().trim() || $navLink.text().trim() || tab);
         $('#pageHeading').text(navLabel);
         loadTabData(tab);
+        scheduleNextPoll();
     }
 
     function loadAll() {
@@ -231,7 +232,7 @@ $(function () {
     }
 
     function getAdminPollInterval() {
-        if (currentTab === 'application-workspace' && activeAppId > 0) return 3000;
+        if (currentTab === 'application-workspace' && activeAppId > 0) return 2000;
         if (currentTab === 'queue') return Math.max(5000, pollMs);
         return 30000; // Dashboard & background refresh every 30s (never spam every 1-3s)
     }
@@ -919,9 +920,9 @@ $(function () {
                 return `
                     <div class="wa-msg-row ${isMine ? 'mine' : 'theirs'}">
                         <div class="wa-bubble ${isMine ? 'mine' : 'theirs'}">
-                            <div class="font-weight-bold ${isMine ? 'text-success' : 'text-primary'} mb-1" style="font-size:0.72rem;">${PF.esc(n.author_name)} (${PF.esc(n.author_role)})</div>
+                            <div class="font-weight-bold ${isMine ? 'text-white-50' : 'text-primary'} mb-1" style="font-size:0.72rem;">${PF.esc(n.author_name)} (${PF.esc(n.author_role)})</div>
                             ${attHtml}
-                            <div>${PF.esc(n.note)}</div>
+                            <div style="white-space:pre-wrap;">${PF.esc(n.note)}</div>
                             <div class="wa-meta"><span>${PF.esc(timeStr)}</span>${tick}</div>
                         </div>
                     </div>`;
@@ -962,7 +963,7 @@ $(function () {
 
     function refreshAdminAppWorkspace(fromPoll = false) {
         if (!activeAppId) return;
-        PF.api('GET', 'applications/' + activeAppId).done(res => {
+        PF.api('GET', 'applications/' + activeAppId, { mark_read: 1, _t: Date.now() }).done(res => {
             const a = res.application;
             if (!a) return;
             if (fromPoll && a.chat_sync_token && a.chat_sync_token === lastAdminChatSyncToken) {
@@ -982,6 +983,14 @@ $(function () {
 
     $(document).on('click', '.btn-view-app', function () {
         openAdminAppWorkspace($(this).data('id'));
+    });
+
+    $('#admWsStartAppBtn').on('click', function () {
+        if (!activeAppId) return;
+        PF.startApplicationSessionFlow(activeAppId, $('#admWsTitle').text(), () => {
+            refreshAdminAppWorkspace(false);
+            loadApplications();
+        });
     });
 
     $('#admWsBackBtn').on('click', () => switchTab('applications'));
@@ -1004,6 +1013,16 @@ $(function () {
         adminDocModal.show();
     });
 
+    $('#admWsChatInput').on('input', function () {
+        this.style.height = 'auto';
+        this.style.height = Math.min(132, Math.max(46, this.scrollHeight)) + 'px';
+    }).on('keydown', function (e) {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            $('#admWsChatForm').trigger('submit');
+        }
+    });
+
     $('#admWsChatForm').on('submit', function (e) {
         e.preventDefault();
         if (!activeAppId) return;
@@ -1011,7 +1030,7 @@ $(function () {
         if (!msg) return;
         PF.api('POST', `applications/${activeAppId}/notes`, { note: msg, is_internal: 0 })
             .done(res => {
-                $('#admWsChatInput').val('');
+                $('#admWsChatInput').val('').css('height', '46px');
                 renderAdminAppWorkspace(res.application);
             })
             .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to send message.', 'error'));
@@ -2916,7 +2935,7 @@ $(function () {
                 try {
                     const errJson = await resp.json();
                     errMsg = errJson.message || errMsg;
-                } catch (_) {}
+                } catch (_) { }
                 PF.toast(errMsg, 'error');
                 return;
             }

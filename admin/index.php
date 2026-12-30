@@ -967,6 +967,7 @@ if ($basePath === '.' || $basePath === '/') {
                             <div class="card-tools">
                                 <span class="badge badge-light border px-2 py-1" id="admWsCommissionBadge">Commission: 0.00</span>
                                 <span id="admWsStatusBadge"></span>
+                                <button type="button" class="btn btn-sm btn-gradient-emerald" id="admWsStartAppBtn"><i class="fas fa-play-circle"></i><span>Start Application</span></button>
                             </div>
                         </div>
                     </div>
@@ -1001,10 +1002,10 @@ if ($basePath === '.' || $basePath === '/') {
                                     <div class="card-tools"><span class="pf-live-pill"><span class="pf-live-dot"></span><span>Live Sync</span></span></div>
                                 </div>
                                 <div class="card-body">
-                                    <div class="wa-chat-canvas mb-2" style="height:290px;" id="admWsChatCanvas"></div>
-                                    <form id="admWsChatForm" class="d-flex align-items-center gap-2">
-                                        <input class="form-control form-control-sm" id="admWsChatInput" placeholder="Send message to Agent..." required>
-                                        <button class="btn btn-sm btn-gradient-emerald px-3" type="submit"><i class="fas fa-paper-plane"></i><span>Send</span></button>
+                                    <div class="wa-chat-canvas mb-2" style="height:340px;" id="admWsChatCanvas"></div>
+                                    <form id="admWsChatForm" class="pf-chat-composer">
+                                        <textarea class="form-control pf-chat-textarea" id="admWsChatInput" rows="2" placeholder="Write message to Agent... (Enter to send, Shift+Enter for new line)" required></textarea>
+                                        <button class="btn btn-gradient-emerald pf-chat-send-btn" type="submit" data-compact-busy="1"><i class="fas fa-paper-plane"></i><span>Send</span></button>
                                     </form>
                                 </div>
                             </div>

@@ -24,6 +24,7 @@ window.PulseFlow = (function ($) {
         $.ajax({
             url: apiBase + '/' + cleanEp,
             method: method,
+            cache: false,
             data: isFormData ? data : (method === 'GET' ? data : JSON.stringify(data || {})),
             contentType: isFormData ? false : (method === 'GET' ? undefined : 'application/json; charset=utf-8'),
             processData: !isFormData && method === 'GET',
@@ -210,9 +211,12 @@ window.PulseFlow = (function ($) {
         if (!$btn.length || $btn.data('pfBusy')) return;
         const origHtml = $btn.html();
         const origDisabled = $btn.prop('disabled');
+        const compactBusy = String($btn.attr('data-compact-busy') || '') === '1';
         $btn.data('pfBusy', true)
             .prop('disabled', true)
-            .html(`<i class="fas fa-spinner fa-spin"></i><span>Processing...</span>`);
+            .html(compactBusy
+                ? '<i class="fas fa-spinner fa-spin"></i>'
+                : '<i class="fas fa-spinner fa-spin"></i><span>Processing...</span>');
 
         const restore = () => {
             if (!$btn.data('pfBusy')) return;
@@ -336,6 +340,38 @@ window.PulseFlow = (function ($) {
         }
     });
 
+    function startApplicationSessionFlow(appId, label, onDone) {
+        const id = Number(appId);
+        if (!id) return;
+        confirmDialog({
+            title: 'Start Application Session?',
+            message: `Are you sure you want to start processing ${label || ('Application #' + id)}? A dedicated session tab with timer, live chat & OTP console will open.`,
+            tone: 'emerald',
+            confirmText: 'Yes, Start Application'
+        }).done(() => {
+            const sessionWin = window.open('about:blank', '_blank');
+            if (sessionWin && sessionWin.document) {
+                sessionWin.document.write(
+                    '<!doctype html><html><body style="font-family:Inter,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#eef2fb;color:#1e1b4b;">' +
+                    '<div style="text-align:center;"><h3>Starting Application Session...</h3><p style="color:#64748b;">Preparing live chat &amp; timer...</p></div></body></html>'
+                );
+            }
+            api('POST', `applications/${id}/start-session`, {}).done(res => {
+                const targetUrl = `${basePath}/session.php?app_id=${id}`;
+                if (sessionWin && !sessionWin.closed) {
+                    sessionWin.location.href = targetUrl;
+                    toast('Application session opened in new tab.', 'success', 'Session Started');
+                } else {
+                    window.location.href = targetUrl;
+                }
+                if (typeof onDone === 'function') onDone(res.application);
+            }).fail(xhr => {
+                if (sessionWin && !sessionWin.closed) sessionWin.close();
+                toast(xhr.responseJSON?.message || 'Unable to start application session.', 'error');
+            });
+        });
+    }
+
     return {
         esc,
         setCsrf,
@@ -343,6 +379,7 @@ window.PulseFlow = (function ($) {
         exportCsv,
         toast,
         confirmDialog,
+        startApplicationSessionFlow,
         avatar,
         statusBadge,
         money,

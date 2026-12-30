@@ -351,6 +351,7 @@ if ($basePath === '.' || $basePath === '/') {
                             <div class="card-tools">
                                 <span class="badge badge-light border mono px-2 py-1" id="wsLockBadge">-</span>
                                 <span id="procStatusBadge"></span>
+                                <button type="button" class="btn btn-sm btn-gradient-emerald" id="wsStartSessionBtn"><i class="fas fa-play-circle"></i><span>Start Application</span></button>
                             </div>
                         </div>
                         <div class="card-body py-2">
@@ -471,11 +472,11 @@ if ($basePath === '.' || $basePath === '/') {
                                         <button type="button" class="close" id="wsChatFileClear" aria-label="Clear"><span aria-hidden="true">&times;</span></button>
                                     </div>
 
-                                    <form id="procNoteForm" class="d-flex align-items-center gap-2">
+                                    <form id="procNoteForm" class="pf-chat-composer">
                                         <input type="file" id="wsChatFileInput" class="d-none" accept="image/*,application/pdf">
-                                        <button type="button" class="btn btn-outline-secondary" id="wsChatAttachBtn" title="Attach Image or PDF"><i class="fas fa-paperclip"></i></button>
-                                        <input class="form-control" id="procNoteInput" placeholder="Type message to field agent..." autocomplete="off">
-                                        <button class="btn btn-gradient-emerald px-3" type="submit" id="wsChatSendBtn"><i class="fas fa-paper-plane"></i><span>Send</span></button>
+                                        <button type="button" class="btn btn-outline-secondary pf-chat-attach-btn" id="wsChatAttachBtn" title="Attach Image or PDF"><i class="fas fa-paperclip"></i></button>
+                                        <textarea class="form-control pf-chat-textarea" id="procNoteInput" rows="2" placeholder="Type message to field agent... (Enter to send, Shift+Enter for new line)"></textarea>
+                                        <button class="btn btn-gradient-emerald pf-chat-send-btn" type="submit" id="wsChatSendBtn" data-compact-busy="1"><i class="fas fa-paper-plane"></i><span>Send</span></button>
                                     </form>
                                 </div>
                             </div>
@@ -484,6 +485,27 @@ if ($basePath === '.' || $basePath === '/') {
                 </section>
             </div>
         </section>
+    </div>
+</div>
+
+<!-- Lead Inspect Details Modal (Inspect Before Starting Session) -->
+<div class="modal fade" id="mgrInspectModal" tabindex="-1" role="dialog">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <h5 class="modal-title font-weight-bold mb-0" id="mgrInspectTitle">Inspect Lead</h5>
+                    <small class="text-muted" id="mgrInspectSub">-</small>
+                </div>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <div class="modal-body" id="mgrInspectBody"></div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-dismiss="modal">Close</button>
+                <button type="button" class="btn btn-sm btn-outline-primary" id="mgrInspectOpenWsBtn"><i class="fas fa-columns"></i><span>Open Desk View</span></button>
+                <button type="button" class="btn btn-sm btn-gradient-emerald" id="mgrInspectStartBtn"><i class="fas fa-play-circle"></i><span>Start Application</span></button>
+            </div>
+        </div>
     </div>
 </div>
 
