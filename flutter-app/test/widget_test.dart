@@ -1161,7 +1161,8 @@ void main() {
       await tester.tap(find.text('Mark as Completed'));
       await tester.pumpAndSettle();
 
-      // Review hyperlink appears inside completion card & system chat pill
+      // Review hyperlink appears inside completion card & chat composer is closed
+      expect(find.text('Session Completed — Chat Closed'), findsOneWidget);
       expect(find.text('Tap here to Review & Rate Agent →'), findsOneWidget);
       await tester.tap(find.text('Tap here to Review & Rate Agent →'));
       await tester.pumpAndSettle();

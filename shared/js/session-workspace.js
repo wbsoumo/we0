@@ -51,8 +51,8 @@ $(function () {
         }
         PF.api('GET', 'auth/me').done(res => {
             const u = res.user;
-            if (!u || !['super_admin', 'backend_manager'].includes(u.role)) {
-                showGate('Access Restricted', 'Only Super Admin or Backend Manager accounts can run live processing sessions.');
+            if (!u || u.role !== 'backend_manager') {
+                showGate('Manager Session Only', 'Live processing chat sessions are accessible exclusively to Backend Managers after clicking Start Application.');
                 return;
             }
             currentUser = u;
@@ -128,6 +128,14 @@ $(function () {
 
         const isCompleted = Boolean(a.completed_at || a.agent_completed_at || a.is_session_completed);
         const hasSessionAction = Boolean(a.session_action);
+        const chatClosed = isCompleted || a.status === 'Approved' || a.status === 'Rejected';
+        if (chatClosed) {
+            $('#sessChatInput').prop('disabled', true).attr('placeholder', 'Session marked as completed — chat is closed.');
+            $('#sessChatAttachBtn, #sessChatSendBtn').prop('disabled', true);
+        } else if (!currentUser || currentUser.role !== 'backend_manager' || !a.manager_permissions || a.manager_permissions.can_chat) {
+            $('#sessChatInput').prop('disabled', false).attr('placeholder', 'Write a message to the agent... (Enter to send, Shift+Enter for new line)');
+            $('#sessChatAttachBtn, #sessChatSendBtn').prop('disabled', false);
+        }
         // Step 1: Show Session Actions until submitted; Step 2: Then show ONLY Mark as Completed
         $('#sessSideActionsBox').toggleClass('d-none', hasSessionAction || isCompleted);
         $('#sessSideCompleteBtn').toggleClass('d-none', !hasSessionAction || isCompleted);

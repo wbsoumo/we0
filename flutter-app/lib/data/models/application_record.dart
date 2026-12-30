@@ -273,12 +273,16 @@ class ApplicationRecord {
   bool get canShowMarkCompletedButton =>
       canAgentMarkComplete && !isSessionCompleted;
 
+  bool get isChatClosed =>
+      isSessionCompleted || status == 'Approved' || status == 'Rejected';
+
   bool get hasManagerStarted => !const [
     'Draft',
     'New',
     'Submitted',
     'Queued',
     'Assigned',
+    'Re-Verify',
   ].contains(status);
 
   String? get documentsRequestRemark {

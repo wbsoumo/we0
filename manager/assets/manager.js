@@ -280,8 +280,8 @@ $(function () {
                 <tr>
                     <td><div class="mono font-weight-bold">${PF.esc(a.app_uid)}</div><div class="text-muted">${PF.esc(a.customer_name)}</div></td>
                     <td>${PF.esc(a.campaign_title)}</td>
-                    <td>${PF.statusBadge(a.status)}</td>
-                    <td class="text-right"><div class="pf-actions"><button class="btn btn-sm btn-outline-secondary btn-mgr-inspect" data-id="${a.id}">Inspect</button><button class="btn btn-sm btn-outline-primary btn-open-proc" data-id="${a.id}">Open</button></div></td>
+                    <td>${renderMgrStatusCell(a)}</td>
+                    <td class="text-right">${renderMgrRowButtons(a)}</td>
                 </tr>`).join('') || '<tr><td colspan="4" class="text-center text-muted py-3">No leads handled yet.</td></tr>');
         });
     }
@@ -403,6 +403,35 @@ $(function () {
 
     $('#queueCampaignFilter').on('change', () => { lastSyncToken = ''; lastQueueRowsSig = ''; loadQueue(false); });
 
+    function renderMgrStatusCell(a) {
+        const isApproved = a.status === 'Approved';
+        const isDisputeOpen = a.dispute_status === 'open';
+        let menu = '';
+        if (isApproved) {
+            menu = `
+                <div class="btn-group ml-1">
+                    <button type="button" class="btn btn-xs btn-outline-secondary border-0" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false" title="Approved Lead Actions">
+                        <i class="fas fa-ellipsis-v"></i>
+                    </button>
+                    <div class="dropdown-menu dropdown-menu-right">
+                        ${isDisputeOpen
+                            ? '<span class="dropdown-item-text text-danger small font-weight-bold"><i class="fas fa-exclamation-triangle mr-1"></i>Dispute Raised</span>'
+                            : `<a class="dropdown-item text-danger btn-raise-dispute" href="#" data-id="${a.id}" data-uid="${PF.esc(a.app_uid)}"><i class="fas fa-exclamation-triangle mr-2"></i>Raise Dispute</a>`}
+                    </div>
+                </div>`;
+        }
+        return `<div class="d-inline-flex align-items-center">${PF.statusBadge(a.status)}${isDisputeOpen ? ' <span class="badge badge-danger ml-1">Dispute</span>' : ''}${menu}</div>`;
+    }
+
+    function renderMgrRowButtons(a) {
+        const isCompleted = Boolean(a.is_session_completed || a.completed_at || a.agent_completed_at);
+        const canStart = a.status !== 'Approved' && a.status !== 'Rejected' && !isCompleted;
+        const startBtn = canStart
+            ? `<button class="btn btn-sm btn-gradient-emerald btn-mgr-row-start" data-id="${a.id}" data-label="${PF.esc(a.app_uid + ' • ' + a.campaign_title)}"><i class="fas fa-play-circle mr-1"></i><span>${a.status === 'Re-Verify' ? 'Re-Verify &amp; Start' : 'Start Application'}</span></button>`
+            : '';
+        return `<div class="pf-actions">${startBtn}<button class="btn btn-sm btn-outline-secondary btn-mgr-inspect" data-id="${a.id}">Inspect</button><button class="btn btn-sm btn-outline-primary btn-open-proc" data-id="${a.id}">Open</button></div>`;
+    }
+
     function loadMyApplications(fromPoll = false) {
         PF.api('GET', 'applications', {
             mine: 1,
@@ -410,7 +439,7 @@ $(function () {
             status: $('#mgrAppStatus').val()
         }).done(res => {
             const list = res.applications || [];
-            const sig = JSON.stringify(list.map(a => [a.id, a.status, a.verification_status, a.lock_version]));
+            const sig = JSON.stringify(list.map(a => [a.id, a.status, a.dispute_status, a.verification_status, a.lock_version, a.completed_at]));
             if (fromPoll && sig === lastMyAppsSig) {
                 return;
             }
@@ -422,8 +451,8 @@ $(function () {
                     <td><div>${PF.esc(a.customer_name)}</div><div class="text-muted">${PF.esc(a.customer_mobile)}</div></td>
                     <td>${PF.esc(a.agent_name)}</td>
                     <td>${PF.statusBadge(a.verification_status)}</td>
-                    <td>${PF.statusBadge(a.status)}</td>
-                    <td class="text-right"><div class="pf-actions"><button class="btn btn-sm btn-outline-secondary btn-mgr-inspect" data-id="${a.id}">Inspect</button><button class="btn btn-sm btn-outline-primary btn-open-proc" data-id="${a.id}">Open</button></div></td>
+                    <td>${renderMgrStatusCell(a)}</td>
+                    <td class="text-right">${renderMgrRowButtons(a)}</td>
                 </tr>`).join('') || '<tr><td colspan="7" class="text-center text-muted py-4">No assigned applications.</td></tr>');
         });
     }
@@ -473,6 +502,26 @@ $(function () {
         $('#procCustomerMeta').text(`${a.customer_mobile}${a.customer_email ? ' • ' + a.customer_email : ''}`);
         $('#procStatusBadge').html(PF.statusBadge(a.status));
 
+        const isCompleted = Boolean(a.is_session_completed || a.completed_at || a.agent_completed_at);
+        const isApproved = a.status === 'Approved';
+        const canStart = !isApproved && a.status !== 'Rejected' && !isCompleted;
+        $('#wsStartSessionBtn')
+            .toggleClass('d-none', !canStart)
+            .find('span').text(a.status === 'Re-Verify' ? 'Re-Verify & Start Application' : 'Start Application');
+        $('#wsApprovedMenuWrap').toggleClass('d-none', !isApproved);
+        $('#wsRaiseDisputeMenuItem')
+            .data('id', a.id)
+            .data('uid', a.app_uid)
+            .toggleClass('disabled', a.dispute_status === 'open')
+            .html(a.dispute_status === 'open'
+                ? '<i class="fas fa-exclamation-triangle mr-2"></i>Dispute Already Raised'
+                : '<i class="fas fa-exclamation-triangle mr-2"></i>Raise Dispute');
+
+        $('#wsDisputeStatusCard').toggleClass('d-none', a.dispute_status !== 'open' && a.dispute_status !== 'reverify');
+        if (a.dispute_status === 'open' || a.dispute_status === 'reverify') {
+            $('#wsDisputeStatusText').text(a.dispute_reason || 'Dispute submitted to Admin.');
+        }
+
         const nonFileFields = (a.fields || []).filter(f => f.field_type !== 'file');
         $('#procDynamicFields').html(nonFileFields.length
             ? nonFileFields.map(f => `
@@ -483,22 +532,6 @@ $(function () {
                     </div>
                 </div>`).join('')
             : '<div class="col-12 small text-muted">No extra text fields.</div>');
-
-        if (a.manager_permissions) {
-            const p = a.manager_permissions;
-            $('.btn-proc-status[data-status="Processing"], .btn-proc-status[data-status="Documents Required"]').toggleClass('d-none', !p.can_update_status);
-            $('.btn-proc-status[data-status="Processing Completed"]').toggleClass('d-none', !p.can_complete);
-            $('.btn-final-action').each(function () {
-                const reqPerm = $(this).data('perm');
-                $(this).toggleClass('d-none', reqPerm ? !p[reqPerm] : false);
-            });
-            $('#wsMultiOtpCard').toggleClass('d-none', !p.can_request_otp);
-            $('#procNoteInput, #wsChatAttachBtn, #wsChatSendBtn').prop('disabled', !p.can_chat);
-        } else {
-            $('.btn-proc-status, .btn-final-action').removeClass('d-none');
-            $('#wsMultiOtpCard').removeClass('d-none');
-            $('#procNoteInput, #wsChatAttachBtn, #wsChatSendBtn').prop('disabled', false);
-        }
 
         const canViewDocs = !a.manager_permissions || a.manager_permissions.can_view_docs;
         const docs = a.documents || [];
@@ -523,9 +556,8 @@ $(function () {
                 }).join('')
                 : '<div class="col-12 small text-muted">No documents uploaded.</div>'));
 
-        // Restricted Multi-OTP Requests list
+        // OTP History (read-only view; live OTP request is in /session.php after Start Application)
         const otpReqs = a.otp_requests || [];
-        const canWrongOtp = !a.manager_permissions || a.manager_permissions.can_mark_wrong_otp;
         $('#wsOtpCountBadge').text(`${otpReqs.length}`);
         $('#wsOtpRequestsList').html(otpReqs.length
             ? otpReqs.map(o => `
@@ -535,84 +567,27 @@ $(function () {
                         ${PF.statusBadge(o.status)}
                     </div>
                     <div class="text-muted mb-1">${PF.esc(o.purpose_label)}</div>
-                    ${o.otp_value ? `
-                        <div class="p-2 rounded border border-success d-flex justify-content-between align-items-center mb-2" style="background:#ecfdf5;">
-                            <span class="font-weight-bold text-success">Submitted OTP:</span>
-                            <span class="font-weight-bold mono text-dark" style="font-size:1rem;">${PF.esc(o.otp_value)}</span>
-                        </div>` : (o.otp_masked ? `<div class="text-muted mono mb-1">OTP: ${PF.esc(o.otp_masked)}</div>` : '')}
                     ${o.wrong_reason ? `<div class="text-danger mb-1">Reason: ${PF.esc(o.wrong_reason)}</div>` : ''}
-                    ${o.status === 'pending' ? `
-                        <div class="d-flex justify-content-end">
-                            <button type="button" class="btn btn-xs btn-outline-secondary btn-otp-cancel" data-req-id="${o.id}">Cancel Request</button>
-                        </div>` : ''}
-                    ${o.status === 'submitted' ? `
-                        <div class="d-flex gap-1">
-                            <button type="button" class="btn btn-xs btn-success flex-fill btn-otp-verify" data-req-id="${o.id}">Mark Verified</button>
-                            ${canWrongOtp ? `<button type="button" class="btn btn-xs btn-outline-danger flex-fill btn-otp-wrong" data-req-id="${o.id}">Wrong OTP</button>` : ''}
-                        </div>` : ''}
                 </div>`).join('')
-            : '<div class="text-muted">No OTP requested yet.</div>');
+            : '<div class="text-muted">No OTP requests logged.</div>');
 
-        if (a.provider_otp_enabled) {
-            $('#procOtpCard').removeClass('d-none');
-            $('#procOtpStatusBadge').html(PF.statusBadge(a.verification_status));
-            if (a.sandbox_provider_otp) {
-                $('#sandboxOtpAlert').removeClass('d-none').text('Sandbox Provider OTP: ' + a.sandbox_provider_otp);
-            } else {
-                $('#sandboxOtpAlert').addClass('d-none').text('');
-            }
-        } else {
-            $('#procOtpCard').addClass('d-none');
-        }
+        const latestHist = (a.history || [])[0] || null;
+        $('#wsLatestActivityBox').html(latestHist
+            ? `<div class="d-flex justify-content-between align-items-center">
+                    <span class="font-weight-bold text-primary">${PF.esc(latestHist.to_status)}${latestHist.actor_name ? ' • ' + PF.esc(latestHist.actor_name) : ''}</span>
+                    <span class="text-muted">${PF.esc(latestHist.created_at || '')}</span>
+               </div>
+               <div class="text-muted mt-1">${PF.esc(latestHist.note || 'Status updated')}</div>`
+            : '<span class="text-muted">No activity recorded yet.</span>');
 
         const allNotes = a.notes || [];
-        const publicChat = allNotes.filter(n => Number(n.is_internal) === 0).slice().reverse();
         const internalNotes = allNotes.filter(n => Number(n.is_internal) === 1);
-
-        const chatEl = document.getElementById('wsChatMessages');
-        const wasAtBottom = chatEl ? (chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 60) : true;
-
-        $('#wsChatMessages').html(publicChat.length
-            ? publicChat.map(n => {
-                const timeStr = (n.created_at || '').slice(11, 16) || n.created_at;
-                if (n.message_type === 'system' || n.message_type === 'otp_event') {
-                    return `<div class="wa-system-pill ${n.message_type === 'otp_event' ? 'otp' : ''}">${PF.esc(n.note)} <span class="text-muted ml-1">${PF.esc(timeStr)}</span></div>`;
-                }
-                const isMine = n.author_role !== 'field_agent';
-                const tick = isMine
-                    ? (n.read_at
-                        ? '<i class="fas fa-check-double wa-tick-read" title="Read by agent"></i>'
-                        : '<i class="fas fa-check-double wa-tick-sent" title="Delivered"></i>')
-                    : '';
-                let attHtml = '';
-                if (n.document_id) {
-                    const docUrl = `${PF.apiBase}/documents/${n.document_id}`;
-                    const isImg = (n.attachment_mime || '').startsWith('image/');
-                    attHtml = isImg
-                        ? `<a href="#" class="btn-doc-preview d-block mb-1" data-url="${PF.esc(docUrl)}" data-name="${PF.esc(n.attachment_name || 'Image')}" data-img="1"><img src="${PF.esc(docUrl)}" class="img-fluid rounded" style="max-height:170px;"></a>`
-                        : `<a href="${PF.esc(docUrl)}" target="_blank" class="btn btn-sm btn-light border d-flex align-items-center gap-1 mb-1"><i class="fas fa-file-pdf text-danger"></i><span class="text-truncate" style="max-width:180px;">${PF.esc(n.attachment_name || 'Document')}</span></a>`;
-                }
-                return `
-                    <div class="wa-msg-row ${isMine ? 'mine' : 'theirs'}">
-                        <div class="wa-bubble ${isMine ? 'mine' : 'theirs'}">
-                            ${!isMine ? `<div class="font-weight-bold text-primary mb-1" style="font-size:0.72rem;">${PF.esc(n.author_name)}</div>` : ''}
-                            ${attHtml}
-                            <div>${PF.esc(n.note)}</div>
-                            <div class="wa-meta"><span>${PF.esc(timeStr)}</span>${tick}</div>
-                        </div>
-                    </div>`;
-            }).join('')
-            : '<div class="text-center text-muted small my-auto py-4">No messages with agent yet. Start the conversation below.</div>');
-
-        if (chatEl && wasAtBottom) {
-            chatEl.scrollTop = chatEl.scrollHeight;
-        }
 
         $('#wsInternalNotesList').html(internalNotes.map(n => `
             <li class="list-group-item px-0">
                 <div class="d-flex justify-content-between"><strong>${PF.esc(n.author_name)}</strong><span class="text-muted">${PF.esc(n.created_at)}</span></div>
                 <div>${PF.esc(n.note)}</div>
-            </li>`).join('') || '<li class="list-group-item px-0 text-muted">No internal notes.</li>');
+            </li>`).join('') || '<li class="list-group-item px-0 text-muted">No internal remarks.</li>');
 
         $('#procHistoryList').html((a.history || []).map(h => `
             <li class="list-group-item px-0">
@@ -640,8 +615,48 @@ $(function () {
                 </div>
                 <div class="row">${fieldsHtml}</div>
             `);
+            const isCompleted = Boolean(a.is_session_completed || a.completed_at || a.agent_completed_at);
+            const canStart = a.status !== 'Approved' && a.status !== 'Rejected' && !isCompleted;
+            $('#mgrInspectStartBtn')
+                .toggleClass('d-none', !canStart)
+                .find('span').text(a.status === 'Re-Verify' ? 'Re-Verify & Start Application' : 'Start Application');
+            $('#mgrInspectDisputeBtn')
+                .toggleClass('d-none', a.status !== 'Approved' || a.dispute_status === 'open')
+                .data('id', a.id)
+                .data('uid', a.app_uid);
             mgrInspectModal.show();
         }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Unable to load lead details.', 'error'));
+    });
+
+    $(document).on('click', '.btn-mgr-row-start', function () {
+        const id = Number($(this).data('id'));
+        const label = $(this).data('label') || ('Application #' + id);
+        PF.startApplicationSessionFlow(id, label, () => loadAll());
+    });
+
+    $(document).on('click', '.btn-raise-dispute, #mgrInspectDisputeBtn', function (e) {
+        e.preventDefault();
+        if ($(this).hasClass('disabled')) return;
+        const id = Number($(this).data('id') || activeAppId || inspectAppId);
+        const uid = $(this).data('uid') || '';
+        if (!id) return;
+        mgrInspectModal.hide();
+        PF.confirmDialog({
+            title: `Raise Dispute ${uid ? '(' + uid + ')' : ''}`,
+            message: 'Raise a dispute on this approved application? Admin will review and can open Re-Verify.',
+            tone: 'danger',
+            showInput: true,
+            requireInput: true,
+            inputLabel: 'Dispute Reason',
+            placeholder: 'Explain why this approved application needs re-verification...',
+            confirmText: 'Raise Dispute'
+        }).done(reason => {
+            PF.api('POST', `applications/${id}/dispute`, { reason }).done(res => {
+                PF.toast('Dispute raised and sent directly to Admin panel.', 'warning', 'Dispute Raised');
+                if (activeAppId === id && res.application) renderWorkspace(res.application);
+                loadAll();
+            }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Unable to raise dispute.', 'error'));
+        });
     });
 
     $('#mgrInspectOpenWsBtn').on('click', function () {

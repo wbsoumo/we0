@@ -794,9 +794,11 @@ $(function () {
     // Applications, Approvals & Full-Page Lead Review Workspace
     // ------------------------------------------------------------------
     function loadApplications() {
+        const statusSel = $('#appStatusFilter').val();
         PF.api('GET', 'applications', {
             search: $('#appSearchInput').val().trim(),
-            status: $('#appStatusFilter').val(),
+            status: statusSel === '__disputed__' ? '' : statusSel,
+            dispute_status: statusSel === '__disputed__' ? 'open' : '',
             page: appsPage,
             limit: appsPageSize
         }).done(res => {
@@ -805,7 +807,15 @@ $(function () {
             $('#appsPageInfo').text(`Page ${appsPage} (${apps.length} rows)`);
             $('#appsPrevBtn').prop('disabled', appsPage <= 1);
             $('#appsNextBtn').prop('disabled', apps.length < appsPageSize);
-            $('#applicationsTableBody').html(apps.map(a => `
+            $('#applicationsTableBody').html(apps.map(a => {
+                const isDisputed = a.dispute_status === 'open';
+                const disputeBadge = isDisputed
+                    ? ' <span class="badge badge-danger ml-1">Dispute</span>'
+                    : '';
+                const reverifyBtn = (isDisputed || a.status === 'Approved')
+                    ? `<button class="btn btn-sm btn-outline-warning btn-app-reverify" data-id="${a.id}" title="Open Re-Verify">Re-Verify</button>`
+                    : '';
+                return `
                 <tr>
                     <td class="mono font-weight-bold">${PF.esc(a.app_uid)}</td>
                     <td>${PF.esc(a.campaign_title)}</td>
@@ -813,9 +823,10 @@ $(function () {
                     <td>${PF.esc(a.agent_name)}</td>
                     <td>${PF.esc(a.manager_name || '-')}</td>
                     <td class="font-weight-bold">${PF.money(a.commission_snapshot)}</td>
-                    <td>${PF.statusBadge(a.status)}</td>
-                    <td class="text-right"><div class="pf-actions"><button class="btn btn-sm btn-outline-primary btn-view-app" data-id="${a.id}">Inspect</button></div></td>
-                </tr>`).join('') || '<tr><td colspan="8" class="text-center text-muted py-4">No applications found.</td></tr>');
+                    <td>${PF.statusBadge(a.status)}${disputeBadge}</td>
+                    <td class="text-right"><div class="pf-actions">${reverifyBtn}<button class="btn btn-sm btn-outline-primary btn-view-app" data-id="${a.id}">Inspect</button></div></td>
+                </tr>`;
+            }).join('') || '<tr><td colspan="8" class="text-center text-muted py-4">No applications found.</td></tr>');
 
             const pending = apps.filter(a => [
                 'Pending Admin Review',
@@ -823,12 +834,12 @@ $(function () {
                 'Completed',
                 'In Review',
                 'Verification Successful'
-            ].includes(a.status)).slice(0, 6);
+            ].includes(a.status) || a.dispute_status === 'open').slice(0, 6);
             $('#overviewPendingBody').html(pending.map(a => `
                 <tr>
                     <td class="mono font-weight-bold">${PF.esc(a.app_uid)}</td>
                     <td>${PF.esc(a.campaign_title)}</td>
-                    <td>${PF.statusBadge(a.status)}</td>
+                    <td>${PF.statusBadge(a.status)}${a.dispute_status === 'open' ? ' <span class="badge badge-danger">Dispute</span>' : ''}</td>
                     <td class="text-right"><div class="pf-actions"><button class="btn btn-sm btn-outline-primary btn-view-app" data-id="${a.id}">Review</button></div></td>
                 </tr>`).join('') || '<tr><td colspan="4" class="text-center text-muted py-3">No approvals pending.</td></tr>');
         });
@@ -894,47 +905,30 @@ $(function () {
             : '<div class="col-12 small text-muted">No documents uploaded.</div>');
 
         const allNotes = a.notes || [];
-        const publicChat = allNotes.filter(n => Number(n.is_internal) === 0).slice().reverse();
         const internalNotes = allNotes.filter(n => Number(n.is_internal) === 1);
+        const isDisputed = a.dispute_status === 'open';
+        const showReverify = isDisputed || a.status === 'Approved';
 
-        const chatEl = document.getElementById('admWsChatCanvas');
-        const wasAtBottom = chatEl ? (chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 60) : true;
+        $('#admWsDisputeBadge')
+            .toggleClass('d-none', !isDisputed)
+            .html(isDisputed ? '<span class="badge badge-danger px-2 py-1">Disputed</span>' : '');
+        $('#admWsReverifyBtn').toggleClass('d-none', !showReverify);
 
-        $('#admWsChatCanvas').html(publicChat.length
-            ? publicChat.map(n => {
-                const timeStr = (n.created_at || '').slice(11, 16) || n.created_at;
-                if (n.message_type === 'system' || n.message_type === 'otp_event') {
-                    return `<div class="wa-system-pill ${n.message_type === 'otp_event' ? 'otp' : ''}">${PF.esc(n.note)} <span class="text-muted ml-1">${PF.esc(timeStr)}</span></div>`;
-                }
-                const isMine = n.author_role !== 'field_agent';
-                const tick = isMine
-                    ? (n.read_at
-                        ? '<i class="fas fa-check-double wa-tick-read" title="Read"></i>'
-                        : '<i class="fas fa-check-double wa-tick-sent" title="Delivered"></i>')
-                    : '';
-                let attHtml = '';
-                if (n.document_id) {
-                    const docUrl = `${PF.apiBase}/documents/${n.document_id}`;
-                    const isImg = (n.attachment_mime || '').startsWith('image/');
-                    attHtml = isImg
-                        ? `<a href="#" class="btn-adm-doc-preview d-block mb-1" data-url="${PF.esc(docUrl)}" data-name="${PF.esc(n.attachment_name || 'Image')}" data-img="1"><img src="${PF.esc(docUrl)}" class="img-fluid rounded" style="max-height:150px;"></a>`
-                        : `<a href="${PF.esc(docUrl)}" target="_blank" class="btn btn-sm btn-light border d-flex align-items-center gap-1 mb-1"><i class="fas fa-file-pdf text-danger"></i><span class="text-truncate" style="max-width:170px;">${PF.esc(n.attachment_name || 'Document')}</span></a>`;
-                }
-                return `
-                    <div class="wa-msg-row ${isMine ? 'mine' : 'theirs'}">
-                        <div class="wa-bubble ${isMine ? 'mine' : 'theirs'}">
-                            <div class="font-weight-bold ${isMine ? 'text-white-50' : 'text-primary'} mb-1" style="font-size:0.72rem;">${PF.esc(n.author_name)} (${PF.esc(n.author_role)})</div>
-                            ${attHtml}
-                            <div style="white-space:pre-wrap;">${PF.esc(n.note)}</div>
-                            <div class="wa-meta"><span>${PF.esc(timeStr)}</span>${tick}</div>
-                        </div>
-                    </div>`;
-            }).join('')
-            : '<div class="text-center text-muted small my-auto py-4">No agent–manager chat messages yet.</div>');
-
-        if (chatEl && wasAtBottom) {
-            chatEl.scrollTop = chatEl.scrollHeight;
+        $('#admWsDisputeCard').toggleClass('d-none', !isDisputed && a.dispute_status !== 'reverify');
+        if (isDisputed || a.dispute_status === 'reverify') {
+            $('#admWsDisputeReason').text(a.dispute_reason || 'Manager raised a dispute for re-verification.');
+            $('#admWsDisputeMeta').text(`Raised by: ${a.dispute_raised_by_name || 'Manager'} • ${a.dispute_raised_at || '-'}`);
+            $('#admWsDisputeReverifyBtn').toggleClass('d-none', a.status === 'Re-Verify');
         }
+
+        const latestHist = (a.history || [])[0] || null;
+        $('#admWsLatestActivityBox').html(latestHist
+            ? `<div class="d-flex justify-content-between align-items-center">
+                    <span class="font-weight-bold text-primary">${PF.esc(latestHist.to_status)}${latestHist.actor_name ? ' • ' + PF.esc(latestHist.actor_name) : ''}</span>
+                    <span class="text-muted">${PF.esc(latestHist.created_at || '')}</span>
+               </div>
+               <div class="text-muted mt-1">${PF.esc(latestHist.note || 'Status updated')}</div>`
+            : '<span class="text-muted">No agent activity recorded yet.</span>');
 
         const otpReqs = a.otp_requests || [];
         $('#admWsOtpCount').text(otpReqs.length);
@@ -951,6 +945,20 @@ $(function () {
                 </div>`).join('')
             : '<div class="text-muted">No OTP requests logged.</div>');
 
+        const reviews = a.reviews || [];
+        $('#admWsReviewCount').text(reviews.length);
+        $('#admWsReviewsList').html(reviews.length
+            ? reviews.map(rv => `
+                <div class="pf-inset-card p-2">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span class="font-weight-bold">${PF.esc(rv.reviewer_name || 'User')}</span>
+                        <span class="badge badge-warning text-dark font-weight-bold"><i class="fas fa-star mr-1"></i>${rv.overall_rating}/5</span>
+                    </div>
+                    <div class="text-muted">Behavior: <strong>${rv.q_behavior}/5</strong> &bull; Comm: <strong>${rv.q_communication}/5</strong></div>
+                    ${rv.admin_message ? `<div class="mt-1 text-dark">${PF.esc(rv.admin_message)}</div>` : ''}
+                </div>`).join('')
+            : '<div class="text-muted">No behavior reviews submitted yet.</div>');
+
         $('#admWsHistoryList').html((a.history || []).map(h => `
             <li class="list-group-item">
                 <div><strong>${h.from_status ? PF.esc(h.from_status) + ' &rarr; ' : ''}${PF.esc(h.to_status)}</strong> <span class="text-muted">${PF.esc(h.actor_name || 'System')}</span></div>
@@ -962,6 +970,10 @@ $(function () {
                 <div class="d-flex justify-content-between"><strong>${PF.esc(n.author_name)}</strong><span class="text-muted">${PF.esc(n.created_at)}</span></div>
                 <div>${PF.esc(n.note)}</div>
             </li>`).join('') || '<li class="list-group-item px-0 text-muted">No internal remarks.</li>');
+
+        // Only show Admin review approval controls when lead is awaiting Admin Review (not when already Approved/Rejected)
+        const needsAdminDecision = ['Pending Admin Review', 'Processing Completed', 'Verification Successful', 'In Review'].includes(a.status);
+        $('#admWsPendingActionsFooter').toggleClass('d-none', !needsAdminDecision);
     }
 
     let lastAdminAppDetail = null;
@@ -990,36 +1002,33 @@ $(function () {
         openAdminAppWorkspace($(this).data('id'));
     });
 
-    $('#admWsStartAppBtn').on('click', function () {
-        if (!activeAppId) return;
-        PF.startApplicationSessionFlow(activeAppId, $('#admWsTitle').text(), () => {
-            refreshAdminAppWorkspace(false);
-            loadApplications();
-        });
-    });
-
-    $('#admWsCompleteOutcomeBtn').on('click', function () {
-        if (!activeAppId) return;
-        const a = lastAdminAppDetail || {};
-        PF.openCompletionOutcomeDialog({
-            appId: activeAppId,
-            appUid: a.app_uid || `#${activeAppId}`,
-            campaignTitle: a.campaign_title || '',
-            customerName: a.customer_name || '',
-            commission: a.commission_snapshot || 0,
-            completionMode: a.completion_payout_mode || 'verify_and_credit',
-            lockVersion: Number(a.lock_version || 1),
-            canVerified: true,
-            canCredited: true,
-            onDone: (updated) => {
-                if (updated) {
-                    lastAdminAppDetail = updated;
-                    renderAdminAppWorkspace(updated);
+    function triggerReverifyFlow(targetId) {
+        if (!targetId) return;
+        PF.confirmDialog({
+            title: 'Open Re-Verify on Application?',
+            message: 'This will set the lead status to Re-Verify and reopen Start Application for the manager on this campaign.',
+            tone: 'primary',
+            showInput: true,
+            requireInput: false,
+            inputLabel: 'Re-Verify Instruction (optional)',
+            placeholder: 'Reason or instruction for manager...',
+            confirmText: 'Enable Re-Verify'
+        }).done(note => {
+            PF.api('POST', `applications/${targetId}/reverify`, { note: note || '' }).done(res => {
+                PF.toast('Application set to Re-Verify. Start Application is now active again.', 'success', 'Re-Verify Enabled');
+                if (activeAppId === Number(targetId) && res.application) {
+                    lastAdminAppDetail = res.application;
+                    renderAdminAppWorkspace(res.application);
                 }
                 loadDashboard(true);
                 loadApplications();
-            }
+            }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Unable to enable Re-Verify.', 'error'));
         });
+    }
+
+    $('#admWsReverifyBtn, #admWsDisputeReverifyBtn').on('click', () => triggerReverifyFlow(activeAppId));
+    $(document).on('click', '.btn-app-reverify', function () {
+        triggerReverifyFlow(Number($(this).data('id')));
     });
 
     $('#admWsBackBtn').on('click', () => switchTab('applications'));
@@ -1040,29 +1049,6 @@ $(function () {
             $('#admDocModalPdf').removeClass('d-none');
         }
         adminDocModal.show();
-    });
-
-    $('#admWsChatInput').on('input', function () {
-        this.style.height = 'auto';
-        this.style.height = Math.min(132, Math.max(46, this.scrollHeight)) + 'px';
-    }).on('keydown', function (e) {
-        if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            $('#admWsChatForm').trigger('submit');
-        }
-    });
-
-    $('#admWsChatForm').on('submit', function (e) {
-        e.preventDefault();
-        if (!activeAppId) return;
-        const msg = $('#admWsChatInput').val().trim();
-        if (!msg) return;
-        PF.api('POST', `applications/${activeAppId}/notes`, { note: msg, is_internal: 0 })
-            .done(res => {
-                $('#admWsChatInput').val('').css('height', '46px');
-                renderAdminAppWorkspace(res.application);
-            })
-            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to send message.', 'error'));
     });
 
     $('#admWsInternalForm').on('submit', function (e) {

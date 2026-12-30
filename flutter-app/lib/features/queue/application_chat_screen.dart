@@ -1172,77 +1172,114 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
                   ],
                 ),
               ),
-            Container(
-              padding: const EdgeInsets.fromLTRB(8, 8, 12, 12),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.9),
-                border: const Border(top: BorderSide(color: Color(0xFFE2E8F0))),
-              ),
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Attach Image / PDF',
-                    icon: const Icon(
-                      Icons.attach_file_rounded,
-                      color: AppColors.blue,
-                    ),
-                    onPressed:
-                        (_sending || _uploadingAttachment) ? null : _pickAttachment,
+            if (cur.isChatClosed)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 14,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceSubtle,
+                  border: const Border(
+                    top: BorderSide(color: Color(0xFFE2E8F0)),
                   ),
-                  Expanded(
-                    child: TextField(
-                      controller: _msgCtrl,
-                      minLines: 1,
-                      maxLines: 4,
-                      keyboardType: TextInputType.multiline,
-                      textInputAction: TextInputAction.newline,
-                      decoration: const InputDecoration(
-                        hintText: 'Write message to manager...',
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 12,
+                ),
+                child: const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.lock_outline_rounded,
+                      size: 16,
+                      color: AppColors.textMuted,
+                    ),
+                    SizedBox(width: 8),
+                    Text(
+                      'Session Completed — Chat Closed',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              Container(
+                padding: const EdgeInsets.fromLTRB(8, 8, 12, 12),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.9),
+                  border: const Border(
+                    top: BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Attach Image / PDF',
+                      icon: const Icon(
+                        Icons.attach_file_rounded,
+                        color: AppColors.blue,
+                      ),
+                      onPressed: (_sending || _uploadingAttachment)
+                          ? null
+                          : _pickAttachment,
+                    ),
+                    Expanded(
+                      child: TextField(
+                        controller: _msgCtrl,
+                        minLines: 1,
+                        maxLines: 4,
+                        keyboardType: TextInputType.multiline,
+                        textInputAction: TextInputAction.newline,
+                        decoration: const InputDecoration(
+                          hintText: 'Write message to manager...',
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: _msgCtrl,
-                    builder: (_, val, _) {
-                      final canSend =
-                          !_sending &&
-                          !_uploadingAttachment &&
-                          _uploadError == null &&
-                          (_uploadedDocument != null ||
-                              val.text.trim().isNotEmpty);
-                      return FilledButton(
-                        onPressed: canSend ? _send : null,
-                        style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 14,
+                    const SizedBox(width: 8),
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _msgCtrl,
+                      builder: (_, val, _) {
+                        final canSend =
+                            !_sending &&
+                            !_uploadingAttachment &&
+                            _uploadError == null &&
+                            (_uploadedDocument != null ||
+                                val.text.trim().isNotEmpty);
+                        return FilledButton(
+                          onPressed: canSend ? _send : null,
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 14,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
                           ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                        ),
-                        child: _sending
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Icon(Icons.send_rounded, size: 19),
-                      );
-                    },
-                  ),
-                ],
+                          child: _sending
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.send_rounded, size: 19),
+                        );
+                      },
+                    ),
+                  ],
+                ),
               ),
-            ),
           ],
         ),
       ),

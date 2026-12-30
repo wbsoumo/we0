@@ -530,12 +530,13 @@ try {
             $user = Security::requireAuth();
             Security::closeSessionIfOpen();
             $apps = ProcessingEngine::listApplications($user, [
-                'status'      => $_GET['status'] ?? null,
-                'campaign_id' => $_GET['campaign_id'] ?? null,
-                'mine'        => $_GET['mine'] ?? null,
-                'search'      => $_GET['search'] ?? null,
-                'page'        => $_GET['page'] ?? 1,
-                'limit'       => $_GET['limit'] ?? 200,
+                'status'         => $_GET['status'] ?? null,
+                'dispute_status' => $_GET['dispute_status'] ?? null,
+                'campaign_id'    => $_GET['campaign_id'] ?? null,
+                'mine'           => $_GET['mine'] ?? null,
+                'search'         => $_GET['search'] ?? null,
+                'page'           => $_GET['page'] ?? 1,
+                'limit'          => $_GET['limit'] ?? 200,
             ]);
             Response::success(['applications' => $apps]);
         }
@@ -608,13 +609,27 @@ try {
         }
 
         if ($method === 'POST' && $idSeg !== null && $subAction === 'start-session') {
-            $user = Security::requireAuth(['backend_manager', 'super_admin']);
+            $user = Security::requireAuth(['backend_manager']);
             Security::requireRolePermission($user, 'applications.process');
             $app = ProcessingEngine::startApplicationSession($idSeg, $user);
             Response::success([
                 'application'        => $app,
                 'session_started_at' => $app['session_started_at'] ?? gmdate('c'),
             ], 'Application session started.');
+        }
+
+        if ($method === 'POST' && $idSeg !== null && $subAction === 'dispute') {
+            $manager = Security::requireAuth(['backend_manager', 'super_admin']);
+            $in = getRequestInput();
+            $app = ProcessingEngine::raiseDispute($idSeg, $manager, (string) ($in['reason'] ?? ''));
+            Response::success(['application' => $app], 'Dispute raised and sent to Admin.');
+        }
+
+        if ($method === 'POST' && $idSeg !== null && $subAction === 'reverify') {
+            $admin = Security::requireAuth(['super_admin']);
+            $in = getRequestInput();
+            $app = ProcessingEngine::adminReverify($idSeg, $admin, (string) ($in['note'] ?? ''));
+            Response::success(['application' => $app], 'Application marked for Re-Verify.');
         }
 
         if ($method === 'POST' && $idSeg !== null && $subAction === 'status') {

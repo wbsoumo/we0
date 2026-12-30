@@ -303,6 +303,7 @@ if ($basePath === '.' || $basePath === '/') {
                                     <option value="Verification Failed">Verification Failed</option>
                                     <option value="In Review">In Review</option>
                                     <option value="Completed">Completed</option>
+                                    <option value="Re-Verify">Re-Verify</option>
                                 </select>
                             </div>
                         </div>
@@ -348,33 +349,26 @@ if ($basePath === '.' || $basePath === '/') {
                                     <div class="small text-muted text-truncate" id="procSub">-</div>
                                 </div>
                             </div>
-                            <div class="card-tools">
+                            <div class="card-tools d-flex align-items-center gap-2">
                                 <span class="badge badge-light border mono px-2 py-1" id="wsLockBadge">-</span>
                                 <span id="procStatusBadge"></span>
+                                <div class="btn-group d-none" id="wsApprovedMenuWrap">
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false" title="Approved Lead Options">
+                                        <i class="fas fa-ellipsis-v"></i>
+                                    </button>
+                                    <div class="dropdown-menu dropdown-menu-right">
+                                        <a class="dropdown-item text-danger btn-raise-dispute" href="#" id="wsRaiseDisputeMenuItem">
+                                            <i class="fas fa-exclamation-triangle mr-2"></i>Raise Dispute
+                                        </a>
+                                    </div>
+                                </div>
                                 <button type="button" class="btn btn-sm btn-gradient-emerald" id="wsStartSessionBtn"><i class="fas fa-play-circle"></i><span>Start Application</span></button>
-                            </div>
-                        </div>
-                        <div class="card-body py-2">
-                            <div class="d-flex flex-wrap align-items-center gap-2 pb-2 border-bottom">
-                                <span class="small font-weight-bold text-muted mr-1" style="min-width:85px;">Stage:</span>
-                                <button type="button" class="btn btn-sm btn-outline-primary btn-proc-status" data-status="Processing">Processing</button>
-                                <button type="button" class="btn btn-sm btn-outline-warning btn-proc-status" data-status="Documents Required">Docs Required</button>
-                                <button type="button" class="btn btn-sm btn-outline-success btn-proc-status" data-status="Processing Completed">Complete Processing</button>
-                                <button type="button" class="btn btn-sm btn-outline-secondary btn-proc-status" data-status="Queued">Release to Queue</button>
-                            </div>
-                            <div class="d-flex flex-wrap align-items-center gap-2 pt-2" id="wsFinalActionsBar">
-                                <span class="small font-weight-bold text-muted mr-1" style="min-width:85px;">Final Action:</span>
-                                <button type="button" class="btn btn-sm btn-outline-warning btn-final-action" data-action="push_admin_review" data-perm="can_push_admin_review">Push Admin Review</button>
-                                <button type="button" class="btn btn-sm btn-outline-success btn-final-action" data-action="direct_approve" data-perm="can_direct_approve">Direct Approve</button>
-                                <button type="button" class="btn btn-sm btn-gradient-emerald btn-final-action" data-action="approve_with_credit" data-perm="can_approve_with_credit">Approve + Credit Balance</button>
-                                <button type="button" class="btn btn-sm btn-outline-danger btn-final-action" data-action="reject" data-perm="can_reject">Reject</button>
-                                <button type="button" class="btn btn-sm btn-outline-dark btn-final-action" data-action="hold" data-perm="can_hold">Put On Hold</button>
                             </div>
                         </div>
                     </div>
 
                     <div class="row">
-                        <!-- LEFT SIDEBAR: CUSTOMER DETAILS, DOCUMENTS & OTP -->
+                        <!-- LEFT SIDEBAR: CUSTOMER DETAILS & DOCUMENTS -->
                         <div class="col-lg-5 col-xl-4">
                             <div class="card">
                                 <div class="card-header">
@@ -391,48 +385,33 @@ if ($basePath === '.' || $basePath === '/') {
                                     <div class="row" id="wsDocsSidebar"></div>
                                 </div>
                             </div>
+                        </div>
 
-                            <!-- Restricted Manager Multi-OTP Console -->
-                            <div id="wsMultiOtpCard" class="card">
-                                <div class="card-header">
-                                    <h3 class="card-title"><i class="fas fa-shield-alt text-primary"></i>Restricted OTP Console</h3>
-                                    <div class="card-tools">
-                                        <span class="badge badge-light border" id="wsOtpCountBadge">0</span>
-                                    </div>
-                                </div>
-                                <div class="card-body">
-                                    <div class="input-group input-group-sm mb-2">
-                                        <input type="text" class="form-control" id="wsOtpPurposeInput" placeholder="OTP label (e.g. Aadhaar / Bank OTP)" value="Customer Verification OTP">
-                                        <div class="input-group-append">
-                                            <button type="button" class="btn btn-gradient-primary" id="btnRequestCustomerOtp">Request OTP</button>
-                                        </div>
-                                    </div>
-                                    <div id="wsOtpRequestsList" class="vstack gap-2 small"></div>
+                        <!-- RIGHT SIDE: LATEST AGENT ACTIVITY, INTERNAL REMARKS & OTP HISTORY (No Embedded Chat) -->
+                        <div class="col-lg-7 col-xl-8">
+                            <div class="card card-outline card-danger d-none" id="wsDisputeStatusCard">
+                                <div class="card-body py-2 small">
+                                    <div class="font-weight-bold text-danger"><i class="fas fa-exclamation-triangle mr-1"></i>Dispute Raised to Admin</div>
+                                    <div id="wsDisputeStatusText" class="mt-1">-</div>
                                 </div>
                             </div>
 
-                            <!-- Legacy Provider OTP Verification (when enabled) -->
-                            <div id="procOtpCard" class="card d-none">
-                                <div class="card-header">
-                                    <h3 class="card-title"><i class="fas fa-check-shield text-primary"></i>Official Provider OTP</h3>
-                                    <div class="card-tools"><span id="procOtpStatusBadge"></span></div>
+                            <div class="card card-outline card-primary">
+                                <div class="card-header py-2">
+                                    <h3 class="card-title"><i class="fas fa-bolt text-primary mr-1"></i>Latest Agent Activity &amp; Timeline</h3>
+                                    <div class="card-tools"><span class="pf-live-pill"><span class="pf-live-dot"></span><span>Live Sync</span></span></div>
                                 </div>
-                                <div class="card-body">
-                                    <button type="button" class="btn btn-sm btn-gradient-primary btn-block mb-2" id="btnInitiateOtp">Initiate Provider OTP</button>
-                                    <div class="input-group input-group-sm">
-                                        <input type="text" class="form-control mono" id="providerOtpInput" placeholder="Enter OTP">
-                                        <div class="input-group-append">
-                                            <button type="button" class="btn btn-outline-success" id="btnConfirmOtp">Verify</button>
-                                        </div>
+                                <div class="card-body py-2">
+                                    <div class="pf-inset-card p-2 small mb-2" id="wsLatestActivityBox">
+                                        <span class="text-muted">No activity recorded yet.</span>
                                     </div>
-                                    <div id="sandboxOtpAlert" class="small text-primary mt-2 d-none"></div>
+                                    <ul class="list-group list-group-flush small" id="procHistoryList" style="max-height:220px;overflow-y:auto;"></ul>
                                 </div>
                             </div>
 
-                            <!-- Internal Remarks & Timeline -->
                             <div class="card">
                                 <div class="card-header">
-                                    <h3 class="card-title">Remarks &amp; Status Timeline</h3>
+                                    <h3 class="card-title">Internal Remarks</h3>
                                 </div>
                                 <div class="card-body">
                                     <form id="wsInternalNoteForm" class="input-group input-group-sm mb-2">
@@ -441,43 +420,19 @@ if ($basePath === '.' || $basePath === '/') {
                                             <button class="btn btn-outline-secondary" type="submit">Add</button>
                                         </div>
                                     </form>
-                                    <ul class="list-group list-group-flush small mb-3" id="wsInternalNotesList" style="max-height:130px;overflow-y:auto;"></ul>
-
-                                    <h6 class="small font-weight-bold text-uppercase text-muted mb-2">Status Timeline</h6>
-                                    <ul class="list-group list-group-flush small" id="procHistoryList" style="max-height:170px;overflow-y:auto;"></ul>
+                                    <ul class="list-group list-group-flush small" id="wsInternalNotesList" style="max-height:150px;overflow-y:auto;"></ul>
                                 </div>
                             </div>
-                        </div>
 
-                        <!-- RIGHT SIDE: WHATSAPP-STYLE LIVE AGENT CHAT -->
-                        <div class="col-lg-7 col-xl-8">
-                            <div class="card h-100">
+                            <div id="wsMultiOtpCard" class="card">
                                 <div class="card-header">
-                                    <div class="d-flex align-items-center gap-2">
-                                        <div class="kpi-icon kpi-emerald" style="width:36px;height:36px;"><i class="fab fa-whatsapp"></i></div>
-                                        <div>
-                                            <div class="font-weight-bold small" id="wsChatAgentName">Field Agent</div>
-                                            <div class="text-muted" style="font-size:0.74rem;" id="wsChatAgentMeta">Live Chat &bull; Auto-refresh</div>
-                                        </div>
-                                    </div>
+                                    <h3 class="card-title"><i class="fas fa-shield-alt text-primary"></i>OTP Request History</h3>
                                     <div class="card-tools">
-                                        <span class="badge badge-light border"><i class="fas fa-check-double text-primary mr-1"></i>Read Receipts On</span>
+                                        <span class="badge badge-light border" id="wsOtpCountBadge">0</span>
                                     </div>
                                 </div>
-                                <div class="card-body d-flex flex-column">
-                                    <div class="wa-chat-canvas flex-fill mb-2" id="wsChatMessages"></div>
-
-                                    <div id="wsChatFilePreview" class="d-none small text-primary bg-light border rounded px-2 py-1 mb-2 justify-content-between align-items-center">
-                                        <span id="wsChatFileName" class="text-truncate"></span>
-                                        <button type="button" class="close" id="wsChatFileClear" aria-label="Clear"><span aria-hidden="true">&times;</span></button>
-                                    </div>
-
-                                    <form id="procNoteForm" class="pf-chat-composer">
-                                        <input type="file" id="wsChatFileInput" class="d-none" accept="image/*,application/pdf">
-                                        <button type="button" class="btn btn-outline-secondary pf-chat-attach-btn" id="wsChatAttachBtn" title="Attach Image or PDF"><i class="fas fa-paperclip"></i></button>
-                                        <textarea class="form-control pf-chat-textarea" id="procNoteInput" rows="2" placeholder="Type message to field agent... (Enter to send, Shift+Enter for new line)"></textarea>
-                                        <button class="btn btn-gradient-emerald pf-chat-send-btn" type="submit" id="wsChatSendBtn" data-compact-busy="1"><i class="fas fa-paper-plane"></i><span>Send</span></button>
-                                    </form>
+                                <div class="card-body">
+                                    <div id="wsOtpRequestsList" class="vstack gap-2 small"></div>
                                 </div>
                             </div>
                         </div>
@@ -502,7 +457,8 @@ if ($basePath === '.' || $basePath === '/') {
             <div class="modal-body" id="mgrInspectBody"></div>
             <div class="modal-footer py-2">
                 <button type="button" class="btn btn-sm btn-outline-secondary" data-dismiss="modal">Close</button>
-                <button type="button" class="btn btn-sm btn-outline-primary" id="mgrInspectOpenWsBtn"><i class="fas fa-columns"></i><span>Open Desk View</span></button>
+                <button type="button" class="btn btn-sm btn-outline-primary" id="mgrInspectOpenWsBtn"><i class="fas fa-columns"></i><span>Open Details</span></button>
+                <button type="button" class="btn btn-sm btn-outline-danger d-none" id="mgrInspectDisputeBtn"><i class="fas fa-exclamation-triangle"></i><span>Raise Dispute</span></button>
                 <button type="button" class="btn btn-sm btn-gradient-emerald" id="mgrInspectStartBtn"><i class="fas fa-play-circle"></i><span>Start Application</span></button>
             </div>
         </div>

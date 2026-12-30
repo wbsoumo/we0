@@ -124,6 +124,10 @@ class ProcessingEngine
             $where .= ' AND a.status = ?';
             $params[] = (string) $filters['status'];
         }
+        if (!empty($filters['dispute_status'])) {
+            $where .= ' AND a.dispute_status = ?';
+            $params[] = (string) $filters['dispute_status'];
+        }
         if (!empty($filters['campaign_id'])) {
             $where .= ' AND a.campaign_id = ?';
             $params[] = (int) $filters['campaign_id'];
@@ -146,15 +150,19 @@ class ProcessingEngine
                        a.customer_name, a.customer_mobile, a.customer_email, a.form_data_json, a.status,
                        a.session_action, a.session_action_at, a.queue_number, a.priority, a.lock_version, a.assigned_at,
                        a.lock_expires_at, a.provider_ref, a.verification_status,
-                       a.commission_snapshot, a.submitted_at, a.completed_at, a.agent_completed_at, a.review_token, a.approved_at, a.created_at,
+                       a.commission_snapshot, a.submitted_at, a.completed_at, a.agent_completed_at, a.review_token,
+                       a.dispute_status, a.dispute_reason, a.dispute_raised_by, a.dispute_raised_at,
+                       a.approved_at, a.created_at,
                        c.title AS campaign_title, c.provider_otp_enabled, c.requires_admin_approval,
                        ag.full_name AS agent_name, ag.mobile AS agent_mobile,
                        mg.full_name AS manager_name,
+                       du.full_name AS dispute_raised_by_name,
                        (SELECT COUNT(*) FROM application_documents d WHERE d.application_id = a.id) AS doc_count
                 FROM applications a
                 INNER JOIN campaigns c ON c.id = a.campaign_id
                 INNER JOIN users ag ON ag.id = a.agent_id
-                LEFT JOIN users mg ON mg.id = a.assigned_manager_id'
+                LEFT JOIN users mg ON mg.id = a.assigned_manager_id
+                LEFT JOIN users du ON du.id = a.dispute_raised_by'
             . $where . ' ORDER BY a.created_at DESC, a.id DESC LIMIT ? OFFSET ?';
 
         $stmt = $pdo->prepare($sql);
@@ -204,6 +212,7 @@ class ProcessingEngine
             $r['requires_admin_approval'] = !empty($r['requires_admin_approval']);
             $r['review_url'] = !empty($r['review_token']) ? self::buildReviewUrl((string) $r['review_token']) : null;
             $r['has_my_review'] = !empty($myReviewedAppIds[$aid]);
+            $r['is_session_completed'] = !empty($r['completed_at']) || !empty($r['agent_completed_at']);
             $r['can_agent_mark_complete'] = self::canAgentMarkCompleteRow($r);
             $r['form_data'] = json_decode((string) ($r['form_data_json'] ?? '{}'), true) ?: [];
             $r['documents'] = $docsByApp[$aid] ?? [];
@@ -237,11 +246,13 @@ class ProcessingEngine
                     c.provider_otp_enabled, c.provider_code, c.requires_admin_approval, c.stages_json, c.settings_json AS campaign_settings_json,
                     ag.full_name AS agent_name, ag.mobile AS agent_mobile,
                     mg.full_name AS manager_name,
+                    du.full_name AS dispute_raised_by_name,
                     CASE WHEN a.lock_expires_at IS NOT NULL THEN TIMESTAMPDIFF(SECOND, NOW(), a.lock_expires_at) ELSE NULL END AS lock_remaining_sec
              FROM applications a
              INNER JOIN campaigns c ON c.id = a.campaign_id
              INNER JOIN users ag ON ag.id = a.agent_id
              LEFT JOIN users mg ON mg.id = a.assigned_manager_id
+             LEFT JOIN users du ON du.id = a.dispute_raised_by
              WHERE a.id = ?
              LIMIT 1'
         );
@@ -398,6 +409,7 @@ class ProcessingEngine
             implode('|', $syncParts)
             . '#' . $app['status']
             . '#' . (string) ($app['session_action'] ?? '')
+            . '#' . (string) ($app['dispute_status'] ?? 'none')
             . '#' . (string) ($app['completed_at'] ?? '')
             . '#' . (string) ($app['agent_completed_at'] ?? '')
             . '#' . count($reviews)
@@ -447,8 +459,8 @@ class ProcessingEngine
     public static function startApplicationSession(int $appId, array $user): array
     {
         $role = (string) ($user['role_slug'] ?? '');
-        if (!in_array($role, ['super_admin', 'backend_manager'], true)) {
-            Response::error('Only Admin or Manager can start a processing session.', 403);
+        if ($role !== 'backend_manager') {
+            Response::error('Only Backend Managers can start a live chat application session.', 403);
         }
 
         Database::transaction(function (PDO $pdo) use ($appId, $user, $role): void {
@@ -467,23 +479,27 @@ class ProcessingEngine
             if ($fromStatus === 'Draft') {
                 Response::error('Draft leads must be submitted to queue before starting a session.', 409);
             }
+            if ($fromStatus === 'Approved') {
+                Response::error('Approved leads cannot start a new session unless Admin opens Re-Verify.', 409);
+            }
+            if (!empty($app['completed_at']) || !empty($app['agent_completed_at'])) {
+                Response::error('This session is already marked as completed. Ask Admin to Re-Verify if needed.', 409);
+            }
 
             $cid = (int) $app['campaign_id'];
-            if ($role === 'backend_manager') {
-                self::requireManagerPermission($pdo, $cid, $user, 'can_view_leads');
-                $curMgr = $app['assigned_manager_id'] !== null ? (int) $app['assigned_manager_id'] : null;
-                if ($curMgr !== null && $curMgr !== (int) $user['id']) {
-                    $expired = !empty($app['lock_expires_at']) && strtotime((string) $app['lock_expires_at']) < time();
-                    if (!$expired && in_array($fromStatus, ['Assigned', 'Processing', 'OTP Required', 'Documents Required', 'Verification Pending'], true)) {
-                        Response::error('Application is currently locked by another manager.', 409);
-                    }
+            self::requireManagerPermission($pdo, $cid, $user, 'can_view_leads');
+            $curMgr = $app['assigned_manager_id'] !== null ? (int) $app['assigned_manager_id'] : null;
+            if ($curMgr !== null && $curMgr !== (int) $user['id']) {
+                $expired = !empty($app['lock_expires_at']) && strtotime((string) $app['lock_expires_at']) < time();
+                if (!$expired && in_array($fromStatus, ['Assigned', 'Processing', 'OTP Required', 'Documents Required', 'Verification Pending'], true)) {
+                    Response::error('Application is currently locked by another manager.', 409);
                 }
             }
 
             $ttl = max(60, (int) ($app['lock_ttl_seconds'] ?? 300));
             $uid = (int) $user['id'];
-            if (in_array($fromStatus, ['New', 'Submitted', 'Queued', 'Assigned'], true)) {
-                $assignMgrId = $app['assigned_manager_id'] !== null ? (int) $app['assigned_manager_id'] : ($role === 'backend_manager' ? $uid : null);
+            if (in_array($fromStatus, ['New', 'Submitted', 'Queued', 'Assigned', 'Re-Verify'], true)) {
+                $assignMgrId = $app['assigned_manager_id'] !== null ? (int) $app['assigned_manager_id'] : $uid;
                 $pdo->prepare(
                     "UPDATE applications
                      SET status = 'Processing',
@@ -494,23 +510,26 @@ class ProcessingEngine
                      WHERE id = ?"
                 )->execute([$assignMgrId, $appId]);
 
+                $histMsg = $fromStatus === 'Re-Verify'
+                    ? 'Re-Verify processing session started by manager'
+                    : 'Application processing session started';
                 $pdo->prepare(
                     'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
                      VALUES (?, ?, "Processing", ?, ?)'
-                )->execute([$appId, $fromStatus, $uid, 'Application processing session started']);
+                )->execute([$appId, $fromStatus, $uid, $histMsg]);
 
-                self::addSystemChatNote($pdo, $appId, $uid, 'Processing session started by ' . ($user['full_name'] ?? 'Reviewer') . '.');
+                self::addSystemChatNote($pdo, $appId, $uid, ($fromStatus === 'Re-Verify' ? 'Re-verification session started by ' : 'Processing session started by ') . ($user['full_name'] ?? 'Manager') . '.');
                 NotificationEngine::notifyUser(
                     (int) $app['agent_id'],
                     'processing_started',
-                    'Processing Started: ' . $app['app_uid'],
+                    ($fromStatus === 'Re-Verify' ? 'Re-Verification Started: ' : 'Processing Started: ') . $app['app_uid'],
                     ($user['full_name'] ?? 'Manager') . ' started working on your lead.',
                     'application',
                     $appId,
                     'pulseflow://application/' . $appId . '/chat'
                 );
             } elseif (in_array($fromStatus, ['Processing', 'OTP Required', 'Documents Required', 'Verification Pending'], true)) {
-                if ((int) ($app['assigned_manager_id'] ?? 0) === $uid || $role === 'super_admin') {
+                if ((int) ($app['assigned_manager_id'] ?? 0) === $uid) {
                     $pdo->prepare(
                         "UPDATE applications
                          SET lock_expires_at = DATE_ADD(NOW(), INTERVAL {$ttl} SECOND),
@@ -885,7 +904,7 @@ class ProcessingEngine
     {
         $pdo = Database::pdo();
         $stmt = $pdo->prepare(
-            'SELECT a.id, a.campaign_id, a.agent_id, a.assigned_manager_id, a.status
+            'SELECT a.id, a.campaign_id, a.agent_id, a.assigned_manager_id, a.status, a.completed_at, a.agent_completed_at
              FROM applications a WHERE a.id = ? LIMIT 1'
         );
         $stmt->execute([$appId]);
@@ -896,12 +915,15 @@ class ProcessingEngine
         if ($app['status'] === 'Draft') {
             Response::error('Attachments are available after sending the Draft lead to the queue.', 409);
         }
+        if ($user['role_slug'] === 'super_admin') {
+            Response::error('Only Backend Managers can send chat messages or attachments.', 403);
+        }
+        if (!empty($app['completed_at']) || !empty($app['agent_completed_at']) || in_array($app['status'], ['Approved', 'Rejected'], true)) {
+            Response::error('This session is completed/finalized and chat is closed.', 409);
+        }
         if ($user['role_slug'] === 'field_agent') {
             if ((int) $app['agent_id'] !== (int) $user['id']) {
                 Response::error('Access denied.', 403);
-            }
-            if (in_array($app['status'], ['Approved', 'Rejected'], true)) {
-                Response::error('This lead is already finalized (' . $app['status'] . ').', 409);
             }
         } elseif ($user['role_slug'] === 'backend_manager') {
             if (!empty($app['assigned_manager_id']) && (int) $app['assigned_manager_id'] !== (int) $user['id']) {
@@ -970,7 +992,7 @@ class ProcessingEngine
 
         $pdo = Database::pdo();
         $stmt = $pdo->prepare(
-            'SELECT a.id, a.app_uid, a.campaign_id, a.agent_id, a.assigned_manager_id, a.customer_name, a.status
+            'SELECT a.id, a.app_uid, a.campaign_id, a.agent_id, a.assigned_manager_id, a.customer_name, a.status, a.completed_at, a.agent_completed_at
              FROM applications a WHERE a.id = ? LIMIT 1'
         );
         $stmt->execute([$appId]);
@@ -985,9 +1007,6 @@ class ProcessingEngine
             if ((int) $app['agent_id'] !== (int) $user['id']) {
                 Response::error('Access denied.', 403);
             }
-            if (in_array($app['status'], ['Approved', 'Rejected'], true)) {
-                Response::error('This lead is already finalized (' . $app['status'] . ').', 409);
-            }
             $isInternal = false;
         } elseif ($user['role_slug'] === 'backend_manager') {
             if (!empty($app['assigned_manager_id']) && (int) $app['assigned_manager_id'] !== (int) $user['id']) {
@@ -997,6 +1016,11 @@ class ProcessingEngine
                 Response::error('Claim the lead before sending chat messages to the agent.', 409);
             }
             self::requireManagerPermission($pdo, (int) $app['campaign_id'], $user, $isInternal ? 'can_view_leads' : 'can_chat');
+        } elseif ($user['role_slug'] === 'super_admin' && !$isInternal) {
+            Response::error('Only Backend Managers can send chat messages to agents.', 403);
+        }
+        if (!$isInternal && (!empty($app['completed_at']) || !empty($app['agent_completed_at']) || in_array($app['status'], ['Approved', 'Rejected'], true))) {
+            Response::error('This session is completed/finalized and chat is closed.', 409);
         }
 
         $docId = null;
@@ -2371,5 +2395,138 @@ class ProcessingEngine
 
         self::submitApplicationReview($appId, $actor, $input);
         return self::getReviewFormByToken($token);
+    }
+
+    public static function raiseDispute(int $appId, array $actor, string $reason): array
+    {
+        $cleanReason = Validator::cleanString($reason, 500);
+        if ($cleanReason === '') {
+            Response::error('Please provide a reason for raising this dispute.', 422);
+        }
+        $uid = (int) $actor['id'];
+
+        Database::transaction(function (PDO $pdo) use ($appId, $actor, $uid, $cleanReason): void {
+            $stmt = $pdo->prepare('SELECT * FROM applications WHERE id = ? LIMIT 1 FOR UPDATE');
+            $stmt->execute([$appId]);
+            $app = $stmt->fetch();
+            if (!$app) {
+                Response::error('Application not found.', 404);
+            }
+            if ($actor['role_slug'] === 'backend_manager') {
+                self::requireManagerPermission($pdo, (int) $app['campaign_id'], $actor, 'can_view_leads');
+            }
+            if ((string) $app['status'] !== 'Approved') {
+                Response::error('Disputes can only be raised on Approved applications.', 409);
+            }
+            if ((string) ($app['dispute_status'] ?? 'none') === 'open') {
+                Response::error('A dispute is already open on this application.', 409);
+            }
+
+            $pdo->prepare(
+                'UPDATE applications
+                 SET dispute_status = "open",
+                     dispute_reason = ?,
+                     dispute_raised_by = ?,
+                     dispute_raised_at = NOW(),
+                     lock_version = lock_version + 1
+                 WHERE id = ?'
+            )->execute([$cleanReason, $uid, $appId]);
+
+            $pdo->prepare(
+                'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
+                 VALUES (?, ?, ?, ?, ?)'
+            )->execute([$appId, (string) $app['status'], (string) $app['status'], $uid, 'Dispute Raised by ' . ($actor['full_name'] ?? 'Manager') . ': ' . $cleanReason]);
+
+            $pdo->prepare(
+                'INSERT INTO application_notes (application_id, user_id, is_internal, message_type, note)
+                 VALUES (?, ?, 1, "text", ?)'
+            )->execute([$appId, $uid, 'Dispute Raised: ' . $cleanReason]);
+
+            NotificationEngine::notifyRole(
+                'super_admin',
+                'dispute_raised',
+                'Dispute Raised: ' . $app['app_uid'],
+                ($actor['full_name'] ?? 'Manager') . ' raised a dispute: ' . $cleanReason,
+                'application',
+                $appId,
+                '/admin/'
+            );
+
+            Security::auditLog($uid, 'application.dispute_raised', 'application', $appId, ['reason' => $cleanReason]);
+        });
+
+        return self::getApplicationDetail($appId, $actor);
+    }
+
+    public static function adminReverify(int $appId, array $admin, string $note = ''): array
+    {
+        if (($admin['role_slug'] ?? '') !== 'super_admin') {
+            Response::error('Only Super Admin can mark an application for Re-Verify.', 403);
+        }
+        $cleanNote = Validator::cleanString($note, 500);
+        $uid = (int) $admin['id'];
+
+        Database::transaction(function (PDO $pdo) use ($appId, $uid, $cleanNote): void {
+            $stmt = $pdo->prepare('SELECT * FROM applications WHERE id = ? LIMIT 1 FOR UPDATE');
+            $stmt->execute([$appId]);
+            $app = $stmt->fetch();
+            if (!$app) {
+                Response::error('Application not found.', 404);
+            }
+            $fromStatus = (string) $app['status'];
+
+            $pdo->prepare(
+                'UPDATE applications
+                 SET status = "Re-Verify",
+                     dispute_status = "reverify",
+                     session_action = NULL,
+                     session_action_by = NULL,
+                     session_action_at = NULL,
+                     completed_at = NULL,
+                     agent_completed_at = NULL,
+                     verification_status = "pending",
+                     lock_expires_at = NULL,
+                     lock_version = lock_version + 1
+                 WHERE id = ?'
+            )->execute([$appId]);
+
+            $histNote = $cleanNote !== '' ? ('Admin opened Re-Verify: ' . $cleanNote) : 'Admin marked application for Re-Verify (Start Application reopened)';
+            $pdo->prepare(
+                'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
+                 VALUES (?, ?, "Re-Verify", ?, ?)'
+            )->execute([$appId, $fromStatus, $uid, $histNote]);
+
+            self::addSystemChatNote(
+                $pdo,
+                $appId,
+                $uid,
+                'Admin marked application for Re-Verify. Manager can Start Application again.'
+            );
+
+            if (!empty($app['assigned_manager_id'])) {
+                NotificationEngine::notifyUser(
+                    (int) $app['assigned_manager_id'],
+                    'application_reverify',
+                    'Re-Verify Opened: ' . $app['app_uid'],
+                    'Admin enabled Re-Verify. Open lead to Start Application again.',
+                    'application',
+                    $appId,
+                    '/manager/'
+                );
+            }
+            NotificationEngine::notifyUser(
+                (int) $app['agent_id'],
+                'application_reverify',
+                'Re-Verification Required: ' . $app['app_uid'],
+                'Admin opened re-verification on this lead.',
+                'application',
+                $appId,
+                'pulseflow://application/' . $appId
+            );
+
+            Security::auditLog($uid, 'application.reverify_opened', 'application', $appId, ['note' => $cleanNote]);
+        });
+
+        return self::getApplicationDetail($appId, $admin);
     }
 }

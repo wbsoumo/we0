@@ -339,6 +339,8 @@ if ($basePath === '.' || $basePath === '/') {
                                     <option value="Verification Failed">Verification Failed</option>
                                     <option value="In Review">In Review</option>
                                     <option value="Completed">Completed</option>
+                                    <option value="Re-Verify">Re-Verify</option>
+                                    <option value="__disputed__">Disputed Leads</option>
                                 </select>
                                 <button type="button" class="btn btn-sm btn-outline-secondary ml-1" id="exportAppsCsvBtn"><i class="fas fa-download mr-1"></i>CSV</button>
                             </div>
@@ -971,10 +973,13 @@ if ($basePath === '.' || $basePath === '/') {
                                     <div class="small text-muted text-truncate" id="admWsSub">-</div>
                                 </div>
                             </div>
-                            <div class="card-tools">
+                            <div class="card-tools d-flex align-items-center gap-2">
                                 <span class="badge badge-light border px-2 py-1" id="admWsCommissionBadge">Commission: 0.00</span>
                                 <span id="admWsStatusBadge"></span>
-                                <button type="button" class="btn btn-sm btn-gradient-emerald" id="admWsStartAppBtn"><i class="fas fa-play-circle"></i><span>Start Application</span></button>
+                                <span id="admWsDisputeBadge" class="d-none"></span>
+                                <button type="button" class="btn btn-sm btn-warning font-weight-bold d-none" id="admWsReverifyBtn">
+                                    <i class="fas fa-redo-alt mr-1"></i><span>Re-Verify</span>
+                                </button>
                             </div>
                         </div>
                     </div>
@@ -1003,17 +1008,45 @@ if ($basePath === '.' || $basePath === '/') {
                         </div>
 
                         <div class="col-lg-7">
-                            <div class="card">
-                                <div class="card-header">
-                                    <h3 class="card-title"><i class="fab fa-whatsapp text-success"></i>Agent–Manager Chat History</h3>
+                            <!-- Dispute Alert Card (When Manager Raised a Dispute) -->
+                            <div class="card card-outline card-danger d-none" id="admWsDisputeCard">
+                                <div class="card-header py-2 d-flex justify-content-between align-items-center">
+                                    <h3 class="card-title text-danger font-weight-bold"><i class="fas fa-exclamation-triangle mr-1"></i>Manager Dispute Raised</h3>
+                                    <button type="button" class="btn btn-xs btn-warning font-weight-bold" id="admWsDisputeReverifyBtn">
+                                        <i class="fas fa-redo-alt mr-1"></i>Click to Re-Verify
+                                    </button>
+                                </div>
+                                <div class="card-body py-2 small">
+                                    <div class="font-weight-bold" id="admWsDisputeReason">-</div>
+                                    <div class="text-muted mt-1" id="admWsDisputeMeta">-</div>
+                                </div>
+                            </div>
+
+                            <!-- Latest Agent Activity Summary -->
+                            <div class="card card-outline card-primary">
+                                <div class="card-header py-2">
+                                    <h3 class="card-title"><i class="fas fa-bolt text-primary mr-1"></i>Latest Agent Activity</h3>
                                     <div class="card-tools"><span class="pf-live-pill"><span class="pf-live-dot"></span><span>Live Sync</span></span></div>
                                 </div>
+                                <div class="card-body py-2">
+                                    <div class="pf-inset-card p-2 small mb-2" id="admWsLatestActivityBox">
+                                        <span class="text-muted">No agent activity recorded yet.</span>
+                                    </div>
+                                    <ul class="list-group list-group-flush small" id="admWsHistoryList" style="max-height:230px;overflow-y:auto;"></ul>
+                                </div>
+                            </div>
+
+                            <!-- Internal Admin & Manager Remarks -->
+                            <div class="card">
+                                <div class="card-header"><h3 class="card-title">Internal Admin &amp; Manager Remarks</h3></div>
                                 <div class="card-body">
-                                    <div class="wa-chat-canvas mb-2" style="height:340px;" id="admWsChatCanvas"></div>
-                                    <form id="admWsChatForm" class="pf-chat-composer">
-                                        <textarea class="form-control pf-chat-textarea" id="admWsChatInput" rows="2" placeholder="Write message to Agent... (Enter to send, Shift+Enter for new line)" required></textarea>
-                                        <button class="btn btn-gradient-emerald pf-chat-send-btn" type="submit" data-compact-busy="1"><i class="fas fa-paper-plane"></i><span>Send</span></button>
+                                    <form id="admWsInternalForm" class="input-group input-group-sm mb-2">
+                                        <input class="form-control" id="admWsInternalInput" placeholder="Add internal remark..." required>
+                                        <div class="input-group-append">
+                                            <button class="btn btn-outline-secondary" type="submit">Add Remark</button>
+                                        </div>
                                     </form>
+                                    <ul class="list-group list-group-flush small" id="admWsInternalList" style="max-height:150px;overflow-y:auto;"></ul>
                                 </div>
                             </div>
 
@@ -1025,48 +1058,35 @@ if ($basePath === '.' || $basePath === '/') {
                                             <div class="card-tools"><span class="badge badge-light border" id="admWsOtpCount">0</span></div>
                                         </div>
                                         <div class="card-body">
-                                            <div id="admWsOtpList" class="vstack gap-2 small" style="max-height:200px;overflow-y:auto;"></div>
+                                            <div id="admWsOtpList" class="vstack gap-2 small" style="max-height:190px;overflow-y:auto;"></div>
                                         </div>
                                     </div>
                                 </div>
                                 <div class="col-md-6">
                                     <div class="card">
-                                        <div class="card-header"><h3 class="card-title">Processing Activity &amp; Timeline</h3></div>
-                                        <div class="card-body p-0">
-                                            <ul class="list-group list-group-flush small" id="admWsHistoryList" style="max-height:220px;overflow-y:auto;"></ul>
+                                        <div class="card-header">
+                                            <h3 class="card-title"><i class="fas fa-star text-warning mr-1"></i>Behavior Reviews</h3>
+                                            <div class="card-tools"><span class="badge badge-light border" id="admWsReviewCount">0</span></div>
+                                        </div>
+                                        <div class="card-body">
+                                            <div id="admWsReviewsList" class="vstack gap-2 small" style="max-height:190px;overflow-y:auto;"></div>
                                         </div>
                                     </div>
-                                </div>
-                            </div>
-
-                            <div class="card">
-                                <div class="card-header"><h3 class="card-title">Internal Admin &amp; Manager Remarks</h3></div>
-                                <div class="card-body">
-                                    <form id="admWsInternalForm" class="input-group input-group-sm mb-2">
-                                        <input class="form-control" id="admWsInternalInput" placeholder="Add internal remark..." required>
-                                        <div class="input-group-append">
-                                            <button class="btn btn-outline-secondary" type="submit">Add Remark</button>
-                                        </div>
-                                    </form>
-                                    <ul class="list-group list-group-flush small" id="admWsInternalList" style="max-height:130px;overflow-y:auto;"></ul>
                                 </div>
                             </div>
                         </div>
                     </div>
 
-                    <div class="card card-outline card-success">
+                    <div class="card card-outline card-success d-none" id="admWsPendingActionsFooter">
                         <div class="card-body py-3">
                             <div class="row align-items-center">
-                                <div class="col-lg-4 mb-2 mb-lg-0">
+                                <div class="col-lg-5 mb-2 mb-lg-0">
                                     <input type="text" class="form-control form-control-sm" id="admWsDecisionNote" placeholder="Approval / Rejection / Correction reason...">
                                 </div>
-                                <div class="col-lg-8 d-flex flex-wrap justify-content-lg-end gap-2">
-                                    <button type="button" class="btn btn-sm btn-gradient-primary" id="admWsCompleteOutcomeBtn"><i class="fas fa-check-double"></i><span>Complete (Verified / Credited)</span></button>
+                                <div class="col-lg-7 d-flex flex-wrap justify-content-lg-end gap-2">
                                     <button type="button" class="btn btn-sm btn-outline-success btn-adm-ws-decision" data-decision="Approved" data-credit="0">Approve (No Credit)</button>
                                     <button type="button" class="btn btn-sm btn-gradient-emerald btn-adm-ws-decision" data-decision="Approved" data-credit="1"><i class="fas fa-coins"></i><span>Approve + Credit</span></button>
                                     <button type="button" class="btn btn-sm btn-outline-warning btn-adm-ws-decision" data-decision="Documents Required">Return Correction</button>
-                                    <button type="button" class="btn btn-sm btn-outline-primary btn-adm-ws-decision" data-decision="In Review">In Review</button>
-                                    <button type="button" class="btn btn-sm btn-outline-secondary btn-adm-ws-decision" data-decision="On Hold">Put On Hold</button>
                                     <button type="button" class="btn btn-sm btn-danger btn-adm-ws-decision" data-decision="Rejected">Reject</button>
                                 </div>
                             </div>

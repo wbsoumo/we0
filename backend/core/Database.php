@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 class Database
 {
-    private const CURRENT_MIGRATION = '011_application_reviews';
+    private const CURRENT_MIGRATION = '012_disputes_and_reverify';
     private static ?PDO $pdo = null;
     private static bool $schemaChecked = false;
 

@@ -361,7 +361,7 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                if (current.hasManagerStarted)
+                if (current.hasManagerStarted && !current.isChatClosed)
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
@@ -393,9 +393,13 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                       border: Border.all(color: AppColors.border),
                     ),
                     child: Text(
-                      current.status == 'Assigned'
-                          ? 'Assigned to manager — chat unlocks once processing begins'
-                          : 'Waiting for manager pickup before chat unlocks',
+                      current.isChatClosed
+                          ? 'Session completed — chat closed'
+                          : (current.status == 'Assigned'
+                                ? 'Assigned to manager — chat unlocks once processing begins'
+                                : (current.status == 'Re-Verify'
+                                      ? 'Re-Verify opened — chat unlocks when manager starts application'
+                                      : 'Waiting for manager pickup before chat unlocks')),
                       style: const TextStyle(
                         fontSize: 12,
                         color: AppColors.textMuted,

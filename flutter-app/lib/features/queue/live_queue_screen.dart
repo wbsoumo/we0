@@ -981,7 +981,7 @@ class _QueueCard extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 10),
-          if (app.hasManagerStarted)
+          if (app.hasManagerStarted && !app.isChatClosed)
             Row(
               children: [
                 Expanded(
@@ -1009,9 +1009,13 @@ class _QueueCard extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              app.status == 'Assigned'
-                  ? 'Assigned — chat opens once manager starts processing'
-                  : 'Queued — awaiting manager pickup',
+              app.isChatClosed
+                  ? 'Session completed — chat closed'
+                  : (app.status == 'Assigned'
+                        ? 'Assigned — chat opens once manager starts processing'
+                        : (app.status == 'Re-Verify'
+                              ? 'Re-Verify opened — awaiting manager Start Application'
+                              : 'Queued — awaiting manager pickup')),
               style: const TextStyle(
                 fontSize: 11.5,
                 color: AppColors.textMuted,
