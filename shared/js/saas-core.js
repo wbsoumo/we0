@@ -270,6 +270,7 @@ window.PulseFlow = (function ($) {
             'OTP Required': 'pf-pill-amber',
             'Documents Required': 'pf-pill-amber',
             'Verification Pending': 'pf-pill-amber',
+            'take_break': 'pf-pill-amber',
             'Re-Verify': 'pf-pill-amber',
             'reverify': 'pf-pill-amber',
             'open': 'pf-pill-rose',

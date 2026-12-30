@@ -450,6 +450,18 @@ try {
         Response::success($res, 'Heartbeat recorded.');
     }
 
+    if ($resource === 'manager' && ($segments[1] ?? '') === 'check-in' && $method === 'POST') {
+        $manager = Security::requireAuth(['backend_manager']);
+        $res = AuthEngine::checkInManager($manager);
+        Response::success($res, 'Checked in for today. You are now Online.');
+    }
+
+    if ($resource === 'manager' && ($segments[1] ?? '') === 'check-out' && $method === 'POST') {
+        $manager = Security::requireAuth(['backend_manager']);
+        $res = AuthEngine::checkOutManager($manager);
+        Response::success($res, 'Checked out for today. Availability set Offline.');
+    }
+
     // ------------------------------------------------------------------
     // Live Queue
     // ------------------------------------------------------------------

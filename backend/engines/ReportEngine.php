@@ -48,6 +48,8 @@ class ReportEngine
         $managerStats = $pdo->query(
             'SELECT u.id, u.full_name, u.email, u.mobile, u.status, u.availability_status,
                     u.max_active_leads, u.daily_target, u.monthly_target, u.last_heartbeat_at, u.last_login_at,
+                    (SELECT ma.checked_in_at FROM manager_attendance ma WHERE ma.user_id = u.id AND ma.work_date = CURDATE() LIMIT 1) AS today_checked_in_at,
+                    (SELECT ma.checked_out_at FROM manager_attendance ma WHERE ma.user_id = u.id AND ma.work_date = CURDATE() LIMIT 1) AS today_checked_out_at,
                     COUNT(a.id) AS total_handled,
                     SUM(CASE WHEN a.status IN ("Assigned","Processing","OTP Required","Documents Required","Verification Pending") THEN 1 ELSE 0 END) AS active_assigned,
                     SUM(CASE WHEN a.status IN ("Processing Completed","Pending Admin Review","Completed","In Review","Approved") THEN 1 ELSE 0 END) AS completed_count,
@@ -116,7 +118,7 @@ class ReportEngine
         $pStmt = $pdo->prepare(
             "SELECT u.id, u.full_name, u.email, u.mobile, u.status,
                     CASE
-                        WHEN u.availability_status IN ('online','busy') AND u.last_heartbeat_at IS NOT NULL AND u.last_heartbeat_at >= DATE_SUB(NOW(), INTERVAL {$hbTtl} SECOND)
+                        WHEN u.availability_status IN ('online','busy','take_break') AND u.last_heartbeat_at IS NOT NULL AND u.last_heartbeat_at >= DATE_SUB(NOW(), INTERVAL {$hbTtl} SECOND)
                         THEN u.availability_status
                         ELSE 'offline'
                     END AS availability_status,
@@ -251,9 +253,21 @@ class ReportEngine
         $aStmt->execute([$managerId]);
         $recentAudit = $aStmt->fetchAll();
 
+        $attStmt = $pdo->prepare(
+            'SELECT work_date, checked_in_at, checked_out_at, total_active_seconds, check_in_ip
+             FROM manager_attendance
+             WHERE user_id = ?
+             ORDER BY work_date DESC LIMIT 14'
+        );
+        $attStmt->execute([$managerId]);
+        $attendanceHistory = $attStmt->fetchAll();
+        $todayAttRow = AuthEngine::getTodayAttendance($pdo, $managerId);
+
         return [
             'profile'             => $profile,
             'metrics'             => $metrics,
+            'today_attendance'    => AuthEngine::formatAttendancePayload($todayAttRow),
+            'attendance_history'  => $attendanceHistory,
             'assigned_campaigns'  => $assignedCampaigns,
             'daily_trend'         => $dailyTrend,
             'recent_applications' => $recentApps,
@@ -293,6 +307,8 @@ class ReportEngine
             'live_campaigns'      => (int) $pdo->query('SELECT COUNT(*) FROM campaigns WHERE status = "published"')->fetchColumn(),
             'profile'             => $detail['profile'],
             'metrics'             => $detail['metrics'],
+            'today_attendance'    => $detail['today_attendance'],
+            'attendance_history'  => $detail['attendance_history'],
             'assigned_campaigns'  => $detail['assigned_campaigns'],
             'daily_trend'         => $detail['daily_trend'],
             'recent_applications' => $detail['recent_applications'],
@@ -545,7 +561,7 @@ class ReportEngine
         if ($type === 'managers') {
             $whereMgr = ' WHERE 1=1';
             $mParams = [];
-            if ($statusFilter !== '' && in_array($statusFilter, ['active', 'inactive', 'suspended', 'online', 'busy', 'offline'], true)) {
+            if ($statusFilter !== '' && in_array($statusFilter, ['active', 'inactive', 'suspended', 'online', 'busy', 'take_break', 'offline'], true)) {
                 if (in_array($statusFilter, ['active', 'inactive', 'suspended'], true)) {
                     $whereMgr .= ' AND u.status = ?';
                 } else {
@@ -561,10 +577,12 @@ class ReportEngine
 
             $sql = "SELECT u.id, u.full_name, u.email, u.mobile, u.status,
                            CASE
-                               WHEN u.availability_status IN ('online','busy') AND u.last_heartbeat_at IS NOT NULL AND u.last_heartbeat_at >= DATE_SUB(NOW(), INTERVAL {$hbTtl} SECOND)
+                               WHEN u.availability_status IN ('online','busy','take_break') AND u.last_heartbeat_at IS NOT NULL AND u.last_heartbeat_at >= DATE_SUB(NOW(), INTERVAL {$hbTtl} SECOND)
                                THEN u.availability_status
                                ELSE 'offline'
                            END AS availability_status,
+                           (SELECT ma.checked_in_at FROM manager_attendance ma WHERE ma.user_id = u.id AND ma.work_date = CURDATE() LIMIT 1) AS today_checked_in_at,
+                           (SELECT ma.checked_out_at FROM manager_attendance ma WHERE ma.user_id = u.id AND ma.work_date = CURDATE() LIMIT 1) AS today_checked_out_at,
                            u.max_active_leads, u.daily_target, u.monthly_target, u.last_heartbeat_at, u.last_login_at,
                            COUNT(a.id) AS total_handled,
                            SUM(CASE WHEN a.status IN ('Assigned','Processing','OTP Required','Documents Required','Verification Pending') THEN 1 ELSE 0 END) AS active_assigned,
@@ -1503,6 +1521,8 @@ class ReportEngine
                 'avg_professionalism'  => ['Professionalism Avg', 'text'],
                 'avg_communication'    => ['Communication Avg', 'text'],
                 'avg_speed'            => ['Response Speed Avg', 'text'],
+                'today_checked_in_at'  => ['Today Check-In', 'text'],
+                'today_checked_out_at' => ['Today Check-Out', 'text'],
                 'last_heartbeat_at'    => ['Last Heartbeat', 'text'],
             ],
             'campaigns' => [

@@ -45,7 +45,12 @@ class AuthEngine
             Response::error('Your account is currently ' . $user['status'] . '.', 403);
         }
 
-        $avail = $user['role_slug'] === 'backend_manager' ? 'online' : ($user['availability_status'] ?? 'offline');
+        $avail = ($user['availability_status'] ?? 'offline');
+        if ($user['role_slug'] === 'backend_manager') {
+            $att = self::getTodayAttendance($pdo, (int) $user['id']);
+            // Require daily Check-In before going online and receiving leads
+            $avail = ($att !== null && empty($att['checked_out_at'])) ? 'online' : 'offline';
+        }
         $pdo->prepare('UPDATE users SET last_login_at = NOW(), availability_status = ?, last_heartbeat_at = NOW() WHERE id = ?')
             ->execute([$avail, (int) $user['id']]);
         $user['availability_status'] = $avail;
@@ -237,12 +242,93 @@ class AuthEngine
         Security::auditLog($userId, 'device.token_registered', 'user_device', $userId, ['platform' => $plat]);
     }
 
+    public static function getTodayAttendance(PDO $pdo, int $userId): ?array
+    {
+        $stmt = $pdo->prepare(
+            'SELECT id, user_id, work_date, checked_in_at, checked_out_at, last_heartbeat_at, total_active_seconds, check_in_ip
+             FROM manager_attendance
+             WHERE user_id = ? AND work_date = CURDATE()
+             LIMIT 1'
+        );
+        $stmt->execute([$userId]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            return null;
+        }
+        $row['id'] = (int) $row['id'];
+        $row['user_id'] = (int) $row['user_id'];
+        $row['total_active_seconds'] = (int) ($row['total_active_seconds'] ?? 0);
+        return $row;
+    }
+
+    public static function formatAttendancePayload(?array $att): array
+    {
+        return [
+            'checked_in_today'     => $att !== null && empty($att['checked_out_at']),
+            'checked_out_today'    => $att !== null && !empty($att['checked_out_at']),
+            'has_attendance_row'   => $att !== null,
+            'work_date'            => $att['work_date'] ?? date('Y-m-d'),
+            'checked_in_at'        => $att['checked_in_at'] ?? null,
+            'checked_out_at'       => $att['checked_out_at'] ?? null,
+            'total_active_seconds' => (int) ($att['total_active_seconds'] ?? 0),
+        ];
+    }
+
+    public static function checkInManager(array $user): array
+    {
+        $pdo = Database::pdo();
+        $userId = (int) $user['id'];
+        $ip = Security::getClientIp();
+
+        $pdo->prepare(
+            'INSERT INTO manager_attendance (user_id, work_date, checked_in_at, checked_out_at, last_heartbeat_at, check_in_ip)
+             VALUES (?, CURDATE(), NOW(), NULL, NOW(), ?)
+             ON DUPLICATE KEY UPDATE
+               checked_in_at = COALESCE(checked_in_at, NOW()),
+               checked_out_at = NULL,
+               last_heartbeat_at = NOW(),
+               check_in_ip = COALESCE(check_in_ip, VALUES(check_in_ip))'
+        )->execute([$userId, $ip]);
+
+        $pdo->prepare('UPDATE users SET availability_status = "online", last_heartbeat_at = NOW() WHERE id = ?')
+            ->execute([$userId]);
+
+        Security::auditLog($userId, 'manager.checked_in', 'manager_attendance', $userId, ['ip' => $ip]);
+        return self::heartbeat($user, 'online');
+    }
+
+    public static function checkOutManager(array $user): array
+    {
+        $pdo = Database::pdo();
+        $userId = (int) $user['id'];
+
+        $att = self::getTodayAttendance($pdo, $userId);
+        if ($att !== null && empty($att['checked_out_at'])) {
+            $pdo->prepare(
+                'UPDATE manager_attendance
+                 SET checked_out_at = NOW(), last_heartbeat_at = NOW()
+                 WHERE id = ?'
+            )->execute([(int) $att['id']]);
+        }
+
+        Security::auditLog($userId, 'manager.checked_out', 'manager_attendance', $userId);
+        return self::heartbeat($user, 'offline');
+    }
+
     public static function heartbeat(array $user, ?string $availability = null): array
     {
         $pdo = Database::pdo();
         $userId = (int) $user['id'];
         $rawAvail = strtolower(trim((string) ($availability ?? '')));
-        $avail = in_array($rawAvail, ['online', 'busy', 'offline'], true) ? $rawAvail : null;
+        $avail = in_array($rawAvail, ['online', 'busy', 'take_break', 'offline'], true) ? $rawAvail : null;
+
+        $att = $user['role_slug'] === 'backend_manager' ? self::getTodayAttendance($pdo, $userId) : null;
+        $isCheckedIn = $user['role_slug'] !== 'backend_manager' || ($att !== null && empty($att['checked_out_at']));
+
+        if (!$isCheckedIn) {
+            // Manager must mark Checked In today before going online or receiving assigned leads
+            $avail = 'offline';
+        }
 
         if ($avail !== null) {
             $pdo->prepare('UPDATE users SET availability_status = ?, last_heartbeat_at = NOW() WHERE id = ?')
@@ -251,9 +337,21 @@ class AuthEngine
             $pdo->prepare('UPDATE users SET last_heartbeat_at = NOW() WHERE id = ?')->execute([$userId]);
         }
 
-        // Renew active processing locks held by this manager when online/busy
+        if ($user['role_slug'] === 'backend_manager' && $isCheckedIn && $att !== null && $avail !== 'offline') {
+            $pdo->prepare(
+                'UPDATE manager_attendance
+                 SET total_active_seconds = total_active_seconds + CASE
+                     WHEN last_heartbeat_at IS NULL THEN 0
+                     ELSE LEAST(30, GREATEST(0, TIMESTAMPDIFF(SECOND, last_heartbeat_at, NOW())))
+                 END,
+                 last_heartbeat_at = NOW()
+                 WHERE id = ?'
+            )->execute([(int) $att['id']]);
+        }
+
+        // Renew active processing locks held by this manager when online/busy/take_break
         $renewedLocks = 0;
-        if ($user['role_slug'] === 'backend_manager' && $avail !== 'offline') {
+        if ($user['role_slug'] === 'backend_manager' && !in_array($avail, ['offline'], true)) {
             $stmt = $pdo->prepare(
                 'UPDATE applications a
                  INNER JOIN campaigns c ON c.id = a.campaign_id
@@ -266,12 +364,15 @@ class AuthEngine
         }
 
         $releasedLocks = 0;
-        if ($avail === 'offline' && $user['role_slug'] === 'backend_manager') {
+        if (in_array($avail, ['offline', 'take_break'], true) && $user['role_slug'] === 'backend_manager') {
             $relIdsStmt = $pdo->prepare('SELECT id FROM applications WHERE assigned_manager_id = ? AND status = "Assigned"');
             $relIdsStmt->execute([$userId]);
             $relIds = $relIdsStmt->fetchAll(PDO::FETCH_COLUMN);
 
             if ($relIds !== []) {
+                $noteTxt = $avail === 'take_break'
+                    ? 'Manager is on break; lock released to queue'
+                    : 'Manager went offline; lock released to queue';
                 $rel = $pdo->prepare(
                     'UPDATE applications
                      SET status = "Queued", assigned_manager_id = NULL, assigned_at = NULL, lock_expires_at = NULL, lock_version = lock_version + 1
@@ -279,12 +380,12 @@ class AuthEngine
                 );
                 $hist = $pdo->prepare(
                     'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
-                     VALUES (?, "Assigned", "Queued", ?, "Manager went offline; lock released to queue")'
+                     VALUES (?, "Assigned", "Queued", ?, ?)'
                 );
                 foreach ($relIds as $aid) {
                     $rel->execute([(int) $aid, $userId]);
                     if ($rel->rowCount() > 0) {
-                        $hist->execute([(int) $aid, $userId]);
+                        $hist->execute([(int) $aid, $userId, $noteTxt]);
                         $releasedLocks++;
                     }
                 }
@@ -295,18 +396,42 @@ class AuthEngine
         $uStmt->execute([$userId]);
         $row = $uStmt->fetch() ?: [];
 
-        // Auto-assign queued leads when a manager comes online/heartbeats cleanly
+        // Auto-assign queued leads ONLY when checked in AND online
         $autoAssigned = 0;
-        if ($user['role_slug'] === 'backend_manager' && ($row['availability_status'] ?? 'offline') === 'online') {
+        if ($user['role_slug'] === 'backend_manager' && $isCheckedIn && ($row['availability_status'] ?? 'offline') === 'online') {
             $autoAssigned = QueueEngine::autoAssignQueuedApplications();
         }
 
+        $freshAtt = $user['role_slug'] === 'backend_manager' ? self::getTodayAttendance($pdo, $userId) : null;
+        $assignedLeads = [];
+        if ($user['role_slug'] === 'backend_manager' && $isCheckedIn && ($row['availability_status'] ?? 'offline') === 'online') {
+            $aStmt = $pdo->prepare(
+                'SELECT a.id, a.app_uid, a.customer_name, a.customer_mobile, a.commission_snapshot, a.assigned_at,
+                        c.title AS campaign_title, ag.full_name AS agent_name
+                 FROM applications a
+                 INNER JOIN campaigns c ON c.id = a.campaign_id
+                 INNER JOIN users ag ON ag.id = a.agent_id
+                 WHERE a.assigned_manager_id = ? AND a.status = "Assigned"
+                 ORDER BY a.assigned_at DESC, a.id DESC
+                 LIMIT 10'
+            );
+            $aStmt->execute([$userId]);
+            $assignedLeads = $aStmt->fetchAll();
+            foreach ($assignedLeads as &$al) {
+                $al['id'] = (int) $al['id'];
+                $al['commission_snapshot'] = (float) $al['commission_snapshot'];
+            }
+            unset($al);
+        }
+
         return [
-            'availability_status' => (string) ($row['availability_status'] ?? 'online'),
+            'availability_status' => (string) ($row['availability_status'] ?? 'offline'),
             'last_heartbeat_at'   => $row['last_heartbeat_at'] ?? null,
             'renewed_locks'       => $renewedLocks,
             'released_locks'      => $releasedLocks,
             'auto_assigned'       => $autoAssigned,
+            'today_attendance'    => self::formatAttendancePayload($freshAtt),
+            'assigned_leads'      => $assignedLeads,
         ];
     }
 
@@ -316,6 +441,11 @@ class AuthEngine
         $uid = (int) $user['id'];
         $pdo->prepare('UPDATE users SET availability_status = "offline" WHERE id = ?')->execute([$uid]);
         if ($user['role_slug'] === 'backend_manager') {
+            $pdo->prepare(
+                'UPDATE manager_attendance
+                 SET checked_out_at = COALESCE(checked_out_at, NOW()), last_heartbeat_at = NOW()
+                 WHERE user_id = ? AND work_date = CURDATE()'
+            )->execute([$uid]);
             $pdo->prepare(
                 'UPDATE applications
                  SET status = "Queued", assigned_manager_id = NULL, assigned_at = NULL, lock_expires_at = NULL, lock_version = lock_version + 1
@@ -370,7 +500,7 @@ class AuthEngine
 
     public static function sanitizeUser(array $user): array
     {
-        return [
+        $out = [
             'id'                  => (int) $user['id'],
             'agent_code'          => $user['agent_code'] ?? null,
             'full_name'           => (string) $user['full_name'],
@@ -387,6 +517,14 @@ class AuthEngine
                 ? (json_decode((string) $user['permissions_json'], true) ?: [])
                 : ($user['permissions'] ?? []),
         ];
+        if (($user['role_slug'] ?? '') === 'backend_manager') {
+            $att = self::getTodayAttendance(Database::pdo(), (int) $user['id']);
+            $out['today_attendance'] = self::formatAttendancePayload($att);
+            if ($att === null || !empty($att['checked_out_at'])) {
+                $out['availability_status'] = 'offline';
+            }
+        }
+        return $out;
     }
 
     public static function listUsers(?string $roleSlug = null, int $limit = 300, int $offset = 0): array
@@ -398,10 +536,12 @@ class AuthEngine
         $sql = "SELECT u.id, u.agent_code, u.full_name, u.email, u.mobile, u.status,
                        u.max_active_leads, u.daily_target, u.monthly_target,
                        CASE
-                           WHEN u.availability_status IN ('online','busy') AND u.last_heartbeat_at IS NOT NULL AND u.last_heartbeat_at >= DATE_SUB(NOW(), INTERVAL {$hbTtl} SECOND)
+                           WHEN u.availability_status IN ('online','busy','take_break') AND u.last_heartbeat_at IS NOT NULL AND u.last_heartbeat_at >= DATE_SUB(NOW(), INTERVAL {$hbTtl} SECOND)
                            THEN u.availability_status
                            ELSE 'offline'
                        END AS availability_status,
+                       (SELECT ma.checked_in_at FROM manager_attendance ma WHERE ma.user_id = u.id AND ma.work_date = CURDATE() LIMIT 1) AS today_checked_in_at,
+                       (SELECT ma.checked_out_at FROM manager_attendance ma WHERE ma.user_id = u.id AND ma.work_date = CURDATE() LIMIT 1) AS today_checked_out_at,
                        u.last_heartbeat_at, u.last_login_at, u.created_at,
                        r.slug AS role_slug, r.name AS role_name,
                        (SELECT COUNT(*) FROM applications a WHERE a.agent_id = u.id) AS submitted_apps,

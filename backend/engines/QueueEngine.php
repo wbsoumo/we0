@@ -51,8 +51,7 @@ class QueueEngine
                 OR (
                     a.status = "Assigned"
                     AND a.assigned_manager_id IS NOT NULL
-                    AND u.last_heartbeat_at IS NOT NULL
-                    AND (u.availability_status = "offline" OR u.last_heartbeat_at < DATE_SUB(NOW(), INTERVAL ? SECOND))
+                    AND (u.availability_status IN ("offline", "take_break") OR (u.last_heartbeat_at IS NOT NULL AND u.last_heartbeat_at < DATE_SUB(NOW(), INTERVAL ? SECOND)))
                 )
                 OR (
                     a.status IN ("Processing", "OTP Required", "Documents Required", "Verification Pending")
@@ -595,6 +594,10 @@ class QueueEngine
                    AND u.availability_status = "online"
                    AND u.last_heartbeat_at IS NOT NULL
                    AND u.last_heartbeat_at >= DATE_SUB(NOW(), INTERVAL ? SECOND)
+                   AND EXISTS (
+                       SELECT 1 FROM manager_attendance ma
+                       WHERE ma.user_id = u.id AND ma.work_date = CURDATE() AND ma.checked_out_at IS NULL
+                   )
                    AND (
                        NOT EXISTS (SELECT 1 FROM campaign_managers cm2 WHERE cm2.campaign_id = ?)
                        OR EXISTS (

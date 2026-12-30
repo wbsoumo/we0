@@ -84,9 +84,15 @@ if ($basePath === '.' || $basePath === '/') {
                 <span class="badge badge-status pf-pill-slate mono" id="mgrLoadBadge">Load: 0/5</span>
             </li>
             <li class="nav-item">
+                <button class="btn btn-sm btn-success font-weight-bold" id="mgrAttendanceBtn" title="Daily Check-In / Check-Out">
+                    <i class="fas fa-user-check mr-1"></i><span>Check In</span>
+                </button>
+            </li>
+            <li class="nav-item">
                 <select class="custom-select custom-select-sm" id="managerAvailabilitySelect" style="width:auto;">
                     <option value="online">Online</option>
                     <option value="busy">Busy</option>
+                    <option value="take_break">Take Break</option>
                     <option value="offline">Offline</option>
                 </select>
             </li>
@@ -460,6 +466,102 @@ if ($basePath === '.' || $basePath === '/') {
                 <button type="button" class="btn btn-sm btn-outline-primary" id="mgrInspectOpenWsBtn"><i class="fas fa-columns"></i><span>Open Details</span></button>
                 <button type="button" class="btn btn-sm btn-outline-danger d-none" id="mgrInspectDisputeBtn"><i class="fas fa-exclamation-triangle"></i><span>Raise Dispute</span></button>
                 <button type="button" class="btn btn-sm btn-gradient-emerald" id="mgrInspectStartBtn"><i class="fas fa-play-circle"></i><span>Start Application</span></button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Daily Check-In Required Modal -->
+<div class="modal fade" id="mgrCheckInModal" tabindex="-1" role="dialog" data-backdrop="static">
+    <div class="modal-dialog modal-dialog-centered" role="document">
+        <div class="modal-content">
+            <div class="modal-header py-2">
+                <div class="d-flex align-items-center" style="gap:0.6rem;">
+                    <span class="pf-toast-icon" style="width:34px;height:34px;background:#059669;"><i class="fas fa-calendar-check"></i></span>
+                    <div>
+                        <h6 class="modal-title font-weight-bold mb-0">Daily Morning Check-In</h6>
+                        <small class="text-muted" id="mgrCheckInDateLbl">-</small>
+                    </div>
+                </div>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-secondary mb-2">Mark yourself <strong>Checked In</strong> for today to count attendance, go <strong>Online</strong>, receive incoming lead pop-ups, and let queued agents connect with you.</p>
+                <div class="pf-inset-card p-2 small text-muted mb-0">
+                    <i class="fas fa-info-circle text-primary mr-1"></i>Please remember to click <strong>Check Out</strong> or <strong>Sign Out</strong> at the end of your shift so leads are not routed to you while away.
+                </div>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-dismiss="modal" id="btnStayOfflineCheckIn">Stay Offline</button>
+                <button type="button" class="btn btn-sm btn-gradient-emerald font-weight-bold" id="btnConfirmCheckIn">
+                    <i class="fas fa-check-circle mr-1"></i><span>Mark as Checked In &amp; Go Online</span>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Incoming Lead Assignment Pop-up -->
+<div class="modal fade" id="mgrIncomingLeadModal" tabindex="-1" role="dialog">
+    <div class="modal-dialog modal-dialog-centered" role="document">
+        <div class="modal-content border-success">
+            <div class="modal-header py-2 text-white" style="background:linear-gradient(135deg,#059669,#4f46e5);">
+                <div class="d-flex align-items-center" style="gap:0.6rem;">
+                    <i class="fas fa-bell fa-lg"></i>
+                    <div>
+                        <h6 class="modal-title font-weight-bold mb-0">New Incoming Lead Assigned!</h6>
+                        <small class="text-white-50">Connected to you while Online &amp; Free</small>
+                    </div>
+                </div>
+                <button type="button" class="close text-white" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <div class="modal-body">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="badge badge-primary mono px-2 py-1" id="incLeadUid">APP</span>
+                    <span class="badge badge-success font-weight-bold" id="incLeadComm">INR 0.00</span>
+                </div>
+                <h5 class="font-weight-bold mb-1" id="incLeadCamp">-</h5>
+                <div class="pf-inset-card p-2 small mb-2">
+                    <div class="font-weight-bold" id="incLeadCustomer">-</div>
+                    <div class="text-muted mono" id="incLeadMobile">-</div>
+                </div>
+                <div class="small text-muted" id="incLeadAgent">Field Agent: -</div>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-dismiss="modal">Dismiss</button>
+                <button type="button" class="btn btn-sm btn-outline-primary" id="btnIncomingInspect">Inspect</button>
+                <button type="button" class="btn btn-sm btn-gradient-emerald font-weight-bold" id="btnIncomingStartApp">
+                    <i class="fas fa-play-circle mr-1"></i><span>Start Application</span>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Blinking Claim Next Waiting Radar Screen -->
+<div class="modal fade" id="mgrClaimWaitModal" tabindex="-1" role="dialog" data-backdrop="static" data-keyboard="false">
+    <div class="modal-dialog modal-dialog-centered" role="document">
+        <div class="modal-content text-center">
+            <div class="modal-body py-5 px-4">
+                <div class="mb-4">
+                    <span class="pf-radar-beacon">
+                        <i class="fas fa-satellite-dish"></i>
+                    </span>
+                </div>
+                <div class="badge badge-success pf-blink-label px-3 py-1 mb-2" style="font-size:0.78rem;letter-spacing:0.06em;">
+                    LIVE RADAR &bull; ONLINE &amp; FREE
+                </div>
+                <h4 class="font-weight-bold mb-1 pf-blink-label">Lead Is Coming...</h4>
+                <p class="small text-muted mb-3">Scanning queue every 2.5 seconds. Stay on this screen — the next incoming lead will claim &amp; pop up automatically.</p>
+                <div class="d-inline-flex align-items-center gap-2 pf-inset-card px-3 py-2 mb-4">
+                    <i class="fas fa-stopwatch text-primary"></i>
+                    <span class="mono font-weight-bold" id="mgrWaitElapsedTxt">00:00</span>
+                </div>
+                <div>
+                    <button type="button" class="btn btn-sm btn-outline-danger px-4" id="btnStopClaimWait">
+                        <i class="fas fa-stop-circle mr-1"></i><span>Stop Waiting</span>
+                    </button>
+                </div>
             </div>
         </div>
     </div>

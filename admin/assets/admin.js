@@ -1568,7 +1568,23 @@ $(function () {
                 <span class="text-muted text-nowrap">${PF.esc(l.created_at)}</span>
             </li>`).join('') || '<li class="list-group-item text-muted small">No recent activity.</li>';
 
+        const attRowsHtml = (rep.attendance_history || []).map(at => {
+            const mins = Math.round((Number(at.total_active_seconds || 0)) / 60);
+            return `
+                <tr>
+                    <td class="mono">${PF.esc(at.work_date)}</td>
+                    <td class="mono text-success">${PF.esc((at.checked_in_at || '-').slice(11, 19) || at.checked_in_at || '-')}</td>
+                    <td class="mono text-danger">${PF.esc(at.checked_out_at ? ((at.checked_out_at || '').slice(11, 19) || at.checked_out_at) : 'Active')}</td>
+                    <td>${mins} min</td>
+                </tr>`;
+        }).join('') || '<tr><td colspan="4" class="text-center text-muted py-2">No attendance logged yet.</td></tr>';
+        const todayAtt = rep.today_attendance || {};
+
         $('#mgrDetailBody').html(`
+            <div class="pf-inset-card p-2 mb-3 small d-flex flex-wrap justify-content-between align-items-center">
+                <span><strong>Today Attendance:</strong> ${todayAtt.checked_in_at ? `Checked In <span class="mono text-success">${PF.esc(todayAtt.checked_in_at)}</span>` : '<span class="text-muted">Not Checked In</span>'}${todayAtt.checked_out_at ? ` &bull; Checked Out <span class="mono text-danger">${PF.esc(todayAtt.checked_out_at)}</span>` : ''}</span>
+                <span class="badge badge-light border">Active Time: ${Math.round((Number(todayAtt.total_active_seconds || 0)) / 60)} min</span>
+            </div>
             <div class="row mb-3">
                 <div class="col-md-5 mb-2 mb-md-0">
                     <div class="pf-inset-card p-3 h-100">
@@ -1621,8 +1637,15 @@ $(function () {
                     </div>
                 </div>
                 <div class="col-lg-4">
+                    <h6 class="small font-weight-bold text-uppercase text-muted mb-2">Daily Check-In / Out History</h6>
+                    <div class="table-responsive mb-2" style="max-height:130px;">
+                        <table class="table table-sm small mb-0">
+                            <thead><tr><th>Date</th><th>In</th><th>Out</th><th>Active</th></tr></thead>
+                            <tbody>${attRowsHtml}</tbody>
+                        </table>
+                    </div>
                     <h6 class="small font-weight-bold text-uppercase text-muted mb-2">Recent Activity Log</h6>
-                    <ul class="list-group list-group-flush" style="max-height:220px;overflow-y:auto;">${auditHtml}</ul>
+                    <ul class="list-group list-group-flush" style="max-height:150px;overflow-y:auto;">${auditHtml}</ul>
                 </div>
             </div>
         `);
@@ -2498,6 +2521,8 @@ $(function () {
             { key: 'avg_professionalism', label: 'Professional Avg', def: false, fmt: r => Number(r.reviews_count || 0) > 0 ? `${Number(r.avg_professionalism || 0).toFixed(1)}/5` : '-', raw: r => r.avg_professionalism || 0 },
             { key: 'avg_communication', label: 'Comm. Avg', def: false, fmt: r => Number(r.reviews_count || 0) > 0 ? `${Number(r.avg_communication || 0).toFixed(1)}/5` : '-', raw: r => r.avg_communication || 0 },
             { key: 'avg_speed', label: 'Speed Avg', def: false, fmt: r => Number(r.reviews_count || 0) > 0 ? `${Number(r.avg_speed || 0).toFixed(1)}/5` : '-', raw: r => r.avg_speed || 0 },
+            { key: 'today_checked_in_at', label: 'Today Check-In', def: true, fmt: r => `<small class="mono text-success">${PF.esc(r.today_checked_in_at || 'Not In')}</small>`, raw: r => r.today_checked_in_at || '' },
+            { key: 'today_checked_out_at', label: 'Today Check-Out', def: true, fmt: r => `<small class="mono text-muted">${PF.esc(r.today_checked_out_at || '-')}</small>`, raw: r => r.today_checked_out_at || '' },
             { key: 'last_heartbeat_at', label: 'Last Heartbeat', def: false, fmt: r => `<small class="text-muted">${PF.esc(r.last_heartbeat_at || '-')}</small>`, raw: r => r.last_heartbeat_at || '' }
         ],
         overall: [
@@ -2551,7 +2576,7 @@ $(function () {
         if (currentReportType === 'agents') {
             opts += '<option value="active">Active Accounts</option><option value="inactive">Inactive Accounts</option><option value="suspended">Suspended Accounts</option>';
         } else if (currentReportType === 'managers') {
-            opts += '<option value="online">Online Managers</option><option value="busy">Busy Managers</option><option value="offline">Offline Managers</option><option value="active">Active Accounts</option>';
+            opts += '<option value="online">Online Managers</option><option value="busy">Busy Managers</option><option value="take_break">Take Break</option><option value="offline">Offline Managers</option><option value="active">Active Accounts</option>';
         } else if (currentReportType === 'campaigns') {
             opts += '<option value="published">Published</option><option value="paused">Paused</option><option value="draft">Draft</option><option value="closed">Closed</option>';
         }

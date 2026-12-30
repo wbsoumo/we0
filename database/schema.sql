@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS `users` (
     `mobile` VARCHAR(24) NOT NULL,
     `password_hash` VARCHAR(255) DEFAULT NULL,
     `status` ENUM('active', 'inactive', 'suspended') NOT NULL DEFAULT 'active',
-    `availability_status` ENUM('online', 'busy', 'offline') NOT NULL DEFAULT 'offline',
+    `availability_status` ENUM('online', 'busy', 'take_break', 'offline') NOT NULL DEFAULT 'offline',
     `max_active_leads` INT UNSIGNED NOT NULL DEFAULT 5,
     `daily_target` INT UNSIGNED NOT NULL DEFAULT 10,
     `monthly_target` INT UNSIGNED NOT NULL DEFAULT 200,
@@ -565,5 +565,22 @@ INSERT IGNORE INTO `system_settings` (`setting_key`, `setting_value`) VALUES
 ('default_max_active_leads', '5'),
 ('default_manager_daily_target', '10'),
 ('default_manager_monthly_target', '200');
+
+CREATE TABLE IF NOT EXISTS `manager_attendance` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `user_id` BIGINT UNSIGNED NOT NULL,
+    `work_date` DATE NOT NULL,
+    `checked_in_at` DATETIME NOT NULL,
+    `checked_out_at` DATETIME DEFAULT NULL,
+    `last_heartbeat_at` DATETIME DEFAULT NULL,
+    `total_active_seconds` INT UNSIGNED NOT NULL DEFAULT 0,
+    `check_in_ip` VARCHAR(45) DEFAULT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_mgr_att_user_date` (`user_id`, `work_date`),
+    KEY `idx_mgr_att_date` (`work_date`, `checked_in_at`),
+    CONSTRAINT `fk_mgr_att_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 SET FOREIGN_KEY_CHECKS = 1;

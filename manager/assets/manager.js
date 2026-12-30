@@ -37,6 +37,121 @@ $(function () {
         hide: () => $('#mgrInspectModal').modal('hide')
     };
     let inspectAppId = 0;
+    let todayAttendance = null;
+    let checkInPromptShown = false;
+    const acknowledgedLeadIds = new Set();
+    let incomingLeadObj = null;
+    let claimWaitTimer = null;
+    let claimWaitIntervalSec = null;
+    let claimWaitElapsed = 0;
+
+    function playLeadAlertChime() {
+        try {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return;
+            const ctx = new Ctx();
+            const beep = (freq, startOffset, dur) => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.value = freq;
+                gain.gain.setValueAtTime(0.14, ctx.currentTime + startOffset);
+                gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + startOffset + dur);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(ctx.currentTime + startOffset);
+                osc.stop(ctx.currentTime + startOffset + dur);
+            };
+            beep(880, 0, 0.16);
+            beep(1174.66, 0.18, 0.24);
+        } catch (_) {}
+    }
+
+    function syncAttendanceUi(att, avail) {
+        if (att) todayAttendance = att;
+        const a = todayAttendance || {};
+        const checkedIn = Boolean(a.checked_in_today);
+        const $btn = $('#mgrAttendanceBtn');
+        if (checkedIn) {
+            const tStr = (a.checked_in_at || '').slice(11, 16) || 'Today';
+            $btn.removeClass('btn-success').addClass('btn-outline-danger')
+                .html(`<i class="fas fa-sign-out-alt mr-1"></i><span>Checked In ${PF.esc(tStr)} &bull; Check Out</span>`);
+        } else {
+            $btn.removeClass('btn-outline-danger').addClass('btn-success')
+                .html('<i class="fas fa-user-check mr-1"></i><span>Mark Checked In</span>');
+        }
+        if (avail) {
+            $('#managerAvailabilitySelect').val(checkedIn ? avail : 'offline');
+        }
+        if (currentUser && currentUser.role === 'backend_manager' && !checkedIn && !checkInPromptShown) {
+            checkInPromptShown = true;
+            $('#mgrCheckInDateLbl').text(`Date: ${a.work_date || new Date().toISOString().slice(0, 10)}`);
+            $('#mgrCheckInModal').modal('show');
+        }
+    }
+
+    function showIncomingLeadPopup(lead) {
+        if (!lead || !lead.id) return;
+        incomingLeadObj = lead;
+        acknowledgedLeadIds.add(Number(lead.id));
+        $('#incLeadUid').text(lead.app_uid || ('#' + lead.id));
+        $('#incLeadComm').text(PF.money(lead.commission_snapshot || 0));
+        $('#incLeadCamp').text(lead.campaign_title || 'Campaign Lead');
+        $('#incLeadCustomer').text(lead.customer_name || '-');
+        $('#incLeadMobile').text(lead.customer_mobile || '-');
+        $('#incLeadAgent').text('Field Agent: ' + (lead.agent_name || '-'));
+        playLeadAlertChime();
+        $('#mgrIncomingLeadModal').modal('show');
+    }
+
+    function handleIncomingAssignedLeads(leads) {
+        const curAvail = $('#managerAvailabilitySelect').val() || 'offline';
+        if (curAvail !== 'online' || !todayAttendance?.checked_in_today) return;
+        for (const lead of (leads || [])) {
+            const lid = Number(lead.id);
+            if (lid > 0 && !acknowledgedLeadIds.has(lid) && Number(activeAppId) !== lid) {
+                showIncomingLeadPopup(lead);
+                break;
+            }
+        }
+    }
+
+    function stopClaimWaitRadar() {
+        if (claimWaitTimer) { clearTimeout(claimWaitTimer); claimWaitTimer = null; }
+        if (claimWaitIntervalSec) { clearInterval(claimWaitIntervalSec); claimWaitIntervalSec = null; }
+        $('#mgrClaimWaitModal').modal('hide');
+    }
+
+    function startClaimWaitRadar(campaignId) {
+        stopClaimWaitRadar();
+        claimWaitElapsed = 0;
+        $('#mgrWaitElapsedTxt').text('00:00');
+        $('#mgrClaimWaitModal').modal('show');
+        claimWaitIntervalSec = setInterval(() => {
+            claimWaitElapsed++;
+            const mm = String(Math.floor(claimWaitElapsed / 60)).padStart(2, '0');
+            const ss = String(claimWaitElapsed % 60).padStart(2, '0');
+            $('#mgrWaitElapsedTxt').text(`${mm}:${ss}`);
+        }, 1000);
+
+        const tickClaim = () => {
+            if (!$('#mgrClaimWaitModal').is(':visible')) return;
+            PF.api('POST', 'queue/claim', campaignId ? { campaign_id: Number(campaignId) } : {})
+                .done(res => {
+                    stopClaimWaitRadar();
+                    loadAll();
+                    if (res.application) {
+                        showIncomingLeadPopup(res.application);
+                    }
+                })
+                .fail(() => {
+                    if ($('#mgrClaimWaitModal').is(':visible')) {
+                        claimWaitTimer = setTimeout(tickClaim, 2500);
+                    }
+                });
+        };
+        claimWaitTimer = setTimeout(tickClaim, 2200);
+    }
 
     function checkAuth(forceFetch = false) {
         if (!forceFetch && $('meta[name="pf-has-session"]').attr('content') !== '1') {
@@ -53,10 +168,10 @@ $(function () {
             currentUser = res.user;
             PF.setCsrf(res.csrf_token);
             $('#managerUserName').text(res.user.full_name);
-            $('#managerAvailabilitySelect').val(res.user.availability_status || 'online');
             $('#authGate').addClass('d-none');
             $('#portalShell').removeClass('d-none');
-            sendHeartbeat('online');
+            syncAttendanceUi(res.user.today_attendance, res.user.availability_status);
+            sendHeartbeat(res.user.today_attendance?.checked_in_today ? (res.user.availability_status || 'online') : 'offline');
             startHeartbeatTimer();
             loadCampaigns();
             loadAll();
@@ -133,23 +248,70 @@ $(function () {
     });
 
     function sendHeartbeat(explicitAvailability) {
-        const status = explicitAvailability || $('#managerAvailabilitySelect').val() || 'online';
+        const status = explicitAvailability || $('#managerAvailabilitySelect').val() || 'offline';
         PF.api('POST', 'manager/heartbeat', { availability_status: status }).done(res => {
-            if (res.availability_status) {
-                $('#managerAvailabilitySelect').val(res.availability_status);
+            syncAttendanceUi(res.today_attendance, res.availability_status);
+            if (Array.isArray(res.assigned_leads) && res.assigned_leads.length) {
+                handleIncomingAssignedLeads(res.assigned_leads);
             }
         });
     }
 
     function startHeartbeatTimer() {
         if (heartbeatTimer) clearInterval(heartbeatTimer);
-        heartbeatTimer = setInterval(() => sendHeartbeat(), 20000);
+        heartbeatTimer = setInterval(() => sendHeartbeat(), 15000);
     }
+
+    function performCheckIn() {
+        PF.api('POST', 'manager/check-in', {}).done(res => {
+            $('#mgrCheckInModal').modal('hide');
+            syncAttendanceUi(res.today_attendance, res.availability_status || 'online');
+            PF.toast('Checked in for today! You are now Online and ready for leads.', 'success', 'Checked In');
+            if (Array.isArray(res.assigned_leads) && res.assigned_leads.length) {
+                handleIncomingAssignedLeads(res.assigned_leads);
+            }
+            loadAll();
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Check-in failed.', 'error'));
+    }
+
+    function performCheckOut() {
+        PF.confirmDialog({
+            title: 'Check Out for Today?',
+            message: 'Checking out will set your status to Offline and stop incoming lead assignments & notifications.',
+            tone: 'primary',
+            confirmText: 'Check Out'
+        }).done(() => {
+            stopClaimWaitRadar();
+            PF.api('POST', 'manager/check-out', {}).done(res => {
+                syncAttendanceUi(res.today_attendance, 'offline');
+                PF.toast('Checked out! Availability set Offline.', 'info', 'Checked Out');
+                loadAll();
+            }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Check-out failed.', 'error'));
+        });
+    }
+
+    $('#btnConfirmCheckIn').on('click', performCheckIn);
+    $('#mgrAttendanceBtn').on('click', () => {
+        if (todayAttendance?.checked_in_today) performCheckOut();
+        else performCheckIn();
+    });
 
     $('#managerAvailabilitySelect').on('change', function () {
         const val = $(this).val();
+        if (val !== 'offline' && currentUser?.role === 'backend_manager' && !todayAttendance?.checked_in_today) {
+            $(this).val('offline');
+            $('#mgrCheckInModal').modal('show');
+            PF.toast('Please Mark Checked In first before going Online.', 'warning');
+            return;
+        }
         sendHeartbeat(val);
-        PF.toast('Availability set to ' + val + (val === 'offline' ? ' (pending Assigned locks released)' : ''));
+        const labels = {
+            online: 'Online (ready for leads)',
+            busy: 'Busy (paused new auto-assign)',
+            take_break: 'Take Break (pending assignments returned to queue)',
+            offline: 'Offline (locks released)'
+        };
+        PF.toast('Status: ' + (labels[val] || val), 'info');
         setTimeout(() => { lastSyncToken = ''; loadAll(); }, 300);
     });
 
@@ -461,14 +623,48 @@ $(function () {
     $('#mgrAppStatus').on('change', loadMyApplications);
 
     $('#claimNextBtn').on('click', function () {
+        if (currentUser?.role === 'backend_manager' && !todayAttendance?.checked_in_today) {
+            $('#mgrCheckInModal').modal('show');
+            PF.toast('Mark Checked In first before claiming leads.', 'warning');
+            return;
+        }
+        const curAvail = $('#managerAvailabilitySelect').val() || 'offline';
+        if (curAvail !== 'online') {
+            $('#managerAvailabilitySelect').val('online');
+            sendHeartbeat('online');
+        }
         const campaignId = $('#queueCampaignFilter').val();
         PF.api('POST', 'queue/claim', campaignId ? { campaign_id: Number(campaignId) } : {})
             .done(res => {
-                PF.toast('Application claimed.');
                 loadAll();
-                if (res.application) openWorkspace(res.application.id, res.application);
+                if (res.application) {
+                    showIncomingLeadPopup(res.application);
+                }
             })
-            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'No queued applications available.', 'warning'));
+            .fail(xhr => {
+                const msg = xhr.responseJSON?.message || '';
+                if (msg.toLowerCase().includes('maximum active workload')) {
+                    PF.toast(msg, 'warning');
+                } else {
+                    startClaimWaitRadar(campaignId);
+                }
+            });
+    });
+
+    $('#btnStopClaimWait').on('click', stopClaimWaitRadar);
+
+    $('#btnIncomingStartApp').on('click', function () {
+        if (!incomingLeadObj) return;
+        const l = incomingLeadObj;
+        $('#mgrIncomingLeadModal').modal('hide');
+        PF.startApplicationSessionFlow(l.id, `${l.app_uid} • ${l.campaign_title}`, () => loadAll());
+    });
+
+    $('#btnIncomingInspect').on('click', function () {
+        if (!incomingLeadObj) return;
+        const id = Number(incomingLeadObj.id);
+        $('#mgrIncomingLeadModal').modal('hide');
+        openWorkspace(id);
     });
 
     $(document).on('click', '.btn-claim-row', function () {

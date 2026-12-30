@@ -1166,3 +1166,39 @@ body.pf-session-body {
         width: 100%;
     }
 }
+
+/* Blinking Radar for Manager Claim Next & Incoming Lead Alert */
+@keyframes pfBlinkRadar {
+    0%, 100% {
+        transform: scale(1);
+        opacity: 1;
+        box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+    }
+    50% {
+        transform: scale(1.12);
+        opacity: 0.45;
+        box-shadow: 0 0 0 22px rgba(16, 185, 129, 0);
+    }
+}
+
+@keyframes pfTextBlink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+}
+
+.pf-radar-beacon {
+    width: 78px;
+    height: 78px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #10b981, #4f46e5);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.9rem;
+    animation: pfBlinkRadar 1.15s ease-in-out infinite;
+}
+
+.pf-blink-label {
+    animation: pfTextBlink 1.1s ease-in-out infinite;
+}
