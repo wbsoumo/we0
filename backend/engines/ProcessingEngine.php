@@ -1608,6 +1608,17 @@ class ProcessingEngine
                     $appId,
                     $deepLink
                 );
+                if (!empty($app['assigned_manager_id']) && (int) $app['assigned_manager_id'] !== (int) $admin['id']) {
+                    NotificationEngine::notifyUser(
+                        (int) $app['assigned_manager_id'],
+                        'application_approved',
+                        'Lead Approved by Admin: ' . $app['app_uid'],
+                        $creditBalance ? 'Approved & agent wallet credited.' : 'Approved by Admin.',
+                        'application',
+                        $appId,
+                        '/manager/'
+                    );
+                }
             } else {
                 if ($netCredited > 0 && $reverseCredit) {
                     WalletEngine::reverseCommissionForApplication($pdo, $app, (int) $admin['id'], $cleanNote);
@@ -1635,6 +1646,17 @@ class ProcessingEngine
                     $appId,
                     $decision === 'Documents Required' ? ('pulseflow://application/' . $appId . '/documents') : $deepLink
                 );
+                if (!empty($app['assigned_manager_id']) && (int) $app['assigned_manager_id'] !== (int) $admin['id']) {
+                    NotificationEngine::notifyUser(
+                        (int) $app['assigned_manager_id'],
+                        $evType,
+                        'Admin Updated ' . $app['app_uid'] . ': ' . $decision,
+                        $cleanNote !== '' ? $cleanNote : ('Lead status updated to ' . $decision . '.'),
+                        'application',
+                        $appId,
+                        '/manager/'
+                    );
+                }
             }
 
             $pdo->prepare(

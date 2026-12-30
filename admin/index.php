@@ -81,6 +81,11 @@ if ($basePath === '.' || $basePath === '/') {
         </ul>
         <ul class="navbar-nav ml-auto align-items-center gap-2">
             <li class="nav-item">
+                <button class="btn btn-sm btn-warning font-weight-bold" id="admEnablePushBtn" title="Enable real-time browser notifications">
+                    <i class="fas fa-bell mr-1"></i><span>Enable Alerts</span>
+                </button>
+            </li>
+            <li class="nav-item">
                 <span class="pf-live-pill"><span class="pf-live-dot"></span><span>Live Sync</span></span>
             </li>
             <li class="nav-item">
@@ -1556,7 +1561,10 @@ if ($basePath === '.' || $basePath === '/') {
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/admin-lte@3.2/dist/js/adminlte.min.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" crossorigin="anonymous"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
 <script src="<?= Security::e($basePath) ?>/shared/js/saas-core.js?v=<?= (int) @filemtime(dirname(__DIR__) . '/shared/js/saas-core.js') ?>"></script>
+<script src="<?= Security::e($basePath) ?>/shared/js/web-push.js?v=<?= (int) @filemtime(dirname(__DIR__) . '/shared/js/web-push.js') ?>"></script>
 <script src="<?= Security::e($scriptDir) ?>/assets/admin.js?v=<?= (int) @filemtime(__DIR__ . '/assets/admin.js') ?>"></script>
 </body>
 </html>

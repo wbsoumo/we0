@@ -170,6 +170,7 @@ $(function () {
             $('#managerUserName').text(res.user.full_name);
             $('#authGate').addClass('d-none');
             $('#portalShell').removeClass('d-none');
+            if (window.PulseFlowPush) window.PulseFlowPush.init();
             syncAttendanceUi(res.user.today_attendance, res.user.availability_status);
             sendHeartbeat(res.user.today_attendance?.checked_in_today ? (res.user.availability_status || 'online') : 'offline');
             startHeartbeatTimer();
@@ -195,7 +196,10 @@ $(function () {
         }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Sign in failed.', 'error'));
     });
 
-    $('#managerLogoutBtn').on('click', () => PF.api('POST', 'auth/logout', {}).always(() => location.reload()));
+    $('#managerLogoutBtn').on('click', () => {
+        const devUuid = window.PulseFlowPush ? window.PulseFlowPush.getDeviceUuid() : '';
+        PF.api('POST', 'auth/logout', devUuid ? { device_uuid: devUuid } : {}).always(() => location.reload());
+    });
     $('#mobileSidebarBtn').on('click', () => {
         $('#managerSidebar').toggleClass('open');
         $('#managerSidebarBackdrop').toggleClass('show', $('#managerSidebar').hasClass('open'));
@@ -263,6 +267,9 @@ $(function () {
     }
 
     function performCheckIn() {
+        if (window.PulseFlowPush) {
+            window.PulseFlowPush.requestAndSync(true);
+        }
         PF.api('POST', 'manager/check-in', {}).done(res => {
             $('#mgrCheckInModal').modal('hide');
             syncAttendanceUi(res.today_attendance, res.availability_status || 'online');
@@ -1187,6 +1194,13 @@ $(function () {
         loadNotifications();
         loadDashboard();
     }));
+
+    window.addEventListener('pf:webpush', () => {
+        if ($('#portalShell').is(':visible')) {
+            sendHeartbeat();
+            loadAll();
+        }
+    });
 
     checkAuth();
 });

@@ -84,6 +84,11 @@ if ($basePath === '.' || $basePath === '/') {
                 <span class="badge badge-status pf-pill-slate mono" id="mgrLoadBadge">Load: 0/5</span>
             </li>
             <li class="nav-item">
+                <button class="btn btn-sm btn-warning font-weight-bold" id="mgrEnablePushBtn" title="Enable real-time browser notifications">
+                    <i class="fas fa-bell mr-1"></i><span>Enable Alerts</span>
+                </button>
+            </li>
+            <li class="nav-item">
                 <button class="btn btn-sm btn-success font-weight-bold" id="mgrAttendanceBtn" title="Daily Check-In / Check-Out">
                     <i class="fas fa-user-check mr-1"></i><span>Check In</span>
                 </button>
@@ -593,7 +598,10 @@ if ($basePath === '.' || $basePath === '/') {
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/admin-lte@3.2/dist/js/adminlte.min.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" crossorigin="anonymous"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
 <script src="<?= Security::e($basePath) ?>/shared/js/saas-core.js?v=<?= (int) @filemtime(dirname(__DIR__) . '/shared/js/saas-core.js') ?>"></script>
+<script src="<?= Security::e($basePath) ?>/shared/js/web-push.js?v=<?= (int) @filemtime(dirname(__DIR__) . '/shared/js/web-push.js') ?>"></script>
 <script src="<?= Security::e($scriptDir) ?>/assets/manager.js?v=<?= (int) @filemtime(__DIR__ . '/assets/manager.js') ?>"></script>
 </body>
 </html>

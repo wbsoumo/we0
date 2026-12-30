@@ -623,7 +623,7 @@ class NotificationEngine
     {
         $placeholders = implode(',', array_fill(0, count($userIds), '?'));
         $stmt = $pdo->prepare(
-            "SELECT id AS device_id, user_id, fcm_token
+            "SELECT id AS device_id, user_id, fcm_token, COALESCE(platform, 'android') AS platform
              FROM user_devices
              WHERE user_id IN ({$placeholders}) AND is_active = 1 AND fcm_token != ''"
         );
@@ -638,8 +638,9 @@ class NotificationEngine
                 $seenTokens[$tok] = true;
                 $out[] = [
                     'device_id' => (int) $d['device_id'],
-                    'user_id' => (int) $d['user_id'],
+                    'user_id'   => (int) $d['user_id'],
                     'fcm_token' => $tok,
+                    'platform'  => (string) ($d['platform'] ?? 'android'),
                 ];
             }
         }
@@ -655,8 +656,9 @@ class NotificationEngine
                 $seenTokens[$tok] = true;
                 $out[] = [
                     'device_id' => null,
-                    'user_id' => (int) $u['user_id'],
+                    'user_id'   => (int) $u['user_id'],
                     'fcm_token' => $tok,
+                    'platform'  => 'android',
                 ];
             }
         }
@@ -680,18 +682,27 @@ class NotificationEngine
         if ($tokens === []) {
             return;
         }
-        $dataJson = json_encode(array_filter([
-            'event_type'  => $eventType,
-            'entity_type' => $entityType,
-            'entity_id'   => $entityId !== null ? (string) $entityId : null,
-            'deep_link'   => $deepLink,
-            'icon_url'    => $iconUrl,
-            'image_url'   => $imageUrl,
-        ], static fn($v): bool => $v !== null && $v !== ''), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
         $placeholders = [];
         $values = [];
         foreach ($tokens as $t) {
+            $plat = (string) ($t['platform'] ?? 'android');
+            $webUrl = rtrim((string) env('APP_URL', 'https://we0.site'), '/') . '/manager/';
+            if (is_string($deepLink) && (str_starts_with($deepLink, '/admin') || str_starts_with($deepLink, '/session.php') || str_starts_with($deepLink, '/manager'))) {
+                $webUrl = rtrim((string) env('APP_URL', 'https://we0.site'), '/') . $deepLink;
+            }
+            $rowData = array_filter([
+                'event_type'      => $eventType,
+                'entity_type'     => $entityType,
+                'entity_id'       => $entityId !== null ? (string) $entityId : null,
+                'deep_link'       => $deepLink,
+                'web_url'         => $webUrl,
+                'icon_url'        => $iconUrl,
+                'image_url'       => $imageUrl,
+                'device_platform' => $plat,
+            ], static fn($v): bool => $v !== null && $v !== '');
+            $rowDataJson = json_encode($rowData, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
             $placeholders[] = '(?, ?, ?, ?, ?, ?, ?, ?, "pending", NOW())';
             array_push(
                 $values,
@@ -702,7 +713,7 @@ class NotificationEngine
                 mb_substr($title, 0, 160, 'UTF-8'),
                 mb_substr($body, 0, 500, 'UTF-8'),
                 $deepLink,
-                $dataJson
+                $rowDataJson
             );
             if (count($placeholders) >= 100) {
                 $sql = 'INSERT INTO notification_outbox
@@ -905,8 +916,29 @@ class NotificationEngine
         $bannerImg = trim((string) ($strData['image_url'] ?? ''));
         $iconImg = trim((string) ($strData['icon_url'] ?? ''));
         $pushImg = $bannerImg !== '' ? $bannerImg : ($iconImg !== '' ? $iconImg : null);
+        $devicePlat = strtolower((string) ($strData['device_platform'] ?? 'android'));
 
-        if ($isHighBell) {
+        if ($devicePlat === 'web') {
+            $webUrl = trim((string) ($strData['web_url'] ?? ''));
+            if ($webUrl === '') {
+                $webUrl = rtrim((string) env('APP_URL', 'https://we0.site'), '/') . '/manager/';
+            }
+            $payload = [
+                'message' => [
+                    'token' => $deviceToken,
+                    'data'  => $strData,
+                    'webpush' => [
+                        'headers' => [
+                            'Urgency' => 'high',
+                            'TTL'     => '120',
+                        ],
+                        'fcm_options' => [
+                            'link' => $webUrl,
+                        ],
+                    ],
+                ],
+            ];
+        } elseif ($isHighBell) {
             // Data-only high-priority payload guarantees background/killed BroadcastReceiver wakeup for Uber-style overlay
             $payload = [
                 'message' => [

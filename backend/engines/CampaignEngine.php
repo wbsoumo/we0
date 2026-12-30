@@ -380,6 +380,15 @@ class CampaignEngine
                         $aIns->execute([$campaignId, $agId, $actorId]);
                     }
                 }
+                NotificationEngine::notifyRole(
+                    'backend_manager',
+                    'campaign_published',
+                    'Campaign Published: ' . $title,
+                    'Managers ready • Lead queue open for ' . $title,
+                    'campaign',
+                    $campaignId,
+                    '/manager/'
+                );
             }
 
             Security::auditLog($actorId, $id > 0 ? 'campaign.updated' : 'campaign.created', 'campaign', $campaignId, [
@@ -421,6 +430,15 @@ class CampaignEngine
                         );
                     }
                 }
+                NotificationEngine::notifyRole(
+                    'backend_manager',
+                    'campaign_published',
+                    'Campaign Published: ' . $title,
+                    'Managers ready • Lead queue open for ' . $title,
+                    'campaign',
+                    $campaignId,
+                    '/manager/'
+                );
             }
 
             return self::getCampaign($campaignId) ?? [];
@@ -472,6 +490,15 @@ class CampaignEngine
                     $link
                 );
             }
+            NotificationEngine::notifyRole(
+                'backend_manager',
+                'campaign_published',
+                'Campaign LIVE Now: ' . $c['title'],
+                'Queue open for incoming applications.',
+                'campaign',
+                $campaignId,
+                '/manager/'
+            );
         } elseif (in_array($newStatus, ['paused', 'closed'], true)) {
             NotificationEngine::notifyRole(
                 'field_agent',
@@ -717,6 +744,17 @@ class CampaignEngine
                 $b('can_reject', 1),
                 $b('can_hold', 1),
             ]);
+        }
+        if ($seen !== []) {
+            NotificationEngine::notifyUsers(
+                array_keys($seen),
+                'campaign_assigned',
+                'Campaign Assigned to You',
+                'Admin assigned or updated your campaign processing permissions.',
+                'campaign',
+                $campaignId,
+                '/manager/'
+            );
         }
     }
 }

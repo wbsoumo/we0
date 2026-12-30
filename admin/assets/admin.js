@@ -88,6 +88,7 @@ $(function () {
             $('#adminUserName').text(res.user.full_name);
             $('#authGate').addClass('d-none');
             $('#portalShell').removeClass('d-none');
+            if (window.PulseFlowPush) window.PulseFlowPush.init();
             loadAll();
             startQueuePolling();
         }).fail(() => {
@@ -112,7 +113,8 @@ $(function () {
     });
 
     $('#adminLogoutBtn').on('click', function () {
-        PF.api('POST', 'auth/logout', {}).always(() => location.reload());
+        const devUuid = window.PulseFlowPush ? window.PulseFlowPush.getDeviceUuid() : '';
+        PF.api('POST', 'auth/logout', devUuid ? { device_uuid: devUuid } : {}).always(() => location.reload());
     });
 
     $('#adminNav a[data-tab]').on('click', function (e) {
