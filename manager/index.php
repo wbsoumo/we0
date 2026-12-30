@@ -514,7 +514,7 @@ if ($basePath === '.' || $basePath === '/') {
                 <div class="d-flex align-items-center" style="gap:0.6rem;">
                     <i class="fas fa-bell fa-lg"></i>
                     <div>
-                        <h6 class="modal-title font-weight-bold mb-0">New Incoming Lead Assigned!</h6>
+                        <h6 class="modal-title font-weight-bold mb-0" id="incLeadModalTitle">New Incoming Lead Assigned!</h6>
                         <small class="text-white-50">Connected to you while Online &amp; Free</small>
                     </div>
                 </div>
@@ -522,7 +522,10 @@ if ($basePath === '.' || $basePath === '/') {
             </div>
             <div class="modal-body">
                 <div class="d-flex justify-content-between align-items-center mb-2">
-                    <span class="badge badge-primary mono px-2 py-1" id="incLeadUid">APP</span>
+                    <div>
+                        <span class="badge badge-primary mono px-2 py-1" id="incLeadUid">APP</span>
+                        <span class="badge badge-warning ml-1 d-none" id="incLeadReverifyBadge"><i class="fas fa-redo mr-1"></i>RE-VERIFY</span>
+                    </div>
                     <span class="badge badge-success font-weight-bold" id="incLeadComm">INR 0.00</span>
                 </div>
                 <h5 class="font-weight-bold mb-1" id="incLeadCamp">-</h5>
@@ -530,6 +533,7 @@ if ($basePath === '.' || $basePath === '/') {
                     <div class="font-weight-bold" id="incLeadCustomer">-</div>
                     <div class="text-muted mono" id="incLeadMobile">-</div>
                 </div>
+                <div class="alert alert-warning py-1 px-2 small mb-2 d-none" id="incLeadReverifyNote"></div>
                 <div class="small text-muted" id="incLeadAgent">Field Agent: -</div>
             </div>
             <div class="modal-footer py-2">

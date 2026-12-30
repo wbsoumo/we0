@@ -1690,6 +1690,64 @@ if ($basePath === '.' || $basePath === '/') {
     </div>
 </div>
 
+<!-- Re-Verify Assignment & Instruction Modal -->
+<div class="modal fade" id="adminReverifyModal" tabindex="-1" role="dialog">
+    <div class="modal-dialog modal-dialog-centered" role="document">
+        <form id="adminReverifyForm" class="modal-content">
+            <div class="modal-header py-2" style="background:linear-gradient(135deg,#d97706,#ea580c);color:#ffffff;">
+                <h5 class="modal-title font-weight-bold mb-0"><i class="fas fa-redo mr-2"></i>Re-Verify Application</h5>
+                <button type="button" class="close text-white" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="revAppId" value="0">
+                <div class="pf-inset-card p-2 mb-3 small">
+                    <div class="font-weight-bold text-dark" id="revLeadMeta">-</div>
+                    <div class="text-muted" id="revCurMgrMeta">Current Manager: -</div>
+                </div>
+
+                <label class="small font-weight-bold text-secondary mb-2">Assign Re-Verify To</label>
+                <div class="vstack gap-2 mb-3">
+                    <label class="pf-inset-card p-2 d-flex align-items-center gap-2 mb-0" style="cursor:pointer;">
+                        <input type="radio" name="revAssignMode" value="same" id="revModeSame" checked>
+                        <div>
+                            <div class="small font-weight-bold text-dark">Same Manager</div>
+                            <div class="text-muted" style="font-size:0.74rem;" id="revModeSameHint">Keep assigned to the current manager so they can reopen &amp; re-verify.</div>
+                        </div>
+                    </label>
+                    <label class="pf-inset-card p-2 d-flex align-items-start gap-2 mb-0" style="cursor:pointer;">
+                        <input type="radio" name="revAssignMode" value="specific" id="revModeSpecific" class="mt-1">
+                        <div class="flex-fill min-width-0">
+                            <div class="small font-weight-bold text-dark">Search &amp; Assign Particular Manager</div>
+                            <div class="text-muted mb-2" style="font-size:0.74rem;">Reassign directly to a specific eligible manager for this campaign.</div>
+                            <div class="pf-s2-wrap d-none" id="revSpecificMgrWrap">
+                                <select class="form-control form-control-sm" id="revManagerSelect"></select>
+                            </div>
+                        </div>
+                    </label>
+                    <label class="pf-inset-card p-2 d-flex align-items-center gap-2 mb-0" style="cursor:pointer;">
+                        <input type="radio" name="revAssignMode" value="queue" id="revModeQueue">
+                        <div>
+                            <div class="small font-weight-bold text-dark">Release to Re-Verify Queue (Any Free Manager)</div>
+                            <div class="text-muted" style="font-size:0.74rem;">Auto-assigns immediately when an eligible manager is free, or lets them claim from Live Queue.</div>
+                        </div>
+                    </label>
+                </div>
+
+                <div class="form-group mb-0">
+                    <label class="small font-weight-bold text-secondary mb-1" for="revNoteInput">Re-Verify Instruction / Reason (shown to Manager)</label>
+                    <textarea class="form-control form-control-sm" id="revNoteInput" rows="2" maxlength="500" placeholder="Reason or instruction for manager to re-verify..."></textarea>
+                </div>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-sm btn-warning font-weight-bold" id="revSubmitBtn">
+                    <i class="fas fa-check-circle mr-1"></i><span>Enable Re-Verify</span>
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script src="https://code.jquery.com/jquery-3.7.1.min.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js" crossorigin="anonymous"></script>

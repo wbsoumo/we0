@@ -97,12 +97,18 @@ $(function () {
         if (!lead || !lead.id) return;
         incomingLeadObj = lead;
         acknowledgedLeadIds.add(Number(lead.id));
+        const isReverify = lead.status === 'Re-Verify' || lead.dispute_status === 'reverify';
+        $('#incLeadModalTitle').text(isReverify ? 'Re-Verify Lead Assigned!' : 'New Incoming Lead Assigned!');
         $('#incLeadUid').text(lead.app_uid || ('#' + lead.id));
+        $('#incLeadReverifyBadge').toggleClass('d-none', !isReverify);
         $('#incLeadComm').text(PF.money(lead.commission_snapshot || 0));
         $('#incLeadCamp').text(lead.campaign_title || 'Campaign Lead');
         $('#incLeadCustomer').text(lead.customer_name || '-');
         $('#incLeadMobile').text(lead.customer_mobile || '-');
+        $('#incLeadReverifyNote').toggleClass('d-none', !isReverify || !lead.dispute_reason)
+            .text(lead.dispute_reason ? ('Re-Verify Note: ' + lead.dispute_reason) : '');
         $('#incLeadAgent').text('Field Agent: ' + (lead.agent_name || '-'));
+        $('#btnIncomingStartApp').find('span').text(isReverify ? 'Re-Verify & Start' : 'Start Application');
         playLeadAlertChime();
         $('#mgrIncomingLeadModal').modal('show');
     }
@@ -590,24 +596,28 @@ $(function () {
             lastQueueRowsSig = rowSig;
             $('#mgrQueueBody').html(list.map(q => {
                 const isMine = currentUser && Number(q.assigned_manager_id) === Number(currentUser.id);
-                const canClaim = q.status === 'Queued';
+                const isReverify = q.status === 'Re-Verify' || q.dispute_status === 'reverify';
+                const canClaim = (q.status === 'Queued' || q.status === 'Re-Verify') && !q.assigned_manager_id;
                 let btn = '';
                 if (canClaim) {
-                    btn = `<button class="btn btn-sm btn-outline-secondary btn-mgr-inspect" data-id="${q.id}">Inspect</button><button class="btn btn-sm btn-gradient-primary btn-claim-row" data-id="${q.id}" data-ver="${q.lock_version || 1}">Claim</button>`;
+                    btn = `<button class="btn btn-sm btn-outline-secondary btn-mgr-inspect" data-id="${q.id}">Inspect</button><button class="btn btn-sm btn-gradient-primary btn-claim-row" data-id="${q.id}" data-ver="${q.lock_version || 1}">${isReverify ? 'Claim Re-Verify' : 'Claim'}</button>`;
                 } else if (isMine || (currentUser && currentUser.role === 'super_admin')) {
-                    btn = `<button class="btn btn-sm btn-outline-secondary btn-mgr-inspect" data-id="${q.id}">Inspect</button><button class="btn btn-sm btn-outline-primary btn-open-proc" data-id="${q.id}">Process</button>`;
+                    const startBtn = isReverify
+                        ? `<button class="btn btn-sm btn-gradient-emerald btn-mgr-row-start" data-id="${q.id}" data-label="${PF.esc(q.app_uid + ' • ' + q.campaign_title)}"><i class="fas fa-play-circle mr-1"></i><span>Re-Verify &amp; Start</span></button>`
+                        : '';
+                    btn = `${startBtn}<button class="btn btn-sm btn-outline-secondary btn-mgr-inspect" data-id="${q.id}">Inspect</button><button class="btn btn-sm btn-outline-primary btn-open-proc" data-id="${q.id}">${isReverify ? 'Open' : 'Process'}</button>`;
                 } else {
                     btn = `<span class="badge badge-light border">Locked</span>`;
                 }
                 return `
                     <tr data-app-id="${q.id}">
-                        <td class="font-weight-bold">${q.queue_position ? ('#' + q.queue_position) : '<span class="badge badge-status pf-pill-indigo">Active</span>'}</td>
+                        <td class="font-weight-bold">${q.queue_position ? ('#' + q.queue_position) : (isReverify ? '<span class="badge badge-warning">Re-Verify</span>' : '<span class="badge badge-status pf-pill-indigo">Active</span>')}</td>
                         <td><span class="badge badge-light border">P${q.priority || 1}</span></td>
                         <td class="mono font-weight-bold">${PF.esc(q.app_uid)}</td>
-                        <td>${PF.esc(q.campaign_title)}</td>
+                        <td><div>${PF.esc(q.campaign_title)}</div>${isReverify && q.dispute_reason ? `<div class="text-warning small">${PF.esc(q.dispute_reason)}</div>` : ''}</td>
                         <td><div>${PF.esc(q.customer_name)}</div><div class="text-muted">${PF.esc(q.customer_mobile)}</div></td>
                         <td>${PF.esc(q.agent_name)}</td>
-                        <td>${PF.esc(q.manager_name || '-')}</td>
+                        <td>${PF.esc(q.manager_name || (canClaim ? 'Open to Claim' : '-'))}</td>
                         <td class="pf-lock-ttl">${q.lock_remaining_sec > 0 ? q.lock_remaining_sec + 's' : '-'}</td>
                         <td>${PF.statusBadge(q.status)}</td>
                         <td class="text-right"><div class="pf-actions">${btn}</div></td>
@@ -766,9 +776,10 @@ $(function () {
                 ? '<i class="fas fa-exclamation-triangle mr-2"></i>Dispute Already Raised'
                 : '<i class="fas fa-exclamation-triangle mr-2"></i>Raise Dispute');
 
-        $('#wsDisputeStatusCard').toggleClass('d-none', a.dispute_status !== 'open' && a.dispute_status !== 'reverify');
-        if (a.dispute_status === 'open' || a.dispute_status === 'reverify') {
-            $('#wsDisputeStatusText').text(a.dispute_reason || 'Dispute submitted to Admin.');
+        $('#wsDisputeStatusCard').toggleClass('d-none', a.dispute_status !== 'open' && a.dispute_status !== 'reverify' && a.status !== 'Re-Verify');
+        if (a.dispute_status === 'open' || a.dispute_status === 'reverify' || a.status === 'Re-Verify') {
+            const prefix = (a.status === 'Re-Verify' || a.dispute_status === 'reverify') ? 'Re-Verify Required — Click "Re-Verify & Start Application" to reopen session. ' : '';
+            $('#wsDisputeStatusText').text(prefix + (a.dispute_reason || 'Admin reopened this application for re-verification.'));
         }
 
         const nonFileFields = (a.fields || []).filter(f => f.field_type !== 'file');

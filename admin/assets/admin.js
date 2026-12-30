@@ -53,6 +53,7 @@ $(function () {
     const reportFiltersModal = makeModal('#reportFiltersModal');
     const reportColumnsModal = makeModal('#reportColumnsModal');
     const reportAgentDetailModal = makeModal('#reportAgentDetailModal');
+    const adminReverifyModal = makeModal('#adminReverifyModal');
     let currentReportType = 'agents';
     let currentSubReportKey = 'agent_campaigns';
     let colPickerTarget = 'main';
@@ -1129,27 +1130,102 @@ $(function () {
 
     function triggerReverifyFlow(targetId) {
         if (!targetId) return;
-        PF.confirmDialog({
-            title: 'Open Re-Verify on Application?',
-            message: 'This will set the lead status to Re-Verify and reopen Start Application for the manager on this campaign.',
-            tone: 'primary',
-            showInput: true,
-            requireInput: false,
-            inputLabel: 'Re-Verify Instruction (optional)',
-            placeholder: 'Reason or instruction for manager...',
-            confirmText: 'Enable Re-Verify'
-        }).done(note => {
-            PF.api('POST', `applications/${targetId}/reverify`, { note: note || '' }).done(res => {
-                PF.toast('Application set to Re-Verify. Start Application is now active again.', 'success', 'Re-Verify Enabled');
-                if (activeAppId === Number(targetId) && res.application) {
-                    lastAdminAppDetail = res.application;
-                    renderAdminAppWorkspace(res.application);
+        const rowApp = (lastAdminAppDetail && Number(lastAdminAppDetail.id) === Number(targetId))
+            ? lastAdminAppDetail
+            : ((cachedAppsPage || []).find(x => Number(x.id) === Number(targetId)) || null);
+
+        const openModalWithApp = (a) => {
+            $('#revAppId').val(a.id);
+            $('#revLeadMeta').text(`${a.app_uid} • ${a.campaign_title} • ${a.customer_name} (${a.customer_mobile})`);
+            const hasCurMgr = Boolean(a.assigned_manager_id);
+            $('#revCurMgrMeta').text(hasCurMgr ? `Current Manager: ${a.manager_name || ('Manager #' + a.assigned_manager_id)}` : 'Current Manager: Unassigned');
+            $('#revModeSame').prop('disabled', !hasCurMgr);
+            $('#revModeSameHint').text(hasCurMgr
+                ? `Keep assigned to ${a.manager_name || ('Manager #' + a.assigned_manager_id)} so they can reopen & re-verify.`
+                : 'No manager currently assigned — choose Specific Manager or Re-Verify Queue.');
+            $(`input[name="revAssignMode"][value="${hasCurMgr ? 'same' : 'queue'}"]`).prop('checked', true);
+            $('#revSpecificMgrWrap').addClass('d-none');
+            $('#revNoteInput').val(a.dispute_reason || '');
+
+            // Populate eligible managers for this campaign
+            const fillRevManagers = (mgrList) => {
+                const $sel = $('#revManagerSelect').empty();
+                (mgrList || []).forEach(m => {
+                    const id = m.manager_id ?? m.id;
+                    const name = m.full_name || ('Manager #' + id);
+                    $sel.append(`<option value="${id}">${PF.esc(name)}${m.mobile ? ' (' + PF.esc(m.mobile) + ')' : ''}</option>`);
+                });
+                if ($sel.hasClass('select2-hidden-accessible')) {
+                    try { $sel.select2('destroy'); } catch (_) {}
                 }
-                loadDashboard(true);
-                loadApplications();
-            }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Unable to enable Re-Verify.', 'error'));
-        });
+                if (typeof $sel.select2 === 'function') {
+                    $sel.select2({
+                        theme: 'bootstrap4',
+                        width: '100%',
+                        dropdownParent: $('#adminReverifyModal'),
+                        placeholder: 'Search manager...'
+                    });
+                }
+                if (a.assigned_manager_id && $sel.find(`option[value="${a.assigned_manager_id}"]`).length) {
+                    $sel.val(String(a.assigned_manager_id)).trigger('change');
+                }
+            };
+
+            PF.api('GET', `campaigns/${a.campaign_id}`).done(cRes => {
+                const c = cRes.campaign || {};
+                const restricted = Boolean(c.settings && c.settings.restrict_managers);
+                const explicit = (c.assigned_managers || []).filter(m => m.can_view_leads !== false);
+                fillRevManagers((explicit.length || restricted) ? explicit : cachedManagers);
+            }).fail(() => fillRevManagers(cachedManagers));
+
+            adminReverifyModal.show();
+        };
+
+        if (rowApp) {
+            openModalWithApp(rowApp);
+        } else {
+            PF.api('GET', `applications/${targetId}`).done(res => {
+                if (res.application) openModalWithApp(res.application);
+            });
+        }
     }
+
+    $(document).on('change', 'input[name="revAssignMode"]', function () {
+        $('#revSpecificMgrWrap').toggleClass('d-none', $(this).val() !== 'specific');
+    });
+
+    $('#adminReverifyForm').on('submit', function (e) {
+        e.preventDefault();
+        const targetId = Number($('#revAppId').val() || 0);
+        if (!targetId) return;
+        const mode = $('input[name="revAssignMode"]:checked').val() || 'same';
+        const targetMgrId = mode === 'specific' ? Number($('#revManagerSelect').val() || 0) : 0;
+        const note = $('#revNoteInput').val().trim();
+        if (mode === 'specific' && !targetMgrId) {
+            PF.toast('Please select a manager for Re-Verify.', 'warning');
+            return;
+        }
+        $('#revSubmitBtn').prop('disabled', true);
+        PF.api('POST', `applications/${targetId}/reverify`, {
+            note,
+            assign_mode: mode,
+            target_manager_id: targetMgrId || null
+        }).done(res => {
+            adminReverifyModal.hide();
+            PF.toast('Application set to Re-Verify. Manager can open & process it again.', 'success', 'Re-Verify Enabled');
+            if (activeAppId === targetId && res.application) {
+                lastAdminAppDetail = res.application;
+                renderAdminAppWorkspace(res.application);
+            }
+            loadDashboard(true);
+            loadApplications();
+            loadQueue();
+        }).fail(xhr => {
+            PF.toast(xhr.responseJSON?.message || 'Unable to enable Re-Verify.', 'error');
+        }).always(() => {
+            $('#revSubmitBtn').prop('disabled', false);
+        });
+    });
 
     $('#admWsReverifyBtn, #admWsDisputeReverifyBtn').on('click', () => triggerReverifyFlow(activeAppId));
     $(document).on('click', '.btn-app-reverify', function () {

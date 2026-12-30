@@ -143,7 +143,7 @@ class ReportEngine
         $mStmt = $pdo->prepare(
             'SELECT
                 COUNT(*) AS total_handled,
-                SUM(CASE WHEN status IN ("Assigned","Processing","OTP Required","Documents Required","Verification Pending","Verification Successful","Verification Failed") THEN 1 ELSE 0 END) AS active_assigned,
+                SUM(CASE WHEN status IN ("Assigned","Processing","OTP Required","Documents Required","Verification Pending","Verification Successful","Verification Failed","Re-Verify") THEN 1 ELSE 0 END) AS active_assigned,
                 SUM(CASE WHEN status IN ("Processing Completed","Pending Admin Review","Completed","In Review","Approved") THEN 1 ELSE 0 END) AS completed_total,
                 SUM(CASE WHEN status = "Approved" THEN 1 ELSE 0 END) AS approved_count,
                 SUM(CASE WHEN status = "Rejected" THEN 1 ELSE 0 END) AS rejected_count,
@@ -283,7 +283,7 @@ class ReportEngine
         $pendingQueueStmt = $pdo->prepare(
             'SELECT COUNT(*) FROM applications a
              INNER JOIN campaigns c ON c.id = a.campaign_id
-             WHERE a.status = "Queued"
+             WHERE (a.status = "Queued" OR (a.status = "Re-Verify" AND a.assigned_manager_id IS NULL))
                AND (
                    (COALESCE(c.settings_json, "") NOT LIKE \'%"restrict_managers":true%\' AND NOT EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id))
                    OR EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id AND cm.manager_id = ? AND cm.can_view_leads = 1)

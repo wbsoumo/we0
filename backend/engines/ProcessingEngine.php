@@ -2498,15 +2498,21 @@ class ProcessingEngine
         return self::getApplicationDetail($appId, $actor);
     }
 
-    public static function adminReverify(int $appId, array $admin, string $note = ''): array
-    {
+    public static function adminReverify(
+        int $appId,
+        array $admin,
+        string $note = '',
+        string $assignMode = 'same',
+        ?int $targetManagerId = null
+    ): array {
         if (($admin['role_slug'] ?? '') !== 'super_admin') {
             Response::error('Only Super Admin can mark an application for Re-Verify.', 403);
         }
         $cleanNote = Validator::cleanString($note, 500);
+        $mode = in_array($assignMode, ['same', 'specific', 'queue'], true) ? $assignMode : 'same';
         $uid = (int) $admin['id'];
 
-        Database::transaction(function (PDO $pdo) use ($appId, $uid, $cleanNote): void {
+        $campaignId = Database::transaction(function (PDO $pdo) use ($appId, $uid, $cleanNote, $mode, $targetManagerId): int {
             $stmt = $pdo->prepare('SELECT * FROM applications WHERE id = ? LIMIT 1 FOR UPDATE');
             $stmt->execute([$appId]);
             $app = $stmt->fetch();
@@ -2514,6 +2520,7 @@ class ProcessingEngine
                 Response::error('Application not found.', 404);
             }
             $fromStatus = (string) $app['status'];
+            $cid = (int) $app['campaign_id'];
 
             $reversedAmt = WalletEngine::reverseCommissionForApplication(
                 $pdo,
@@ -2522,10 +2529,47 @@ class ProcessingEngine
                 $cleanNote !== '' ? $cleanNote : 'Commission reversed during Re-Verify'
             );
 
+            $nextMgrId = $app['assigned_manager_id'] !== null ? (int) $app['assigned_manager_id'] : null;
+            $targetMgrName = null;
+
+            if ($mode === 'specific') {
+                $tid = (int) ($targetManagerId ?? 0);
+                if ($tid <= 0) {
+                    Response::error('Select a manager to assign Re-Verify.', 422);
+                }
+                $mStmt = $pdo->prepare(
+                    'SELECT u.id, u.full_name, u.status, r.slug AS role_slug
+                     FROM users u INNER JOIN roles r ON r.id = u.role_id
+                     WHERE u.id = ? LIMIT 1'
+                );
+                $mStmt->execute([$tid]);
+                $mRow = $mStmt->fetch();
+                if (!$mRow || $mRow['status'] !== 'active' || $mRow['role_slug'] !== 'backend_manager') {
+                    Response::error('Selected manager is not an active Backend Manager.', 422);
+                }
+                $eligible = CampaignEngine::getEligibleManagerIdsForCampaign($pdo, $cid, 'can_view_leads');
+                if (!in_array($tid, $eligible, true)) {
+                    Response::error('Selected manager does not have permission on this campaign.', 403);
+                }
+                $nextMgrId = $tid;
+                $targetMgrName = (string) $mRow['full_name'];
+            } elseif ($mode === 'queue') {
+                $nextMgrId = null;
+            } elseif ($nextMgrId !== null) {
+                $mStmt = $pdo->prepare('SELECT full_name FROM users WHERE id = ? LIMIT 1');
+                $mStmt->execute([$nextMgrId]);
+                $targetMgrName = (string) ($mStmt->fetchColumn() ?: 'Manager');
+            }
+
+            $disputeReason = $cleanNote !== '' ? $cleanNote : (string) ($app['dispute_reason'] ?? '');
+
             $pdo->prepare(
                 'UPDATE applications
                  SET status = "Re-Verify",
                      dispute_status = "reverify",
+                     dispute_reason = ?,
+                     assigned_manager_id = ?,
+                     assigned_at = CASE WHEN ? IS NULL THEN NULL ELSE COALESCE(assigned_at, NOW()) END,
                      session_action = NULL,
                      session_action_by = NULL,
                      session_action_at = NULL,
@@ -2535,11 +2579,13 @@ class ProcessingEngine
                      lock_expires_at = NULL,
                      lock_version = lock_version + 1
                  WHERE id = ?'
-            )->execute([$appId]);
+            )->execute([$disputeReason !== '' ? $disputeReason : null, $nextMgrId, $nextMgrId, $appId]);
 
-            $histNote = $cleanNote !== ''
-                ? ('Admin opened Re-Verify: ' . $cleanNote)
-                : 'Admin marked application for Re-Verify (Start Application reopened)';
+            $assignDesc = $nextMgrId !== null
+                ? ('Assigned to ' . ($targetMgrName ?: ('Manager #' . $nextMgrId)))
+                : 'Sent to Re-Verify queue for next free manager';
+            $histNote = ($cleanNote !== '' ? ('Admin opened Re-Verify: ' . $cleanNote) : 'Admin marked application for Re-Verify')
+                . ' • ' . $assignDesc;
             if ($reversedAmt > 0) {
                 $histNote .= ' • Commission (' . number_format($reversedAmt, 2) . ') reversed pending re-approval';
             }
@@ -2552,15 +2598,26 @@ class ProcessingEngine
                 $pdo,
                 $appId,
                 $uid,
-                'Admin marked application for Re-Verify. Manager can Start Application again.'
+                'Admin marked application for Re-Verify (' . $assignDesc . ').' . ($cleanNote !== '' ? (' Instruction: ' . $cleanNote) : '')
             );
 
-            if (!empty($app['assigned_manager_id'])) {
+            if ($nextMgrId !== null) {
                 NotificationEngine::notifyUser(
-                    (int) $app['assigned_manager_id'],
+                    $nextMgrId,
                     'application_reverify',
                     'Re-Verify Opened: ' . $app['app_uid'],
-                    'Admin enabled Re-Verify. Open lead to Start Application again.',
+                    ($cleanNote !== '' ? $cleanNote : 'Admin enabled Re-Verify. Open lead and click Re-Verify & Start.'),
+                    'application',
+                    $appId,
+                    '/manager/'
+                );
+            } else {
+                CampaignEngine::notifyEligibleManagers(
+                    $pdo,
+                    $cid,
+                    'application_reverify',
+                    'Re-Verify Ready to Claim: ' . $app['app_uid'],
+                    ($cleanNote !== '' ? $cleanNote : 'Admin reopened lead for Re-Verify. Claim from Live Queue.'),
                     'application',
                     $appId,
                     '/manager/'
@@ -2576,8 +2633,17 @@ class ProcessingEngine
                 'pulseflow://application/' . $appId
             );
 
-            Security::auditLog($uid, 'application.reverify_opened', 'application', $appId, ['note' => $cleanNote]);
+            Security::auditLog($uid, 'application.reverify_opened', 'application', $appId, [
+                'note'        => $cleanNote,
+                'assign_mode' => $mode,
+                'manager_id'  => $nextMgrId,
+            ]);
+            return $cid;
         });
+
+        if ($mode === 'queue') {
+            QueueEngine::autoAssignQueuedApplications($campaignId);
+        }
 
         return self::getApplicationDetail($appId, $admin);
     }

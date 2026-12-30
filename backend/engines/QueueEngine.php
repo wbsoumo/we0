@@ -589,7 +589,7 @@ class QueueEngine
             return Database::transaction(function (PDO $pdo) use ($onlyCampaignId, $defaultMaxActive, $hbTtl): int {
                 self::releaseExpiredLocks($pdo);
 
-            $where = ' WHERE a.status = "Queued" AND a.assigned_manager_id IS NULL';
+            $where = ' WHERE a.status IN ("Queued", "Re-Verify") AND a.assigned_manager_id IS NULL';
             $params = [];
             if ($onlyCampaignId !== null && $onlyCampaignId > 0) {
                 $where .= ' AND a.campaign_id = ?';
@@ -597,11 +597,11 @@ class QueueEngine
             }
 
             $qStmt = $pdo->prepare(
-                'SELECT a.id, a.app_uid, a.campaign_id, a.agent_id, a.customer_name, a.lock_version,
+                'SELECT a.id, a.app_uid, a.campaign_id, a.agent_id, a.customer_name, a.status, a.lock_version,
                         c.title AS campaign_title, c.lock_ttl_seconds
                  FROM applications a
                  INNER JOIN campaigns c ON c.id = a.campaign_id'
-                . $where . ' ORDER BY a.priority DESC, a.queue_number ASC, a.id ASC LIMIT 50 FOR UPDATE'
+                . $where . ' ORDER BY (a.status = "Re-Verify") DESC, a.priority DESC, a.queue_number ASC, a.id ASC LIMIT 50 FOR UPDATE'
             );
             $qStmt->execute($params);
             $queued = $qStmt->fetchAll();
@@ -640,15 +640,15 @@ class QueueEngine
 
             $updApp = $pdo->prepare(
                 'UPDATE applications
-                 SET status = "Assigned", assigned_manager_id = ?, assigned_at = NOW(),
+                 SET status = ?, assigned_manager_id = ?, assigned_at = NOW(),
                      lock_expires_at = DATE_ADD(NOW(), INTERVAL ? SECOND),
                      lock_version = lock_version + 1
-                 WHERE id = ? AND status = "Queued" AND assigned_manager_id IS NULL AND lock_version = ?'
+                 WHERE id = ? AND status IN ("Queued", "Re-Verify") AND assigned_manager_id IS NULL AND lock_version = ?'
             );
             $updMgr = $pdo->prepare('UPDATE users SET last_assigned_at = NOW() WHERE id = ?');
             $hist = $pdo->prepare(
                 'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
-                 VALUES (?, "Queued", "Assigned", ?, ?)'
+                 VALUES (?, ?, ?, ?, ?)'
             );
 
             $assignedCount = 0;
@@ -665,27 +665,35 @@ class QueueEngine
                 $appId = (int) $app['id'];
                 $ttl = max(60, (int) ($app['lock_ttl_seconds'] ?? 300));
                 $curVer = (int) ($app['lock_version'] ?? 1);
+                $origStatus = (string) ($app['status'] ?? 'Queued');
+                $nextStatus = $origStatus === 'Re-Verify' ? 'Re-Verify' : 'Assigned';
 
-                $updApp->execute([$mgrId, $ttl, $appId, $curVer]);
+                $updApp->execute([$nextStatus, $mgrId, $ttl, $appId, $curVer]);
                 if ($updApp->rowCount() === 0) {
                     continue;
                 }
 
                 $updMgr->execute([$mgrId]);
-                $hist->execute([$appId, $mgrId, 'Auto-assigned (least-loaded) to manager ' . $mgr['full_name']]);
+                $hist->execute([
+                    $appId,
+                    $origStatus,
+                    $nextStatus,
+                    $mgrId,
+                    ($origStatus === 'Re-Verify' ? 'Re-Verify auto-assigned to manager ' : 'Auto-assigned (least-loaded) to manager ') . $mgr['full_name'],
+                ]);
 
                 ProcessingEngine::addSystemChatNote(
                     $pdo,
                     $appId,
                     $mgrId,
-                    'Connected to Manager ' . $mgr['full_name'] . ' for ' . $app['campaign_title'] . '.',
+                    'Connected to Manager ' . $mgr['full_name'] . ' for ' . $app['campaign_title'] . ($origStatus === 'Re-Verify' ? ' (Re-Verify).' : '.'),
                     'system'
                 );
 
                 NotificationEngine::notifyUser(
                     (int) $app['agent_id'],
                     'application_assigned',
-                    'Manager Connected: ' . $app['app_uid'],
+                    ($origStatus === 'Re-Verify' ? 'Re-Verify Manager Connected: ' : 'Manager Connected: ') . $app['app_uid'],
                     $mgr['full_name'] . ' is ready to process ' . $app['customer_name'] . '. Opening chat.',
                     'application',
                     $appId,
@@ -694,8 +702,8 @@ class QueueEngine
 
                 NotificationEngine::notifyUser(
                     $mgrId,
-                    'application_assigned',
-                    'New Lead Assigned: ' . $app['app_uid'],
+                    $origStatus === 'Re-Verify' ? 'application_reverify' : 'application_assigned',
+                    ($origStatus === 'Re-Verify' ? 'Re-Verify Lead Assigned: ' : 'New Lead Assigned: ') . $app['app_uid'],
                     $app['campaign_title'] . ' • ' . $app['customer_name'],
                     'application',
                     $appId,
@@ -749,7 +757,7 @@ class QueueEngine
                 }
             }
 
-            $where = ' WHERE a.status = "Queued" AND a.assigned_manager_id IS NULL';
+            $where = ' WHERE a.status IN ("Queued", "Re-Verify") AND a.assigned_manager_id IS NULL';
             $params = [];
 
             if ($appId !== null && $appId > 0) {
@@ -770,10 +778,10 @@ class QueueEngine
                 $params[] = $managerId;
             }
 
-            $sql = 'SELECT a.id, a.campaign_id, a.agent_id, a.app_uid, a.lock_version, c.lock_ttl_seconds
+            $sql = 'SELECT a.id, a.campaign_id, a.agent_id, a.app_uid, a.status, a.lock_version, c.lock_ttl_seconds
                     FROM applications a
                     INNER JOIN campaigns c ON c.id = a.campaign_id'
-                . $where . ' ORDER BY a.priority DESC, a.queue_number ASC, a.id ASC LIMIT 1 FOR UPDATE';
+                . $where . ' ORDER BY (a.status = "Re-Verify") DESC, a.priority DESC, a.queue_number ASC, a.id ASC LIMIT 1 FOR UPDATE';
 
             $stmt = $pdo->prepare($sql);
             $stmt->execute($params);
@@ -789,15 +797,17 @@ class QueueEngine
                 Response::error('Queue state changed before claim. Please refresh.', 409);
             }
             $ttl = max(60, (int) $target['lock_ttl_seconds']);
+            $origStatus = (string) ($target['status'] ?? 'Queued');
+            $nextStatus = $origStatus === 'Re-Verify' ? 'Re-Verify' : 'Assigned';
 
             $upd = $pdo->prepare(
                 'UPDATE applications
-                 SET status = "Assigned", assigned_manager_id = ?, assigned_at = NOW(),
+                 SET status = ?, assigned_manager_id = ?, assigned_at = NOW(),
                      lock_expires_at = DATE_ADD(NOW(), INTERVAL ? SECOND),
                      lock_version = lock_version + 1
-                 WHERE id = ? AND status = "Queued" AND assigned_manager_id IS NULL AND lock_version = ?'
+                 WHERE id = ? AND status IN ("Queued", "Re-Verify") AND assigned_manager_id IS NULL AND lock_version = ?'
             );
-            $upd->execute([$managerId, $ttl, $targetId, $curVer]);
+            $upd->execute([$nextStatus, $managerId, $ttl, $targetId, $curVer]);
 
             if ($upd->rowCount() === 0) {
                 Response::error('Application was claimed simultaneously by another manager.', 409);
@@ -809,8 +819,14 @@ class QueueEngine
 
             $pdo->prepare(
                 'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
-                 VALUES (?, "Queued", "Assigned", ?, ?)'
-            )->execute([$targetId, $managerId, 'Claimed by manager ' . $manager['full_name']]);
+                 VALUES (?, ?, ?, ?, ?)'
+            )->execute([
+                $targetId,
+                $origStatus,
+                $nextStatus,
+                $managerId,
+                ($origStatus === 'Re-Verify' ? 'Re-Verify claimed by manager ' : 'Claimed by manager ') . $manager['full_name'],
+            ]);
 
             NotificationEngine::notifyUser(
                 (int) $target['agent_id'],
@@ -904,7 +920,7 @@ class QueueEngine
         $pdo = Database::pdo();
         self::runThrottledMaintenance($pdo);
 
-        $where = ' WHERE a.status IN ("Queued", "Assigned", "Processing", "OTP Required", "Documents Required", "Verification Pending", "Verification Successful", "Verification Failed")';
+        $where = ' WHERE a.status IN ("Queued", "Assigned", "Processing", "OTP Required", "Documents Required", "Verification Pending", "Verification Successful", "Verification Failed", "Re-Verify")';
         $params = [];
 
         if ($campaignId !== null && $campaignId > 0) {
@@ -923,7 +939,7 @@ class QueueEngine
         }
 
         $sql = 'SELECT a.id, a.app_uid, a.campaign_id, a.agent_id, a.assigned_manager_id,
-                       a.customer_name, a.customer_mobile, a.status, a.queue_number, a.priority,
+                       a.customer_name, a.customer_mobile, a.status, a.dispute_status, a.dispute_reason, a.queue_number, a.priority,
                        a.lock_version, a.assigned_at, a.lock_expires_at, a.verification_status, a.submitted_at,
                        TIMESTAMPDIFF(SECOND, NOW(), a.lock_expires_at) AS lock_remaining_sec,
                        c.title AS campaign_title,
@@ -942,7 +958,7 @@ class QueueEngine
                 INNER JOIN campaigns c ON c.id = a.campaign_id
                 INNER JOIN users ag ON ag.id = a.agent_id
                 LEFT JOIN users mg ON mg.id = a.assigned_manager_id'
-            . $where . ' ORDER BY FIELD(a.status, "Assigned","Processing","OTP Required","Documents Required","Verification Pending","Verification Successful","Verification Failed","Queued"), a.priority DESC, a.queue_number ASC, a.id ASC';
+            . $where . ' ORDER BY FIELD(a.status, "Re-Verify","Assigned","Processing","OTP Required","Documents Required","Verification Pending","Verification Successful","Verification Failed","Queued"), a.priority DESC, a.queue_number ASC, a.id ASC';
 
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);

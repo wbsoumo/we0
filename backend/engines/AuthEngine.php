@@ -407,12 +407,13 @@ class AuthEngine
         if ($user['role_slug'] === 'backend_manager' && $isCheckedIn && ($row['availability_status'] ?? 'offline') === 'online') {
             $aStmt = $pdo->prepare(
                 'SELECT a.id, a.app_uid, a.customer_name, a.customer_mobile, a.commission_snapshot, a.assigned_at,
+                        a.status, a.dispute_status, a.dispute_reason,
                         c.title AS campaign_title, ag.full_name AS agent_name
                  FROM applications a
                  INNER JOIN campaigns c ON c.id = a.campaign_id
                  INNER JOIN users ag ON ag.id = a.agent_id
-                 WHERE a.assigned_manager_id = ? AND a.status = "Assigned"
-                 ORDER BY a.assigned_at DESC, a.id DESC
+                 WHERE a.assigned_manager_id = ? AND a.status IN ("Assigned", "Re-Verify")
+                 ORDER BY (a.status = "Re-Verify") DESC, a.assigned_at DESC, a.id DESC
                  LIMIT 10'
             );
             $aStmt->execute([$userId]);

@@ -669,7 +669,9 @@ try {
         if ($method === 'POST' && $idSeg !== null && $subAction === 'reverify') {
             $admin = Security::requireAuth(['super_admin']);
             $in = getRequestInput();
-            $app = ProcessingEngine::adminReverify($idSeg, $admin, (string) ($in['note'] ?? ''));
+            $assignMode = (string) ($in['assign_mode'] ?? 'same');
+            $targetMgrId = !empty($in['target_manager_id']) ? (int) $in['target_manager_id'] : null;
+            $app = ProcessingEngine::adminReverify($idSeg, $admin, (string) ($in['note'] ?? ''), $assignMode, $targetMgrId);
             Response::success(['application' => $app], 'Application marked for Re-Verify.');
         }
 
