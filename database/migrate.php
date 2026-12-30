@@ -35,7 +35,13 @@ function ensureColumnExists(PDO $pdo, string $table, string $column, string $def
     );
     $stmt->execute([$table, $column]);
     if ($stmt->fetchColumn() === false) {
-        $pdo->exec("ALTER TABLE `{$table}` ADD COLUMN `{$column}` {$definition}");
+        try {
+            $pdo->exec("ALTER TABLE `{$table}` ADD COLUMN `{$column}` {$definition}");
+        } catch (PDOException $e) {
+            if ((int) ($e->errorInfo[1] ?? 0) !== 1060) {
+                throw $e;
+            }
+        }
     }
 }
 
@@ -47,7 +53,13 @@ function ensureIndexExists(PDO $pdo, string $table, string $indexName, string $d
     );
     $stmt->execute([$table, $indexName]);
     if ($stmt->fetchColumn() === false) {
-        $pdo->exec("ALTER TABLE `{$table}` ADD {$definition}");
+        try {
+            $pdo->exec("ALTER TABLE `{$table}` ADD {$definition}");
+        } catch (PDOException $e) {
+            if ((int) ($e->errorInfo[1] ?? 0) !== 1061) {
+                throw $e;
+            }
+        }
     }
 }
 
@@ -277,7 +289,7 @@ function runDatabaseMigrations(PDO $pdo): array
         ensureColumnExists($pdo, 'applications', 'session_action_at', 'DATETIME NULL DEFAULT NULL AFTER `session_action_by`');
         ensureColumnExists($pdo, 'applications', 'agent_completed_at', 'DATETIME NULL DEFAULT NULL AFTER `completed_at`');
         ensureColumnExists($pdo, 'applications', 'review_token', 'VARCHAR(64) NULL DEFAULT NULL AFTER `agent_completed_at`');
-        ensureIndexExists($pdo, 'applications', 'uk_app_review_token', 'ALTER TABLE `applications` ADD UNIQUE KEY `uk_app_review_token` (`review_token`)');
+        ensureIndexExists($pdo, 'applications', 'uk_app_review_token', 'UNIQUE KEY `uk_app_review_token` (`review_token`)');
         $pdo->exec(
             'CREATE TABLE IF NOT EXISTS `application_reviews` (
                 `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,

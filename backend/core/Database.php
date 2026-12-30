@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 class Database
 {
-    private const CURRENT_MIGRATION = '010_notification_dispatches';
+    private const CURRENT_MIGRATION = '011_application_reviews';
     private static ?PDO $pdo = null;
     private static bool $schemaChecked = false;
 
@@ -51,19 +51,29 @@ class Database
             self::$schemaChecked = true;
             $sentinel = STORAGE_LOGS_DIR . '/.schema_' . self::CURRENT_MIGRATION . '.ok';
             if (!is_file($sentinel)) {
-                $hasMigTable = self::$pdo->query("SHOW TABLES LIKE 'schema_migrations'")->fetchColumn();
-                $needsMigration = $hasMigTable === false;
-                if (!$needsMigration) {
-                    $chk = self::$pdo->prepare('SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1');
-                    $chk->execute([self::CURRENT_MIGRATION]);
-                    $needsMigration = $chk->fetchColumn() === false;
-                }
-                if ($needsMigration) {
-                    require_once PLATFORM_ROOT . '/database/migrate.php';
-                    runDatabaseMigrations(self::$pdo);
-                }
-                if (is_dir(STORAGE_LOGS_DIR) || @mkdir(STORAGE_LOGS_DIR, 0750, true)) {
-                    @file_put_contents($sentinel, date('c'));
+                try {
+                    self::$pdo->query("SELECT GET_LOCK('pf_schema_migrate', 15)")->fetchColumn();
+                    if (!is_file($sentinel)) {
+                        $hasMigTable = self::$pdo->query("SHOW TABLES LIKE 'schema_migrations'")->fetchColumn();
+                        $needsMigration = $hasMigTable === false;
+                        if (!$needsMigration) {
+                            $chk = self::$pdo->prepare('SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1');
+                            $chk->execute([self::CURRENT_MIGRATION]);
+                            $needsMigration = $chk->fetchColumn() === false;
+                        }
+                        if ($needsMigration) {
+                            require_once PLATFORM_ROOT . '/database/migrate.php';
+                            runDatabaseMigrations(self::$pdo);
+                        }
+                        if (is_dir(STORAGE_LOGS_DIR) || @mkdir(STORAGE_LOGS_DIR, 0750, true)) {
+                            @file_put_contents($sentinel, date('c'));
+                        }
+                    }
+                } finally {
+                    try {
+                        self::$pdo->query("SELECT RELEASE_LOCK('pf_schema_migrate')")->fetchColumn();
+                    } catch (Throwable) {
+                    }
                 }
             }
         }
