@@ -36,6 +36,7 @@ class LiveCampaignOverlayService : Service() {
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_BODY = "extra_body"
         const val EXTRA_DEEP_LINK = "extra_deep_link"
+        const val EXTRA_EVENT_TYPE = "extra_event_type"
         private const val FGS_CHANNEL_ID = "pulseflow_uber_live_v1"
         private const val NOTIF_ID = 94102
         private const val NOTIF_FALLBACK_ID = 94103
@@ -58,9 +59,10 @@ class LiveCampaignOverlayService : Service() {
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Campaign Live Now"
         val body = intent?.getStringExtra(EXTRA_BODY) ?: "Tap Accept & Start to open customer form."
         val deepLink = intent?.getStringExtra(EXTRA_DEEP_LINK) ?: ""
+        val eventType = intent?.getStringExtra(EXTRA_EVENT_TYPE) ?: ""
 
         ensureChannel()
-        val notif = buildForegroundNotification(title, body, deepLink)
+        val notif = buildForegroundNotification(title, body, deepLink, eventType)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
@@ -75,7 +77,7 @@ class LiveCampaignOverlayService : Service() {
         playLoudBell()
 
         if (Settings.canDrawOverlays(this)) {
-            showBottomOverlay(title, body, deepLink)
+            showBottomOverlay(title, body, deepLink, eventType)
             handler.removeCallbacks(autoDismissRunnable)
             handler.postDelayed(autoDismissRunnable, 45_000L)
         } else {
@@ -114,7 +116,7 @@ class LiveCampaignOverlayService : Service() {
         }
     }
 
-    private fun buildForegroundNotification(title: String, body: String, deepLink: String): android.app.Notification {
+    private fun buildForegroundNotification(title: String, body: String, deepLink: String, eventType: String): android.app.Notification {
         val acceptIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_DEEP_LINK, deepLink)
@@ -136,26 +138,45 @@ class LiveCampaignOverlayService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val primaryLabel = when (eventType) {
+            "otp_requested" -> "Enter OTP"
+            "documents_required" -> "Re-Upload Docs"
+            "commission_credited" -> "Open Wallet"
+            "campaign_published", "campaign_access_approved" -> "Accept & Start"
+            else -> "Open"
+        }
+
         return NotificationCompat.Builder(this, FGS_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setAutoCancel(true)
             .setContentIntent(acceptPi)
-            .addAction(0, "Accept & Start", acceptPi)
+            .setFullScreenIntent(acceptPi, true)
+            .addAction(0, primaryLabel, acceptPi)
             .addAction(0, "Skip", skipPi)
             .build()
     }
 
-    private fun showBottomOverlay(title: String, body: String, deepLink: String) {
+    private fun showBottomOverlay(title: String, body: String, deepLink: String, eventType: String) {
         removeOverlayView()
         val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         windowManager = wm
 
         val density = resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density).toInt()
+
+        val (badgeText, accentHex, ctaText) = when (eventType) {
+            "otp_requested" -> Triple("OTP REQUIRED", "#F59E0B", "Enter OTP")
+            "documents_required" -> Triple("DOCS REQUIRED", "#E11D48", "Re-Upload Docs")
+            "commission_credited" -> Triple("PAYOUT CREDITED", "#10B981", "Open Wallet")
+            "application_verified", "application_approved" -> Triple("VERIFIED", "#2563EB", "View Lead")
+            "campaign_published", "campaign_access_approved" -> Triple("LIVE NOW", "#10B981", "Accept & Start")
+            else -> Triple("PULSEFLOW ALERT", "#2563EB", "Open Now")
+        }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -174,13 +195,13 @@ class LiveCampaignOverlayService : Service() {
         }
 
         val liveBadge = TextView(this).apply {
-            text = "LIVE NOW"
+            text = badgeText
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(9), dp(4), dp(9), dp(4))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#10B981"))
+                setColor(Color.parseColor(accentHex))
                 cornerRadius = dp(99).toFloat()
             }
         }
@@ -205,7 +226,7 @@ class LiveCampaignOverlayService : Service() {
                 text = body
                 setTextColor(Color.parseColor("#CBD5E1"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                maxLines = 2
+                maxLines = 3
                 ellipsize = TextUtils.TruncateAt.END
                 setPadding(0, dp(6), 0, 0)
             }
@@ -218,7 +239,7 @@ class LiveCampaignOverlayService : Service() {
         }
 
         val skipBtn = Button(this).apply {
-            text = "Skip"
+            text = "Dismiss"
             isAllCaps = false
             setTextColor(Color.parseColor("#E2E8F0"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
@@ -234,13 +255,13 @@ class LiveCampaignOverlayService : Service() {
         }
 
         val acceptBtn = Button(this).apply {
-            text = "Accept & Start"
+            text = ctaText
             isAllCaps = false
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#10B981"))
+                setColor(Color.parseColor(accentHex))
                 cornerRadius = dp(12).toFloat()
             }
             layoutParams = LinearLayout.LayoutParams(0, dp(44), 2f)

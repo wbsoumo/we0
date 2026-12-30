@@ -480,6 +480,24 @@ class NotificationEngine
         });
     }
 
+    public static function markReadById(array $user, int $notifId): void
+    {
+        if ($notifId <= 0) {
+            return;
+        }
+        $pdo = Database::pdo();
+        $uid = (int) $user['id'];
+        $role = (string) $user['role_slug'];
+
+        $pdo->prepare('UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ? AND is_read = 0')
+            ->execute([$notifId, $uid]);
+
+        $pdo->prepare(
+            'INSERT IGNORE INTO notification_reads (notification_id, user_id)
+             SELECT id, ? FROM notifications WHERE id = ? AND role_target = ?'
+        )->execute([$uid, $notifId, $role]);
+    }
+
     public static function markAllRead(array $user): void
     {
         $pdo = Database::pdo();
@@ -874,7 +892,16 @@ class NotificationEngine
         $strData['body'] = $body;
 
         $eventType = (string) ($strData['event_type'] ?? '');
-        $isHighBell = in_array($eventType, ['campaign_published', 'campaign_access_approved'], true);
+        $isHighBell = in_array($eventType, [
+            'campaign_published',
+            'campaign_access_approved',
+            'otp_requested',
+            'documents_required',
+            'commission_credited',
+            'application_approved',
+            'application_verified',
+            'application_assigned',
+        ], true);
         $bannerImg = trim((string) ($strData['image_url'] ?? ''));
         $iconImg = trim((string) ($strData['icon_url'] ?? ''));
         $pushImg = $bannerImg !== '' ? $bannerImg : ($iconImg !== '' ? $iconImg : null);

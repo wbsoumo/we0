@@ -39,12 +39,15 @@ class NotificationsScreen extends StatelessWidget {
                 SectionListGroup(
                   children: notifs.map((n) {
                     return InkWell(
-                      onTap: (n.deepLink != null && n.deepLink!.isNotEmpty)
-                          ? () {
-                              AppHaptics.tap();
-                              store.dispatchDeepLink(n.deepLink!);
-                            }
-                          : null,
+                      onTap: () {
+                        AppHaptics.tap();
+                        if (!n.isRead) {
+                          store.markNotificationRead(n.id);
+                        }
+                        if (n.deepLink != null && n.deepLink!.isNotEmpty) {
+                          store.dispatchDeepLink(n.deepLink!);
+                        }
+                      },
                       child: Padding(
                         padding: const EdgeInsets.all(14),
                         child: Row(

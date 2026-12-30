@@ -385,4 +385,9 @@ class AgentRepository {
   Future<void> markAllNotificationsRead() async {
     await apiClient.post('notifications/read-all');
   }
+
+  Future<void> markNotificationRead(int notifId) async {
+    if (notifId <= 0) return;
+    await apiClient.post('notifications/$notifId/read');
+  }
 }

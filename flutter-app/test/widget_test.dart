@@ -343,9 +343,8 @@ class _TestAgentRepository extends AgentRepository {
     );
   }
 
-  @override
-  Future<List<AppNotification>> fetchNotifications() async => const [
-    AppNotification(
+  final List<AppNotification> _notifications = [
+    const AppNotification(
       id: 1,
       eventType: 'campaign_published',
       title: 'Campaign Live',
@@ -356,7 +355,24 @@ class _TestAgentRepository extends AgentRepository {
   ];
 
   @override
-  Future<void> markAllNotificationsRead() async {}
+  Future<List<AppNotification>> fetchNotifications() async =>
+      List.unmodifiable(_notifications);
+
+  @override
+  Future<void> markAllNotificationsRead() async {
+    for (var i = 0; i < _notifications.length; i++) {
+      _notifications[i] = _notifications[i].copyWith(isRead: true);
+    }
+  }
+
+  @override
+  Future<void> markNotificationRead(int notifId) async {
+    for (var i = 0; i < _notifications.length; i++) {
+      if (_notifications[i].id == notifId) {
+        _notifications[i] = _notifications[i].copyWith(isRead: true);
+      }
+    }
+  }
 }
 
 void main() {
@@ -738,6 +754,75 @@ void main() {
             .setMockMethodCallHandler(channel, null);
         tmpDir.deleteSync(recursive: true);
       }
+    },
+  );
+
+  testWidgets(
+    'Commission credited popup shows only once across restarts and marks notification read',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'onboarding_seen': true,
+        'user_id': 101,
+      });
+      final tokenStore = SecureTokenStore(usePlatformStorage: false);
+      await tokenStore.writeToken('persistent_tok_456');
+
+      final repo = _TestAgentRepository();
+      repo._notifications.add(
+        const AppNotification(
+          id: 99,
+          eventType: 'commission_credited',
+          title: 'Commission Credited',
+          body: 'HDFC Digital Savings • +INR 300 added',
+          deepLink: 'pulseflow://wallet',
+          isRead: false,
+          createdAt: 'Just now',
+        ),
+      );
+
+      final store1 = AgentStore(
+        repositoryOverride: repo,
+        tokenStoreOverride: tokenStore,
+      );
+      await store1.bootstrap();
+
+      await tester.pumpWidget(
+        PulseFlowAgentApp(storeOverride: store1, skipSplash: true),
+      );
+      await tester.pumpAndSettle();
+
+      // Popup appears once when unread commission_credited notification arrives
+      expect(find.text('Commission Credited'), findsOneWidget);
+      expect(find.text('Open Wallet'), findsOneWidget);
+
+      // Tapping Open Wallet dismisses popup, switches to Wallet, and marks #99 read
+      await tester.tap(find.text('Open Wallet'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Open Wallet'), findsNothing);
+      expect(find.text('Wallet & Earnings'), findsOneWidget);
+      expect(repo._notifications.firstWhere((n) => n.id == 99).isRead, isTrue);
+      expect(store1.activeOutcomePrompt, isNull);
+
+      // Subsequent refreshes must NOT reopen the popup
+      await store1.refreshAll(silent: true);
+      await tester.pumpAndSettle();
+      expect(find.text('Open Wallet'), findsNothing);
+      store1.dispose();
+
+      // Reopening the app fresh (cold start) even with a new AgentStore must NOT reopen
+      final store2 = AgentStore(
+        repositoryOverride: repo,
+        tokenStoreOverride: tokenStore,
+      );
+      store2.onboardingSeen = true;
+      await store2.bootstrap();
+      await tester.pumpWidget(
+        PulseFlowAgentApp(storeOverride: store2, skipSplash: true),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Open Wallet'), findsNothing);
+      store2.dispose();
     },
   );
 }

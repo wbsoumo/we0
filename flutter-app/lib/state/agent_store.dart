@@ -34,6 +34,7 @@ class AgentStore extends ChangeNotifier {
   int pollIntervalSeconds = 6;
   bool _inForeground = true;
   bool _isRefreshing = false;
+  Future<void>? _activeRefreshFuture;
   String? sessionNotice;
   String _lastSyncToken = '';
   DateTime? _lastSlowSyncAt;
@@ -46,6 +47,7 @@ class AgentStore extends ChangeNotifier {
   Map<String, dynamic>? activeOutcomePrompt;
   final Set<int> _seenBannerNotifIds = {};
   final Set<int> _seenOutcomeNotifIds = {};
+  final Set<String> _seenOutcomeAppKeys = {};
   final Set<int> _promptedOtpReqIds = {};
   final Map<int, String> _prevAppStatuses = {};
   final Set<int> _autoOpenedAssignedAppIds = {};
@@ -66,8 +68,55 @@ class AgentStore extends ChangeNotifier {
     FcmService.instance.onDeepLink = (dl) => dispatchDeepLink(dl);
   }
 
+  String get _prefsUserScope {
+    final uid = user?.id ?? 0;
+    return uid > 0 ? uid.toString() : 'active';
+  }
+
+  Future<void> _loadSeenPrefs() async {
+    final scope = _prefsUserScope;
+    final prefs = await SharedPreferences.getInstance();
+    final rawOut = prefs.getStringList('seen_outcome_notif_ids_$scope') ?? const [];
+    final rawBan = prefs.getStringList('seen_banner_notif_ids_$scope') ?? const [];
+    final rawApps = prefs.getStringList('seen_outcome_app_keys_$scope') ?? const [];
+    _seenOutcomeNotifIds
+      ..clear()
+      ..addAll(rawOut.map(int.tryParse).whereType<int>());
+    _seenBannerNotifIds
+      ..clear()
+      ..addAll(rawBan.map(int.tryParse).whereType<int>());
+    _seenOutcomeAppKeys
+      ..clear()
+      ..addAll(rawApps);
+  }
+
+  Future<void> _persistSeenPrefs() async {
+    final scope = _prefsUserScope;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(
+      'seen_outcome_notif_ids_$scope',
+      _seenOutcomeNotifIds.take(200).map((e) => e.toString()).toList(),
+    );
+    await prefs.setStringList(
+      'seen_banner_notif_ids_$scope',
+      _seenBannerNotifIds.take(200).map((e) => e.toString()).toList(),
+    );
+    await prefs.setStringList(
+      'seen_outcome_app_keys_$scope',
+      _seenOutcomeAppKeys.take(200).toList(),
+    );
+  }
+
   void dismissLiveBanner() {
+    final cur = activeLiveBanner;
     activeLiveBanner = null;
+    final rawId = cur?['notif_id'];
+    final notifId = rawId is int ? rawId : int.tryParse(rawId?.toString() ?? '');
+    if (notifId != null && notifId > 0) {
+      _seenBannerNotifIds.add(notifId);
+      unawaited(_persistSeenPrefs());
+      unawaited(markNotificationRead(notifId));
+    }
     notifyListeners();
   }
 
@@ -117,8 +166,54 @@ class AgentStore extends ChangeNotifier {
   }
 
   void dismissOutcomePrompt() {
+    final cur = activeOutcomePrompt;
+    if (cur == null) return;
     activeOutcomePrompt = null;
+
+    final idsToMark = <int>{};
+    final singleId = cur['notif_id'];
+    if (singleId is int && singleId > 0) {
+      idsToMark.add(singleId);
+    }
+    final listIds = cur['notif_ids'];
+    if (listIds is List) {
+      for (final item in listIds) {
+        final v = item is int ? item : int.tryParse(item.toString());
+        if (v != null && v > 0) idsToMark.add(v);
+      }
+    }
+    // Also mark any matching currently unread outcome notifications read so dismissal never replays them
+    for (final n in notifications) {
+      if (!n.isRead &&
+          (n.eventType == 'commission_credited' ||
+              n.eventType == 'application_verified' ||
+              n.eventType == 'application_approved')) {
+        idsToMark.add(n.id);
+      }
+    }
+
+    if (idsToMark.isNotEmpty) {
+      _seenOutcomeNotifIds.addAll(idsToMark);
+      notifications = notifications
+          .map((n) => idsToMark.contains(n.id) ? n.copyWith(isRead: true) : n)
+          .toList();
+      unawaited(_persistSeenPrefs());
+      for (final nid in idsToMark) {
+        unawaited(markNotificationRead(nid));
+      }
+    }
     notifyListeners();
+  }
+
+  Future<void> markNotificationRead(int notifId) async {
+    if (notifId <= 0) return;
+    notifications = notifications
+        .map((n) => n.id == notifId ? n.copyWith(isRead: true) : n)
+        .toList();
+    notifyListeners();
+    try {
+      await repository.markNotificationRead(notifId);
+    } catch (_) {}
   }
 
   void _inspectApplicationsForRealtimeEvents(List<ApplicationRecord> appsList) {
@@ -149,18 +244,23 @@ class AgentStore extends ChangeNotifier {
         _autoOpenedDocsAppIds.remove(app.id);
       }
 
-      // Real-time Verified / Credited completion popup
+      // Real-time Verified / Credited completion popup (shown at most once per app outcome)
       if (hadBaseline && prevStatus != null && prevStatus != app.status) {
         if (app.status == 'Verification Successful' || app.status == 'Approved') {
-          final isCredited = app.status == 'Approved';
-          activeOutcomePrompt = {
-            'type': isCredited ? 'credited' : 'verified',
-            'application': app,
-            'title': isCredited ? 'Commission Credited' : 'Campaign Verified',
-            'body': isCredited
-                ? '${app.campaignTitle} • +INR ${app.commissionSnapshot.toStringAsFixed(0)} added'
-                : '${app.campaignTitle} • Lead verified cleanly',
-          };
+          final outcomeKey = '${app.id}:${app.status}';
+          if (!_seenOutcomeAppKeys.contains(outcomeKey)) {
+            _seenOutcomeAppKeys.add(outcomeKey);
+            unawaited(_persistSeenPrefs());
+            final isCredited = app.status == 'Approved';
+            activeOutcomePrompt = {
+              'type': isCredited ? 'credited' : 'verified',
+              'application': app,
+              'title': isCredited ? 'Commission Credited' : 'Campaign Verified',
+              'body': isCredited
+                  ? '${app.campaignTitle} • +INR ${app.commissionSnapshot.toStringAsFixed(0)} added'
+                  : '${app.campaignTitle} • Lead verified cleanly',
+            };
+          }
         }
       }
 
@@ -197,6 +297,7 @@ class AgentStore extends ChangeNotifier {
         role: 'field_agent',
         status: 'active',
       );
+      await _loadSeenPrefs();
       initialized = true;
       notifyListeners();
       unawaited(refreshAll());
@@ -253,6 +354,7 @@ class AgentStore extends ChangeNotifier {
     if (loggedUser.email != null) {
       await prefs.setString('user_email', loggedUser.email!);
     }
+    await _loadSeenPrefs();
 
     await refreshAll();
     await syncDeviceToken(fcm);
@@ -270,11 +372,34 @@ class AgentStore extends ChangeNotifier {
     authenticated = false;
     user = null;
     sessionNotice = notice;
+    activeLiveBanner = null;
+    activeOtpPrompt = null;
+    activeOutcomePrompt = null;
+    _seenBannerNotifIds.clear();
+    _seenOutcomeNotifIds.clear();
+    _seenOutcomeAppKeys.clear();
+    _prevAppStatuses.clear();
     await tokenStore.clearToken();
     notifyListeners();
   }
 
   Future<void> refreshAll({bool silent = false, bool appsAndNotifsOnly = false}) async {
+    if (!authenticated) return;
+    if (_activeRefreshFuture != null) {
+      return _activeRefreshFuture!;
+    }
+    final fut = _doRefreshAll(silent: silent, appsAndNotifsOnly: appsAndNotifsOnly);
+    _activeRefreshFuture = fut;
+    try {
+      await fut;
+    } finally {
+      if (identical(_activeRefreshFuture, fut)) {
+        _activeRefreshFuture = null;
+      }
+    }
+  }
+
+  Future<void> _doRefreshAll({bool silent = false, bool appsAndNotifsOnly = false}) async {
     if (!authenticated || _isRefreshing) return;
     _isRefreshing = true;
     if (!silent) {
@@ -351,6 +476,10 @@ class AgentStore extends ChangeNotifier {
     }
     if (nRes != null) {
       notifications = nRes;
+      var prefsDirty = false;
+      final unseenOutcomeIds = <int>[];
+      AppNotification? newestOutcome;
+
       // Show Uber-style bottom alert for newly arrived unread campaign launch/approval
       for (final n in notifications) {
         if (!n.isRead &&
@@ -358,10 +487,12 @@ class AgentStore extends ChangeNotifier {
                 n.eventType == 'campaign_access_approved') &&
             !_seenBannerNotifIds.contains(n.id)) {
           _seenBannerNotifIds.add(n.id);
+          prefsDirty = true;
           if (activeLiveBanner == null &&
               n.deepLink != null &&
               n.deepLink!.isNotEmpty) {
             activeLiveBanner = {
+              'notif_id': n.id,
               'title': n.title,
               'body': n.body,
               'deep_link': n.deepLink!,
@@ -371,21 +502,42 @@ class AgentStore extends ChangeNotifier {
             };
             FcmService.instance.playAlertBell();
           }
-          break;
         }
         if (!n.isRead &&
             (n.eventType == 'application_verified' ||
-                n.eventType == 'commission_credited') &&
+                n.eventType == 'commission_credited' ||
+                n.eventType == 'application_approved') &&
             !_seenOutcomeNotifIds.contains(n.id)) {
           _seenOutcomeNotifIds.add(n.id);
-          final isCredited = n.eventType == 'commission_credited';
-          activeOutcomePrompt ??= {
-            'type': isCredited ? 'credited' : 'verified',
-            'title': n.title,
-            'body': n.body,
-            'deep_link': n.deepLink ?? '',
-          };
+          prefsDirty = true;
+          unseenOutcomeIds.add(n.id);
+          newestOutcome ??= n;
         }
+      }
+
+      if (newestOutcome != null) {
+        if (activeOutcomePrompt == null) {
+          final isCredited =
+              newestOutcome.eventType == 'commission_credited' ||
+              newestOutcome.eventType == 'application_approved';
+          activeOutcomePrompt = {
+            'notif_id': newestOutcome.id,
+            'notif_ids': unseenOutcomeIds,
+            'type': isCredited ? 'credited' : 'verified',
+            'title': newestOutcome.title,
+            'body': newestOutcome.body,
+            'deep_link': newestOutcome.deepLink ?? '',
+          };
+        } else {
+          activeOutcomePrompt!['notif_ids'] = [
+            ...?((activeOutcomePrompt!['notif_ids'] as List?)?.cast<int>()),
+            ...unseenOutcomeIds,
+          ];
+          activeOutcomePrompt!['notif_id'] ??= newestOutcome.id;
+        }
+      }
+      if (prefsDirty) {
+        unawaited(_persistSeenPrefs());
       }
     }
 

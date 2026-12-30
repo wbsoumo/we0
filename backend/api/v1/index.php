@@ -893,6 +893,11 @@ try {
             NotificationEngine::markAllRead($user);
             Response::success([], 'Notifications marked as read.');
         }
+        if ($method === 'POST' && $idSeg !== null && ($segments[2] ?? '') === 'read') {
+            $user = Security::requireAuth();
+            NotificationEngine::markReadById($user, $idSeg);
+            Response::success(['notification_id' => $idSeg], 'Notification marked as read.');
+        }
         if ($method === 'POST' && ($segments[1] ?? '') === 'upload-media') {
             $admin = Security::requireAuth(['super_admin']);
             $file = $_FILES['file'] ?? ($_FILES['image'] ?? null);

@@ -56,6 +56,9 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
     if (!_store.initialized) {
       _store.bootstrap();
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _onStoreChanged();
+    });
   }
 
   @override
@@ -91,6 +94,7 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
   }
 
   void _onStoreChanged() {
+    if (!_splashDone || !_store.initialized) return;
     if (_store.authenticated && _store.pendingDeepLink != null) {
       final link = _store.pendingDeepLink!;
       _store.pendingDeepLink = null;
@@ -142,7 +146,12 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
               title: (prompt['title'] ?? (isCredited ? 'Commission Credited' : 'Campaign Verified')).toString(),
               subtitle: (prompt['body'] ?? '').toString(),
               application: appRec,
+              onDismiss: () {
+                _store.dismissOutcomePrompt();
+                Navigator.of(dCtx).pop();
+              },
               onOpenTarget: () {
+                _store.dismissOutcomePrompt();
                 Navigator.of(dCtx).pop();
                 if (isCredited) {
                   setState(() => _tabIndex = 3);
@@ -324,7 +333,12 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
             builder: (navContext) {
               if (!_splashDone || !_store.initialized) {
                 return SplashScreen(
-                  onReady: () => setState(() => _splashDone = true),
+                  onReady: () {
+                    setState(() => _splashDone = true);
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted) _onStoreChanged();
+                    });
+                  },
                 );
               }
               if (!_store.onboardingSeen) {
@@ -695,6 +709,7 @@ class _CampaignOutcomeDialog extends StatelessWidget {
   final String title;
   final String subtitle;
   final ApplicationRecord? application;
+  final VoidCallback? onDismiss;
   final VoidCallback onOpenTarget;
 
   const _CampaignOutcomeDialog({
@@ -702,6 +717,7 @@ class _CampaignOutcomeDialog extends StatelessWidget {
     required this.title,
     required this.subtitle,
     this.application,
+    this.onDismiss,
     required this.onOpenTarget,
   });
 
@@ -796,7 +812,7 @@ class _CampaignOutcomeDialog extends StatelessWidget {
               children: [
                 Expanded(
                   child: OutlinedButton(
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed: onDismiss ?? () => Navigator.of(context).pop(),
                     child: const Text('Dismiss'),
                   ),
                 ),
