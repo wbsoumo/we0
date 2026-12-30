@@ -45,7 +45,8 @@ $rawSeg1 = $segments[1] ?? '';
 $idSeg = ($rawSeg1 !== '' && ctype_digit($rawSeg1) && (int) $rawSeg1 > 0) ? (int) $rawSeg1 : null;
 $subAction = $segments[2] ?? $rawSeg1;
 
-if ($rawSeg1 !== '' && $idSeg === null && in_array($resource, ['campaigns', 'managers', 'agents', 'roles', 'applications', 'documents', 'withdrawals', 'notification-groups'], true)) {
+$isDocumentsStage = $resource === 'documents' && $rawSeg1 === 'stage';
+if (!$isDocumentsStage && $rawSeg1 !== '' && $idSeg === null && in_array($resource, ['campaigns', 'managers', 'agents', 'roles', 'applications', 'documents', 'withdrawals', 'notification-groups'], true)) {
     Response::error('Invalid resource ID.', 400);
 }
 

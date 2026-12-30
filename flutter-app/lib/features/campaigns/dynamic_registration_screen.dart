@@ -759,7 +759,9 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
                                       const SizedBox(height: 2),
                                       if (isUploading)
                                         Text(
-                                          'Uploading $pct%...',
+                                          pct >= 92
+                                              ? 'Finalizing on server...'
+                                              : 'Uploading $pct%...',
                                           style: const TextStyle(
                                             fontSize: 11,
                                             color: AppColors.blue,

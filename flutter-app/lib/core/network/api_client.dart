@@ -226,21 +226,28 @@ class ApiClient {
       req.add(headerBytes);
       var sent = fieldsBytes.length + headerBytes.length;
       const chunkSize = 32 * 1024;
+      var chunksSinceFlush = 0;
       for (var offset = 0; offset < bytes.length; offset += chunkSize) {
         final end = (offset + chunkSize) > bytes.length
             ? bytes.length
             : (offset + chunkSize);
         req.add(bytes.sublist(offset, end));
-        await req.flush().timeout(const Duration(seconds: 25));
+        chunksSinceFlush++;
+        if (chunksSinceFlush >= 4) {
+          chunksSinceFlush = 0;
+          await req.flush().timeout(const Duration(seconds: 20));
+        }
         sent += (end - offset);
-        onProgress?.call((sent / totalLen).clamp(0.05, 0.92));
+        onProgress?.call((sent / totalLen).clamp(0.05, 0.90));
       }
       req.add(footerBytes);
+      onProgress?.call(0.92);
 
-      final httpResp = await req.close().timeout(const Duration(seconds: 45));
+      final httpResp = await req.close().timeout(const Duration(seconds: 35));
+      onProgress?.call(0.97);
       final respBody = await utf8
           .decodeStream(httpResp)
-          .timeout(const Duration(seconds: 25));
+          .timeout(const Duration(seconds: 20));
       onProgress?.call(1.0);
       return _parse(http.Response(respBody, httpResp.statusCode));
     } on TimeoutException {
