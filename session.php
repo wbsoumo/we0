@@ -70,14 +70,14 @@ if ($basePath === '.' || $basePath === '/') {
 
     <!-- Focus Workspace Body: Chat Box (Main) + Request OTP (Side Main) + (i) Sidebar -->
     <div class="pf-session-main">
-        <!-- MAIN: WhatsApp-Style Chat Box -->
-        <section class="pf-session-chat-pane">
+        <!-- MAIN: Live Agent Chat Box -->
+        <section class="pf-session-chat-pane pf-chat-dropzone" id="sessChatDropZone">
             <div class="px-3 py-2 border-bottom d-flex align-items-center justify-content-between" style="background:#f5f7ff;">
                 <div class="d-flex align-items-center gap-2 min-width-0">
-                    <div class="kpi-icon kpi-emerald" style="width:36px;height:36px;"><i class="fab fa-whatsapp"></i></div>
+                    <div class="kpi-icon kpi-emerald" style="width:36px;height:36px;"><i class="fas fa-comments"></i></div>
                     <div class="min-width-0">
                         <div class="font-weight-bold small text-truncate" id="sessAgentName">Field Agent</div>
-                        <div class="text-muted text-truncate" style="font-size:0.73rem;" id="sessAgentMeta">Live WhatsApp-style Chat &bull; Auto-syncing</div>
+                        <div class="text-muted text-truncate" style="font-size:0.73rem;" id="sessAgentMeta">Live Chat &bull; Auto-syncing</div>
                     </div>
                 </div>
                 <span class="badge badge-status pf-pill-indigo"><i class="fas fa-check-double mr-1"></i>Read Receipts On</span>
@@ -85,15 +85,22 @@ if ($basePath === '.' || $basePath === '/') {
 
             <div class="wa-chat-canvas" id="sessChatCanvas"></div>
 
-            <div class="p-2 px-3 border-top" style="background:#f8faff;">
-                <div id="sessChatFilePreview" class="d-none small text-primary bg-white border rounded px-2 py-1 mb-2 justify-content-between align-items-center">
-                    <span id="sessChatFileName" class="text-truncate"></span>
+            <div class="p-2 px-3 border-top" style="background:#f8faff;" id="sessComposerWrap">
+                <div id="sessChatFilePreview" class="d-none small bg-white border rounded p-2 mb-2 align-items-center justify-content-between gap-2">
+                    <div class="d-flex align-items-center gap-2 min-width-0">
+                        <img id="sessChatThumb" src="" alt="Preview" class="rounded border d-none" style="width:42px;height:42px;object-fit:cover;">
+                        <i id="sessChatDocIcon" class="fas fa-file-pdf text-danger fa-lg d-none"></i>
+                        <div class="min-width-0">
+                            <div id="sessChatFileName" class="font-weight-bold text-truncate text-dark" style="max-width:260px;"></div>
+                            <div id="sessChatUploadStatus" class="text-primary" style="font-size:0.72rem;">Preparing upload...</div>
+                        </div>
+                    </div>
                     <button type="button" class="close" id="sessChatFileClear" aria-label="Clear"><span aria-hidden="true">&times;</span></button>
                 </div>
                 <form id="sessChatForm" class="pf-chat-composer">
                     <input type="file" id="sessChatFileInput" class="d-none" accept="image/*,application/pdf">
                     <button type="button" class="btn btn-outline-secondary pf-chat-attach-btn" id="sessChatAttachBtn" title="Attach image or PDF"><i class="fas fa-paperclip"></i></button>
-                    <textarea class="form-control pf-chat-textarea" id="sessChatInput" rows="2" placeholder="Write a message to the agent... (Enter to send, Shift+Enter for new line)"></textarea>
+                    <textarea class="form-control pf-chat-textarea" id="sessChatInput" rows="2" placeholder="Write a message, press Ctrl+V to paste a screenshot, or drag &amp; drop an image..."></textarea>
                     <button class="btn btn-gradient-emerald pf-chat-send-btn" type="submit" id="sessChatSendBtn" data-compact-busy="1">
                         <i class="fas fa-paper-plane"></i><span>Send</span>
                     </button>

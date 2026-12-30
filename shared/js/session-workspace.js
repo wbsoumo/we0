@@ -112,7 +112,7 @@ $(function () {
         $('#sessLockBadge').text(a.lock_remaining_sec > 0 ? `Lock: ${a.lock_remaining_sec}s` : (a.manager_name ? `Mgr: ${a.manager_name}` : 'Active'));
 
         $('#sessAgentName').text(a.agent_name || 'Field Agent');
-        $('#sessAgentMeta').text(`${a.agent_mobile || ''} • WhatsApp Live Chat (2s Sync)`);
+        $('#sessAgentMeta').text(`${a.agent_mobile || ''} • Live Chat (2s Sync)`);
 
         // Role / permission visibility on actions
         if (currentUser && currentUser.role === 'backend_manager' && a.manager_permissions) {
@@ -133,15 +133,17 @@ $(function () {
             $('#sessChatInput').prop('disabled', true).attr('placeholder', 'Session marked as completed — chat is closed.');
             $('#sessChatAttachBtn, #sessChatSendBtn').prop('disabled', true);
         } else if (!currentUser || currentUser.role !== 'backend_manager' || !a.manager_permissions || a.manager_permissions.can_chat) {
-            $('#sessChatInput').prop('disabled', false).attr('placeholder', 'Write a message to the agent... (Enter to send, Shift+Enter for new line)');
-            $('#sessChatAttachBtn, #sessChatSendBtn').prop('disabled', false);
+            $('#sessChatInput').prop('disabled', false).attr('placeholder', 'Write a message, press Ctrl+V to paste a screenshot, or drag & drop an image...');
+            if (!uploadingChatFile) {
+                $('#sessChatAttachBtn, #sessChatSendBtn').prop('disabled', false);
+            }
         }
         // Step 1: Show Session Actions until submitted; Step 2: Then show ONLY Mark as Completed
         $('#sessSideActionsBox').toggleClass('d-none', hasSessionAction || isCompleted);
         $('#sessSideCompleteBtn').toggleClass('d-none', !hasSessionAction || isCompleted);
         $('#sessSideCompletedBadge').toggleClass('d-none', !isCompleted);
 
-        // Chat Rendering (WhatsApp left-right: Field Agent LEFT, Admin/Manager RIGHT)
+        // Chat Rendering (left-right: Field Agent LEFT, Manager RIGHT)
         const publicChat = (a.notes || []).filter(n => Number(n.is_internal) === 0).slice().reverse();
         const chatEl = document.getElementById('sessChatCanvas');
         const wasAtBottom = chatEl ? (chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 90) : true;
@@ -259,14 +261,156 @@ $(function () {
                 : '<div class="col-12 small text-muted">No documents uploaded.</div>'));
     }
 
-    // Smooth auto-growing textarea & Enter-to-send
+    // Smooth auto-growing textarea, Enter-to-send, Ctrl+V screenshot paste & Drag-Drop upload
+    let pendingChatFile = null;
+    let pendingUploadedDoc = null;
+    let uploadingChatFile = false;
+    let previewObjectUrl = null;
+
+    function clearPendingChatAttachment() {
+        pendingChatFile = null;
+        pendingUploadedDoc = null;
+        uploadingChatFile = false;
+        if (previewObjectUrl) {
+            URL.revokeObjectURL(previewObjectUrl);
+            previewObjectUrl = null;
+        }
+        $('#sessChatFileInput').val('');
+        $('#sessChatThumb').attr('src', '').addClass('d-none');
+        $('#sessChatDocIcon').addClass('d-none');
+        $('#sessChatFilePreview').removeClass('d-flex').addClass('d-none');
+        $('#sessChatSendBtn').prop('disabled', $('#sessChatInput').prop('disabled'));
+    }
+
+    function stageAndUploadChatFile(file) {
+        if (!file || !appId) return;
+        const isClosed = Boolean(
+            currentApp && (currentApp.completed_at || currentApp.agent_completed_at || currentApp.is_session_completed || currentApp.status === 'Approved' || currentApp.status === 'Rejected')
+        );
+        if (isClosed || $('#sessChatInput').prop('disabled')) {
+            PF.toast('Chat is currently disabled for this session.', 'warning');
+            return;
+        }
+        const mime = (file.type || '').toLowerCase();
+        const nameLower = (file.name || '').toLowerCase();
+        const isImg = mime.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(nameLower);
+        const isPdf = mime === 'application/pdf' || /\.pdf$/i.test(nameLower);
+        if (!isImg && !isPdf) {
+            PF.toast('Only images (PNG/JPG/WebP) or PDF files can be uploaded.', 'error');
+            return;
+        }
+        if (file.size > 10 * 1024 * 1024) {
+            PF.toast('File exceeds 10 MB limit.', 'error');
+            return;
+        }
+
+        clearPendingChatAttachment();
+        pendingChatFile = file;
+        uploadingChatFile = true;
+        $('#sessChatSendBtn').prop('disabled', true);
+        $('#sessChatFileName').text(file.name || 'screenshot.png');
+        $('#sessChatUploadStatus').text('Uploading attachment...').removeClass('text-success text-danger').addClass('text-primary');
+        if (isImg) {
+            previewObjectUrl = URL.createObjectURL(file);
+            $('#sessChatThumb').attr('src', previewObjectUrl).removeClass('d-none');
+            $('#sessChatDocIcon').addClass('d-none');
+        } else {
+            $('#sessChatThumb').addClass('d-none');
+            $('#sessChatDocIcon').removeClass('d-none');
+        }
+        $('#sessChatFilePreview').removeClass('d-none').addClass('d-flex');
+
+        const fd = new FormData();
+        fd.append('attachment', file, file.name || 'screenshot.png');
+        PF.api('POST', `applications/${appId}/chat/upload`, fd).done(res => {
+            if (pendingChatFile !== file) return;
+            uploadingChatFile = false;
+            pendingUploadedDoc = res.document || null;
+            $('#sessChatUploadStatus')
+                .text('Uploaded ✓ Ready to send')
+                .removeClass('text-primary text-danger')
+                .addClass('text-success font-weight-bold');
+            $('#sessChatSendBtn').prop('disabled', false);
+            $('#sessChatInput').focus();
+        }).fail(xhr => {
+            if (pendingChatFile !== file) return;
+            uploadingChatFile = false;
+            pendingUploadedDoc = null;
+            $('#sessChatUploadStatus')
+                .text(xhr.responseJSON?.message || 'Pre-upload failed — click Send to retry.')
+                .removeClass('text-primary text-success')
+                .addClass('text-danger');
+            $('#sessChatSendBtn').prop('disabled', false);
+        });
+    }
+
     $('#sessChatInput').on('input', function () {
         this.style.height = 'auto';
         this.style.height = Math.min(132, Math.max(46, this.scrollHeight)) + 'px';
     }).on('keydown', function (e) {
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
-            $('#sessChatForm').trigger('submit');
+            if (!uploadingChatFile) {
+                $('#sessChatForm').trigger('submit');
+            }
+        }
+    }).on('paste', function (e) {
+        const cd = (e.originalEvent || e).clipboardData;
+        if (!cd) return;
+        let imgFile = null;
+        if (cd.items && cd.items.length) {
+            for (let i = 0; i < cd.items.length; i++) {
+                const it = cd.items[i];
+                if (it.kind === 'file' && it.type && it.type.startsWith('image/')) {
+                    const blob = it.getAsFile();
+                    if (blob) {
+                        const ext = (it.type.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '') || 'png';
+                        imgFile = new File([blob], `screenshot-${Date.now()}.${ext}`, { type: it.type });
+                        break;
+                    }
+                }
+            }
+        }
+        if (!imgFile && cd.files && cd.files.length) {
+            for (let i = 0; i < cd.files.length; i++) {
+                if ((cd.files[i].type || '').startsWith('image/')) {
+                    imgFile = cd.files[i];
+                    break;
+                }
+            }
+        }
+        if (imgFile) {
+            e.preventDefault();
+            stageAndUploadChatFile(imgFile);
+        }
+        // If clipboard has only text, allow normal text paste to proceed untouched!
+    });
+
+    const $dropZone = $('#sessChatDropZone');
+    let dragDepth = 0;
+    $dropZone.on('dragenter', function (e) {
+        if (e.originalEvent && e.originalEvent.dataTransfer && Array.from(e.originalEvent.dataTransfer.types || []).includes('Files')) {
+            e.preventDefault();
+            dragDepth++;
+            $dropZone.addClass('pf-chat-drop-active');
+        }
+    }).on('dragover', function (e) {
+        if (e.originalEvent && e.originalEvent.dataTransfer && Array.from(e.originalEvent.dataTransfer.types || []).includes('Files')) {
+            e.preventDefault();
+            e.originalEvent.dataTransfer.dropEffect = 'copy';
+            $dropZone.addClass('pf-chat-drop-active');
+        }
+    }).on('dragleave', function () {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) $dropZone.removeClass('pf-chat-drop-active');
+    }).on('drop', function (e) {
+        dragDepth = 0;
+        $dropZone.removeClass('pf-chat-drop-active');
+        const files = e.originalEvent && e.originalEvent.dataTransfer ? e.originalEvent.dataTransfer.files : null;
+        if (files && files.length > 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            stageAndUploadChatFile(files[0]);
         }
     });
 
@@ -274,39 +418,38 @@ $(function () {
     $('#sessChatFileInput').on('change', function () {
         const f = this.files && this.files[0];
         if (f) {
-            $('#sessChatFileName').text(f.name);
-            $('#sessChatFilePreview').removeClass('d-none').addClass('d-flex');
-        } else {
-            $('#sessChatFilePreview').removeClass('d-flex').addClass('d-none');
+            stageAndUploadChatFile(f);
         }
     });
-    $('#sessChatFileClear').on('click', function () {
-        $('#sessChatFileInput').val('');
-        $('#sessChatFilePreview').removeClass('d-flex').addClass('d-none');
-    });
+    $('#sessChatFileClear').on('click', clearPendingChatAttachment);
 
     $('#sessChatForm').on('submit', function (e) {
         e.preventDefault();
-        if (!appId) return;
+        if (!appId || uploadingChatFile) return;
         const msg = $('#sessChatInput').val().trim();
-        const fileEl = document.getElementById('sessChatFileInput');
-        const file = fileEl && fileEl.files ? fileEl.files[0] : null;
-        if (!msg && !file) return;
+        const file = pendingChatFile;
+        const doc = pendingUploadedDoc;
+        if (!msg && !file && !doc) return;
 
         let req;
-        if (file) {
+        if (doc && doc.id) {
+            req = PF.api('POST', `applications/${appId}/notes`, {
+                note: msg,
+                is_internal: 0,
+                document_id: doc.id
+            });
+        } else if (file) {
             const fd = new FormData();
             fd.append('note', msg);
             fd.append('is_internal', '0');
-            fd.append('attachment', file);
+            fd.append('attachment', file, file.name || 'attachment.png');
             req = PF.api('POST', `applications/${appId}/notes`, fd);
         } else {
             req = PF.api('POST', `applications/${appId}/notes`, { note: msg, is_internal: 0 });
         }
         req.done(res => {
             $('#sessChatInput').val('').css('height', '46px');
-            $('#sessChatFileInput').val('');
-            $('#sessChatFilePreview').removeClass('d-flex').addClass('d-none');
+            clearPendingChatAttachment();
             if (res.application) renderSession(res.application);
         }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to send message.', 'error'));
     });
