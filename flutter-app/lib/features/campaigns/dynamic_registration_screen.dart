@@ -48,6 +48,7 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
   final Map<String, String> _uploadErrors = {};
   final Map<String, int> _uploadEpochs = {};
   final Map<String, Future<void>> _inflightUploads = {};
+  Future<void> _uploadSerialChain = Future<void>.value();
   final Set<String> _existingDocKeys = {};
   final ImagePicker _picker = ImagePicker();
 
@@ -198,7 +199,11 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
       _stagedTokens.remove(fieldKey);
     });
 
-    final future = () async {
+    final future = _uploadSerialChain.then((_) async {
+      if ((_uploadEpochs[fieldKey] ?? 0) != epoch) return;
+      // Short settle delay lets Android restore app network sockets after Camera/Scanner closes
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      if ((_uploadEpochs[fieldKey] ?? 0) != epoch) return;
       try {
         final token = await widget.store.stageDocument(
           fieldKey: fieldKey,
@@ -229,7 +234,8 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
           _inflightUploads.remove(fieldKey);
         }
       }
-    }();
+    });
+    _uploadSerialChain = future.catchError((_) {});
     _inflightUploads[fieldKey] = future;
   }
 

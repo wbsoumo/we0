@@ -36,12 +36,28 @@ class ApiClient {
     final h = <String, String>{
       'Accept': 'application/json',
       'Content-Type': 'application/json',
+      'User-Agent': 'PulseFlowAgent/1.0 (Android)',
     };
     if (bearerToken != null && bearerToken!.isNotEmpty) {
       h['Authorization'] = 'Bearer $bearerToken';
       h['X-Auth-Token'] = bearerToken!;
     }
     return h;
+  }
+
+  String _socketMessage(SocketException e, String offlineMsg) {
+    final msg = '${e.message} ${e.osError?.message ?? ''}'.toLowerCase();
+    final looksOffline =
+        msg.contains('failed host lookup') ||
+        msg.contains('network is unreachable') ||
+        msg.contains('no route to host') ||
+        msg.contains('name or service not known') ||
+        msg.contains('nodename nor servname');
+    if (looksOffline) return offlineMsg;
+    final detail = e.message.trim().isNotEmpty
+        ? e.message.trim()
+        : (e.osError?.message ?? 'socket reset');
+    return 'Connection interrupted ($detail). Please retry.';
   }
 
   Future<Map<String, dynamic>> get(
@@ -55,8 +71,11 @@ class ApiClient {
       return _parse(resp);
     } on TimeoutException {
       throw ApiException('Connection timed out. Please try again.', 408);
-    } on SocketException {
-      throw ApiException('No internet connection. Check your network.', 503);
+    } on SocketException catch (e) {
+      throw ApiException(
+        _socketMessage(e, 'No internet connection. Check your network.'),
+        503,
+      );
     } on http.ClientException catch (e) {
       throw ApiException('Network error: ${e.message}', 503);
     }
@@ -64,7 +83,7 @@ class ApiClient {
 
   Future<Uint8List> getBytes(String path) async {
     try {
-      final h = <String, String>{};
+      final h = <String, String>{'User-Agent': 'PulseFlowAgent/1.0 (Android)'};
       if (bearerToken != null && bearerToken!.isNotEmpty) {
         h['Authorization'] = 'Bearer $bearerToken';
         h['X-Auth-Token'] = bearerToken!;
@@ -81,8 +100,11 @@ class ApiClient {
       return resp.bodyBytes;
     } on TimeoutException {
       throw ApiException('Download timed out. Please try again.', 408);
-    } on SocketException {
-      throw ApiException('No internet connection. Check your network.', 503);
+    } on SocketException catch (e) {
+      throw ApiException(
+        _socketMessage(e, 'No internet connection. Check your network.'),
+        503,
+      );
     } on http.ClientException catch (e) {
       throw ApiException('Download error: ${e.message}', 503);
     }
@@ -103,8 +125,11 @@ class ApiClient {
       return _parse(resp);
     } on TimeoutException {
       throw ApiException('Request timed out. Please try again.', 408);
-    } on SocketException {
-      throw ApiException('No internet connection. Check your network.', 503);
+    } on SocketException catch (e) {
+      throw ApiException(
+        _socketMessage(e, 'No internet connection. Check your network.'),
+        503,
+      );
     } on http.ClientException catch (e) {
       throw ApiException('Network error: ${e.message}', 503);
     }
@@ -118,8 +143,11 @@ class ApiClient {
       return _parse(resp);
     } on TimeoutException {
       throw ApiException('Request timed out. Please try again.', 408);
-    } on SocketException {
-      throw ApiException('No internet connection. Check your network.', 503);
+    } on SocketException catch (e) {
+      throw ApiException(
+        _socketMessage(e, 'No internet connection. Check your network.'),
+        503,
+      );
     } on http.ClientException catch (e) {
       throw ApiException('Network error: ${e.message}', 503);
     }
@@ -130,16 +158,14 @@ class ApiClient {
     Map<String, String> fields,
     List<http.MultipartFile> files,
   ) async {
-    // Dedicated fresh HTTP client + explicit socket/idle timeouts prevents stale keep-alive
-    // or mobile carrier sockets from stalling indefinitely during multipart uploads.
     final ioHttp = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 20)
+      ..connectionTimeout = const Duration(seconds: 15)
       ..idleTimeout = const Duration(seconds: 8);
     final uploadClient = IOClient(ioHttp);
     try {
       final req = http.MultipartRequest('POST', _uri(path));
       req.headers['Accept'] = 'application/json';
-      req.headers['Connection'] = 'close';
+      req.headers['User-Agent'] = 'PulseFlowAgent/1.0 (Android)';
       if (bearerToken != null && bearerToken!.isNotEmpty) {
         req.headers['Authorization'] = 'Bearer $bearerToken';
         req.headers['X-Auth-Token'] = bearerToken!;
@@ -150,15 +176,15 @@ class ApiClient {
       final resp = await () async {
         final streamed = await uploadClient.send(req);
         return http.Response.fromStream(streamed);
-      }().timeout(const Duration(seconds: 60));
+      }().timeout(const Duration(seconds: 45));
       return _parse(resp);
     } on TimeoutException {
+      throw ApiException('Upload timed out after 45s. Please retry.', 408);
+    } on SocketException catch (e) {
       throw ApiException(
-        'Upload timed out after 60s. Please retry.',
-        408,
+        _socketMessage(e, 'No internet connection during upload.'),
+        503,
       );
-    } on SocketException {
-      throw ApiException('No internet connection during upload.', 503);
     } on http.ClientException catch (e) {
       throw ApiException('Upload network error: ${e.message}', 503);
     } finally {
@@ -175,90 +201,69 @@ class ApiClient {
     Map<String, String>? fields,
     void Function(double progress)? onProgress,
   }) async {
-    final ioClient = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 15)
-      ..idleTimeout = const Duration(seconds: 5);
+    final ioHttp = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 12)
+      ..idleTimeout = const Duration(seconds: 8);
+    final uploadClient = IOClient(ioHttp);
     try {
-      final boundary =
-          '----PulseFlowBoundary${DateTime.now().microsecondsSinceEpoch}';
-      final fieldBuf = BytesBuilder(copy: false);
-      if (fields != null && fields.isNotEmpty) {
-        for (final entry in fields.entries) {
-          final safeKey = entry.key.replaceAll(RegExp(r'["\r\n\\]'), '_');
-          fieldBuf.add(
-            utf8.encode(
-              '--$boundary\r\n'
-              'Content-Disposition: form-data; name="$safeKey"\r\n\r\n'
-              '${entry.value}\r\n',
-            ),
-          );
-        }
-      }
-      final fieldsBytes = fieldBuf.takeBytes();
-      final safeName = fileName.replaceAll(RegExp(r'["\r\n\\]'), '_');
-      final headerBytes = utf8.encode(
-        '--$boundary\r\n'
-        'Content-Disposition: form-data; name="$fieldName"; filename="$safeName"\r\n'
-        'Content-Type: $mimeType\r\n\r\n',
+      final req = _ProgressMultipartRequest(
+        'POST',
+        _uri(path),
+        onProgress: (sent, total) {
+          if (total > 0) {
+            onProgress?.call((sent / total).clamp(0.08, 0.90));
+          }
+        },
       );
-      final footerBytes = utf8.encode('\r\n--$boundary--\r\n');
-      final totalLen =
-          fieldsBytes.length + headerBytes.length + bytes.length + footerBytes.length;
-
-      final req = await ioClient
-          .postUrl(_uri(path))
-          .timeout(const Duration(seconds: 18));
-      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      req.headers.set(HttpHeaders.connectionHeader, 'close');
-      req.headers.set(
-        HttpHeaders.contentTypeHeader,
-        'multipart/form-data; boundary=$boundary',
-      );
+      req.headers['Accept'] = 'application/json';
+      req.headers['User-Agent'] = 'PulseFlowAgent/1.0 (Android)';
       if (bearerToken != null && bearerToken!.isNotEmpty) {
-        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $bearerToken');
-        req.headers.set('X-Auth-Token', bearerToken!);
+        req.headers['Authorization'] = 'Bearer $bearerToken';
+        req.headers['X-Auth-Token'] = bearerToken!;
       }
-      req.contentLength = totalLen;
-      req.bufferOutput = totalLen <= 64 * 1024;
-
-      Stream<List<int>> bodyStream() async* {
-        if (fieldsBytes.isNotEmpty) {
-          yield fieldsBytes;
-        }
-        yield headerBytes;
-        var sent = fieldsBytes.length + headerBytes.length;
-        const chunkSize = 16 * 1024;
-        for (var offset = 0; offset < bytes.length; offset += chunkSize) {
-          final end = (offset + chunkSize) > bytes.length
-              ? bytes.length
-              : (offset + chunkSize);
-          yield bytes.sublist(offset, end);
-          sent += (end - offset);
-          onProgress?.call((sent / totalLen).clamp(0.05, 0.90));
-        }
-        yield footerBytes;
+      if (fields != null && fields.isNotEmpty) {
+        req.fields.addAll(fields);
       }
+      final safeName = fileName.replaceAll(RegExp(r'["\r\n\\]'), '_');
+      req.files.add(
+        http.MultipartFile.fromBytes(
+          fieldName,
+          bytes,
+          filename: safeName,
+          contentType: _parseMediaType(mimeType),
+        ),
+      );
 
-      onProgress?.call(0.05);
-      await req.addStream(bodyStream()).timeout(const Duration(seconds: 40));
-      onProgress?.call(0.92);
-
-      final httpResp = await req.close().timeout(const Duration(seconds: 30));
-      onProgress?.call(0.97);
-      final respBody = await utf8
-          .decodeStream(httpResp)
-          .timeout(const Duration(seconds: 20));
+      onProgress?.call(0.08);
+      final resp = await () async {
+        final streamed = await uploadClient.send(req);
+        onProgress?.call(0.94);
+        return http.Response.fromStream(streamed);
+      }().timeout(const Duration(seconds: 28));
       onProgress?.call(1.0);
-      return _parse(http.Response(respBody, httpResp.statusCode));
+      return _parse(resp);
     } on TimeoutException {
-      throw ApiException('Upload timed out. Please tap retry.', 408);
-    } on SocketException {
-      throw ApiException('No internet connection during upload.', 503);
+      throw ApiException('Upload timed out (28s). Please tap retry.', 408);
+    } on SocketException catch (e) {
+      throw ApiException(
+        _socketMessage(e, 'No internet connection during upload.'),
+        503,
+      );
     } on HttpException catch (e) {
-      throw ApiException('Upload error: ${e.message}', 503);
+      throw ApiException('Upload connection error: ${e.message}', 503);
+    } on http.ClientException catch (e) {
+      throw ApiException('Upload failed: ${e.message}', 503);
     } finally {
-      ioClient.close(force: true);
+      uploadClient.close();
     }
+  }
+
+  http.MediaType _parseMediaType(String mime) {
+    final parts = mime.split('/');
+    if (parts.length == 2 && parts[0].isNotEmpty && parts[1].isNotEmpty) {
+      return http.MediaType(parts[0].trim(), parts[1].trim());
+    }
+    return http.MediaType('application', 'octet-stream');
   }
 
   Map<String, dynamic> _parse(http.Response resp) {
@@ -285,5 +290,29 @@ class ApiClient {
       );
     }
     return map;
+  }
+}
+
+class _ProgressMultipartRequest extends http.MultipartRequest {
+  final void Function(int sent, int total) onProgress;
+
+  _ProgressMultipartRequest(
+    super.method,
+    super.url, {
+    required this.onProgress,
+  });
+
+  @override
+  http.ByteStream finalize() {
+    final byteStream = super.finalize();
+    final total = contentLength;
+    var sent = 0;
+    return http.ByteStream(
+      byteStream.map((chunk) {
+        sent += chunk.length;
+        onProgress(sent, total);
+        return chunk;
+      }),
+    );
   }
 }
