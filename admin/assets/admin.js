@@ -194,6 +194,7 @@ $(function () {
         if (tab === 'overview') loadDashboard();
         if (tab === 'reports') { loadReports(); loadAuditLogs(); }
         if (tab === 'campaigns') { loadCampaigns(); loadAccessRequests(); }
+        if (tab === 'campaign-access') loadCampaignAccessWorkspace();
         if (tab === 'applications' || tab === 'overview') loadApplications();
         if (tab === 'application-workspace' && activeAppId > 0) refreshAdminAppWorkspace(false);
         if (tab === 'queue') loadQueue();
@@ -580,10 +581,118 @@ $(function () {
         });
     }
 
+    function initPfSelect2($el, placeholder) {
+        if (!$el || !$el.length || typeof $el.select2 !== 'function') return;
+        if ($el.hasClass('select2-hidden-accessible')) {
+            try { $el.select2('destroy'); } catch (_) {}
+        }
+        $el.select2({
+            theme: 'bootstrap4',
+            width: '100%',
+            placeholder: placeholder || 'Search & choose...',
+            allowClear: $el.prop('multiple')
+        });
+    }
+
+    function renderDualBoxes(cfg) {
+        const $sel = $(cfg.selectSel);
+        const $selBox = $(cfg.selectedBoxSel);
+        const $unselBox = $(cfg.unselectedBoxSel);
+        const items = cfg.getItems() || [];
+        const chosenSet = new Set(($sel.val() || []).map(v => String(v)));
+
+        const chosenItems = items.filter(it => chosenSet.has(String(it.id)));
+        const otherItems = items.filter(it => !chosenSet.has(String(it.id)));
+
+        $(cfg.selectedCountSel).text(chosenItems.length);
+        $(cfg.unselectedCountSel).text(otherItems.length);
+
+        $selBox.html(chosenItems.length
+            ? chosenItems.map(it => `
+                <div class="d-flex align-items-center justify-content-between px-2 py-1 rounded border bg-light small">
+                    <div class="min-width-0 pr-2">
+                        <div class="font-weight-bold text-truncate">${PF.esc(it.title)}</div>
+                        ${it.subtitle ? `<div class="text-muted text-truncate" style="font-size:0.72rem;">${PF.esc(it.subtitle)}</div>` : ''}
+                    </div>
+                    <button type="button" class="btn btn-xs btn-outline-danger flex-shrink-0 btn-dual-remove" data-target="${PF.esc(cfg.selectSel)}" data-val="${PF.esc(it.id)}" title="Remove">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>`).join('')
+            : `<div class="text-muted small py-2 text-center">${PF.esc(cfg.emptySelectedText || 'None selected.')}</div>`);
+
+        $unselBox.html(otherItems.length
+            ? otherItems.map(it => `
+                <div class="d-flex align-items-center justify-content-between px-2 py-1 rounded border bg-white small">
+                    <div class="min-width-0 pr-2">
+                        <div class="font-weight-semibold text-truncate">${PF.esc(it.title)}</div>
+                        ${it.subtitle ? `<div class="text-muted text-truncate" style="font-size:0.72rem;">${PF.esc(it.subtitle)}</div>` : ''}
+                    </div>
+                    <button type="button" class="btn btn-xs btn-outline-success flex-shrink-0 btn-dual-add" data-target="${PF.esc(cfg.selectSel)}" data-val="${PF.esc(it.id)}" title="Add">
+                        <i class="fas fa-plus"></i>
+                    </button>
+                </div>`).join('')
+            : `<div class="text-muted small py-2 text-center">${PF.esc(cfg.emptyUnselectedText || 'All selected.')}</div>`);
+    }
+
+    function wireDualSelectBox(cfg) {
+        $(document).off('change.pfdual', cfg.selectSel).on('change.pfdual', cfg.selectSel, () => {
+            renderDualBoxes(cfg);
+        });
+    }
+
+    function populateDualSelectBox(cfg, selectedIds) {
+        const $sel = $(cfg.selectSel).empty();
+        const chosenSet = new Set((selectedIds || []).map(v => String(v)));
+        (cfg.getItems() || []).forEach(it => {
+            const selAttr = chosenSet.has(String(it.id)) ? 'selected' : '';
+            const label = it.subtitle ? `${it.title} (${it.subtitle})` : it.title;
+            $sel.append(`<option value="${PF.esc(it.id)}" ${selAttr}>${PF.esc(label)}</option>`);
+        });
+        initPfSelect2($sel, cfg.placeholder);
+        wireDualSelectBox(cfg);
+        renderDualBoxes(cfg);
+    }
+
+    $(document).on('click', '.btn-dual-add', function () {
+        const target = $(this).data('target');
+        const val = String($(this).data('val'));
+        const $sel = $(target);
+        const cur = ($sel.val() || []).map(String);
+        if (!cur.includes(val)) cur.push(val);
+        $sel.val(cur).trigger('change');
+    });
+
+    $(document).on('click', '.btn-dual-remove', function () {
+        const target = $(this).data('target');
+        const val = String($(this).data('val'));
+        const $sel = $(target);
+        const next = ($sel.val() || []).map(String).filter(v => v !== val);
+        $sel.val(next).trigger('change');
+    });
+
+    const builderAgentsDualCfg = {
+        selectSel: '#campAgentsSelect',
+        selectedBoxSel: '#campAgentsSelectedBox',
+        unselectedBoxSel: '#campAgentsUnselectedBox',
+        selectedCountSel: '#campAgentsSelectedCount',
+        unselectedCountSel: '#campAgentsUnselectedCount',
+        placeholder: 'Search agent by name, ID or mobile...',
+        emptySelectedText: 'No approved agents selected.',
+        emptyUnselectedText: 'All field agents selected.',
+        getItems: () => cachedAgents.map(a => ({
+            id: a.id,
+            title: a.full_name,
+            subtitle: `${a.agent_code ? a.agent_code + ' • ' : ''}${a.mobile}`
+        }))
+    };
+
     $(document).on('change', '.camp-mgr-assign', function () {
         const checked = $(this).is(':checked');
         const $row = $(this).closest('.camp-mgr-row');
         $row.find('.camp-mgr-perm, .camp-mgr-preset').prop('disabled', !checked);
+        if (checked) {
+            $('#campRestrictManagers').prop('checked', true);
+        }
     });
 
     $(document).on('change', '.camp-mgr-preset', function () {
@@ -610,12 +719,16 @@ $(function () {
     });
 
     function populateAgentSelect(selectedIds) {
-        const $sel = $('#campAgentsSelect').empty();
-        cachedAgents.forEach(a => {
-            const sel = (selectedIds || []).includes(Number(a.id)) ? 'selected' : '';
-            $sel.append(`<option value="${a.id}" ${sel}>${PF.esc(a.full_name)} (${PF.esc(a.mobile)})</option>`);
-        });
+        populateDualSelectBox(builderAgentsDualCfg, selectedIds || []);
     }
+
+    $('#campAgentsSelectAllBtn').on('click', () => {
+        const allIds = cachedAgents.map(a => String(a.id));
+        $('#campAgentsSelect').val(allIds).trigger('change');
+    });
+    $('#campAgentsClearBtn').on('click', () => {
+        $('#campAgentsSelect').val([]).trigger('change');
+    });
 
     function showCampaignBuilderPage(title) {
         currentTab = 'campaign-builder';
@@ -636,6 +749,7 @@ $(function () {
         $('#campVisibility').val('public');
         $('#campCompletionMode').val('verify_and_credit');
         $('#campAllowDirectPublic').prop('checked', false);
+        $('#campRestrictManagers').prop('checked', false);
         $('#campReqApproval').prop('checked', true);
         $('#campEnforceName').prop('checked', true);
         $('#campEnforceMobile').prop('checked', true);
@@ -680,6 +794,7 @@ $(function () {
             $('#campProviderCode').val(c.provider_code || '');
             $('#campReqApproval').prop('checked', Boolean(c.requires_admin_approval));
             $('#campProviderOtp').prop('checked', Boolean(c.provider_otp_enabled));
+            $('#campRestrictManagers').prop('checked', Boolean(s.restrict_managers) || (c.assigned_managers || []).length > 0);
             $('#campCompletionMode').val(c.completion_payout_mode || s.completion_payout_mode || 'verify_and_credit');
 
             $('#campBrandBadge').val(s.branding_badge || '');
@@ -757,9 +872,11 @@ $(function () {
             provider_code: $('#campProviderCode').val().trim(),
             requires_admin_approval: $('#campReqApproval').is(':checked'),
             provider_otp_enabled: $('#campProviderOtp').is(':checked'),
+            restrict_managers: $('#campRestrictManagers').is(':checked') || managerAssignments.length > 0,
             manager_assignments: managerAssignments,
             approved_agent_ids: ($('#campAgentsSelect').val() || []).map(Number),
             settings: {
+                restrict_managers: $('#campRestrictManagers').is(':checked') || managerAssignments.length > 0,
                 completion_payout_mode: $('#campCompletionMode').val() || 'verify_and_credit',
                 branding_badge: $('#campBrandBadge').val().trim(),
                 branding_subtitle: $('#campBrandSubtitle').val().trim(),
@@ -3133,6 +3250,249 @@ $(function () {
             $('#admAgentWsNavItem').removeClass('d-none');
             switchTab('agent-detail');
         }
+    });
+
+    // =========================================================================
+    // ASSIGN CAMPAIGNS WORKSPACE (AGENTS & MANAGERS WITH SELECT2 + DUAL BOXES)
+    // =========================================================================
+    let caLoadedCampMgrRows = {};
+
+    const caCampAgentsDualCfg = {
+        selectSel: '#caCampAgentsSelect',
+        selectedBoxSel: '#caCampAgentsSelectedBox',
+        unselectedBoxSel: '#caCampAgentsUnselectedBox',
+        selectedCountSel: '#caCampAgentsSelectedCount',
+        unselectedCountSel: '#caCampAgentsUnselectedCount',
+        placeholder: 'Search field agents by name, code or mobile...',
+        emptySelectedText: 'No approved agents selected.',
+        emptyUnselectedText: 'All agents permitted.',
+        getItems: () => cachedAgents.map(a => ({
+            id: a.id,
+            title: a.full_name,
+            subtitle: `${a.agent_code ? a.agent_code + ' • ' : ''}${a.mobile}`
+        }))
+    };
+
+    const caAgentCampsDualCfg = {
+        selectSel: '#caAgentCampaignsSelect',
+        selectedBoxSel: '#caAgentCampsSelectedBox',
+        unselectedBoxSel: '#caAgentCampsUnselectedBox',
+        selectedCountSel: '#caAgentCampsSelectedCount',
+        unselectedCountSel: '#caAgentCampsUnselectedCount',
+        placeholder: 'Search campaigns by title or visibility...',
+        emptySelectedText: 'No campaigns assigned.',
+        emptyUnselectedText: 'All campaigns assigned.',
+        getItems: () => cachedCampaigns.map(c => ({
+            id: c.id,
+            title: c.title,
+            subtitle: `${c.visibility} • ${c.status}`
+        }))
+    };
+
+    const caCampMgrsDualCfg = {
+        selectSel: '#caCampManagersSelect',
+        selectedBoxSel: '#caCampMgrsSelectedBox',
+        unselectedBoxSel: '#caCampMgrsUnselectedBox',
+        selectedCountSel: '#caCampMgrsSelectedCount',
+        unselectedCountSel: '#caCampMgrsUnselectedCount',
+        placeholder: 'Search backend managers by name or mobile...',
+        emptySelectedText: 'No managers assigned (blocked).',
+        emptyUnselectedText: 'All managers assigned.',
+        getItems: () => cachedManagers.map(m => ({
+            id: m.id,
+            title: m.full_name,
+            subtitle: `${m.mobile || m.email || ''}`
+        }))
+    };
+
+    const caMgrCampsDualCfg = {
+        selectSel: '#caMgrCampaignsSelect',
+        selectedBoxSel: '#caMgrCampsSelectedBox',
+        unselectedBoxSel: '#caMgrCampsUnselectedBox',
+        selectedCountSel: '#caMgrCampsSelectedCount',
+        unselectedCountSel: '#caMgrCampsUnselectedCount',
+        placeholder: 'Search campaigns by title or status...',
+        emptySelectedText: 'No campaigns assigned (blocked).',
+        emptyUnselectedText: 'All campaigns assigned.',
+        getItems: () => cachedCampaigns.map(c => ({
+            id: c.id,
+            title: c.title,
+            subtitle: `${c.category} • ${c.status}`
+        }))
+    };
+
+    $('#caTabAgentsBtn').on('click', () => {
+        $('#caTabAgentsBtn').removeClass('btn-outline-primary').addClass('btn-primary');
+        $('#caTabManagersBtn').removeClass('btn-primary').addClass('btn-outline-primary');
+        $('#caPaneManagers').addClass('d-none');
+        $('#caPaneAgents').removeClass('d-none');
+    });
+
+    $('#caTabManagersBtn').on('click', () => {
+        $('#caTabManagersBtn').removeClass('btn-outline-primary').addClass('btn-primary');
+        $('#caTabAgentsBtn').removeClass('btn-primary').addClass('btn-outline-primary');
+        $('#caPaneAgents').addClass('d-none');
+        $('#caPaneManagers').removeClass('d-none');
+    });
+
+    function loadCaCampAgents(cid) {
+        if (!cid) return;
+        PF.api('GET', `campaigns/${cid}`).done(res => {
+            const c = res.campaign;
+            if (!c) return;
+            $('#caAgentCampVisBadge').html(PF.statusBadge(c.visibility || 'public'));
+            const ids = (c.approved_agents || []).map(a => Number(a.agent_id));
+            populateDualSelectBox(caCampAgentsDualCfg, ids);
+        });
+    }
+
+    function loadCaSingleAgentCampaigns(uid) {
+        if (!uid) return;
+        PF.api('GET', `users/${uid}/campaign-access`).done(res => {
+            const ids = (res.campaigns || []).filter(c => c.is_assigned).map(c => Number(c.campaign_id));
+            populateDualSelectBox(caAgentCampsDualCfg, ids);
+        });
+    }
+
+    function loadCaCampManagers(cid) {
+        if (!cid) return;
+        PF.api('GET', `campaigns/${cid}`).done(res => {
+            const c = res.campaign;
+            if (!c) return;
+            caLoadedCampMgrRows = {};
+            const ids = [];
+            (c.assigned_managers || []).forEach(m => {
+                const mid = Number(m.manager_id);
+                caLoadedCampMgrRows[mid] = m;
+                if (m.can_view_leads !== false) ids.push(mid);
+            });
+            populateDualSelectBox(caCampMgrsDualCfg, ids);
+        });
+    }
+
+    function loadCaSingleMgrCampaigns(uid) {
+        if (!uid) return;
+        PF.api('GET', `users/${uid}/campaign-access`).done(res => {
+            const ids = (res.campaigns || []).filter(c => c.can_view_leads).map(c => Number(c.campaign_id));
+            populateDualSelectBox(caMgrCampsDualCfg, ids);
+        });
+    }
+
+    function loadCampaignAccessWorkspace() {
+        const reqCamps = PF.api('GET', 'campaigns');
+        const reqAgents = PF.api('GET', 'users', { role: 'field_agent' });
+        const reqMgrs = PF.api('GET', 'users', { role: 'backend_manager' });
+        $.when(reqCamps, reqAgents, reqMgrs).done((cRes, aRes, mRes) => {
+            cachedCampaigns = (cRes[0] && cRes[0].campaigns) || [];
+            cachedAgents = (aRes[0] && aRes[0].users) || [];
+            cachedManagers = (mRes[0] && mRes[0].users) || [];
+
+            const fillSingle = (sel, items, getLabel, curVal) => {
+                const $el = $(sel).empty();
+                items.forEach(it => $el.append(`<option value="${it.id}">${PF.esc(getLabel(it))}</option>`));
+                if (curVal && items.some(it => String(it.id) === String(curVal))) {
+                    $el.val(String(curVal));
+                }
+                initPfSelect2($el, 'Select...');
+                return Number($el.val() || 0);
+            };
+
+            const campAgentCid = fillSingle('#caAgentCampSelect', cachedCampaigns, c => `${c.title} [${c.visibility} • ${c.status}]`, $('#caAgentCampSelect').val());
+            const singleAid = fillSingle('#caSingleAgentSelect', cachedAgents, a => `${a.full_name} (${a.agent_code || ''} ${a.mobile})`, $('#caSingleAgentSelect').val());
+            const campMgrCid = fillSingle('#caMgrCampSelect', cachedCampaigns, c => `${c.title} [${c.status}]`, $('#caMgrCampSelect').val());
+            const singleMid = fillSingle('#caSingleMgrSelect', cachedManagers, m => `${m.full_name} (${m.mobile || m.email || ''})`, $('#caSingleMgrSelect').val());
+
+            if (campAgentCid) loadCaCampAgents(campAgentCid);
+            else populateDualSelectBox(caCampAgentsDualCfg, []);
+
+            if (singleAid) loadCaSingleAgentCampaigns(singleAid);
+            else populateDualSelectBox(caAgentCampsDualCfg, []);
+
+            if (campMgrCid) loadCaCampManagers(campMgrCid);
+            else populateDualSelectBox(caCampMgrsDualCfg, []);
+
+            if (singleMid) loadCaSingleMgrCampaigns(singleMid);
+            else populateDualSelectBox(caMgrCampsDualCfg, []);
+        });
+    }
+
+    $('#caAgentCampSelect').on('change', function () { loadCaCampAgents(Number($(this).val() || 0)); });
+    $('#caSingleAgentSelect').on('change', function () { loadCaSingleAgentCampaigns(Number($(this).val() || 0)); });
+    $('#caMgrCampSelect').on('change', function () { loadCaCampManagers(Number($(this).val() || 0)); });
+    $('#caSingleMgrSelect').on('change', function () { loadCaSingleMgrCampaigns(Number($(this).val() || 0)); });
+
+    $('#caSaveCampAgentsBtn').on('click', function () {
+        const cid = Number($('#caAgentCampSelect').val() || 0);
+        if (!cid) return;
+        const ids = ($('#caCampAgentsSelect').val() || []).map(Number);
+        PF.api('POST', `campaigns/${cid}/agents`, { approved_agent_ids: ids, replace_all: true })
+            .done(() => {
+                PF.toast(`Updated ${ids.length} approved agent(s) for campaign.`, 'success');
+                loadCaCampAgents(cid);
+                const curSingleAid = Number($('#caSingleAgentSelect').val() || 0);
+                if (curSingleAid) loadCaSingleAgentCampaigns(curSingleAid);
+                loadCampaigns();
+            })
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Save failed.', 'error'));
+    });
+
+    $('#caSaveSingleAgentBtn').on('click', function () {
+        const uid = Number($('#caSingleAgentSelect').val() || 0);
+        if (!uid) return;
+        const cids = ($('#caAgentCampaignsSelect').val() || []).map(Number);
+        PF.api('POST', `users/${uid}/campaign-access`, { campaign_ids: cids })
+            .done(() => {
+                PF.toast(`Assigned ${cids.length} campaign(s) to agent.`, 'success');
+                loadCaSingleAgentCampaigns(uid);
+                const curCid = Number($('#caAgentCampSelect').val() || 0);
+                if (curCid) loadCaCampAgents(curCid);
+                loadCampaigns();
+            })
+            .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Save failed.', 'error'));
+    });
+
+    $('#caSaveCampMgrsBtn').on('click', function () {
+        const cid = Number($('#caMgrCampSelect').val() || 0);
+        if (!cid) return;
+        const ids = ($('#caCampManagersSelect').val() || []).map(Number);
+        const presetName = $('#caCampMgrsPreset').val() || 'processing';
+        const presetPerms = MGR_PRESETS[presetName] || MGR_PRESETS.processing;
+        const assignments = ids.map(mid => {
+            const existing = caLoadedCampMgrRows[mid];
+            if (existing) {
+                const copy = { manager_id: mid };
+                MGR_PERM_KEYS.forEach(pk => { copy[pk] = pk === 'can_view_leads' ? true : Boolean(existing[pk]); });
+                return copy;
+            }
+            return Object.assign({ manager_id: mid }, presetPerms);
+        });
+        PF.api('POST', `campaigns/${cid}/managers`, {
+            manager_assignments: assignments,
+            restrict_managers: true
+        }).done(() => {
+            PF.toast(`Updated ${ids.length} assigned manager(s) for campaign.`, 'success');
+            loadCaCampManagers(cid);
+            const curMid = Number($('#caSingleMgrSelect').val() || 0);
+            if (curMid) loadCaSingleMgrCampaigns(curMid);
+            loadCampaigns();
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Save failed.', 'error'));
+    });
+
+    $('#caSaveSingleMgrBtn').on('click', function () {
+        const uid = Number($('#caSingleMgrSelect').val() || 0);
+        if (!uid) return;
+        const cids = ($('#caMgrCampaignsSelect').val() || []).map(Number);
+        const preset = $('#caSingleMgrPreset').val() || 'processing';
+        PF.api('POST', `users/${uid}/campaign-access`, {
+            campaign_ids: cids,
+            manager_preset: preset
+        }).done(() => {
+            PF.toast(`Assigned ${cids.length} campaign(s) to manager.`, 'success');
+            loadCaSingleMgrCampaigns(uid);
+            const curCid = Number($('#caMgrCampSelect').val() || 0);
+            if (curCid) loadCaCampManagers(curCid);
+            loadCampaigns();
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Save failed.', 'error'));
     });
 
     checkAuth();

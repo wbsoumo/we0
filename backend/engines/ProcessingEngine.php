@@ -54,7 +54,12 @@ class ProcessingEngine
         $hasAnyStmt->execute([$campaignId]);
         $hasExplicitManagers = $hasAnyStmt->fetchColumn() !== false;
 
-        if (!$hasExplicitManagers) {
+        $cSetStmt = $pdo->prepare('SELECT settings_json FROM campaigns WHERE id = ? LIMIT 1');
+        $cSetStmt->execute([$campaignId]);
+        $cSettings = json_decode((string) ($cSetStmt->fetchColumn() ?: '{}'), true) ?: [];
+        $isRestricted = !empty($cSettings['restrict_managers']);
+
+        if (!$hasExplicitManagers && !$isRestricted) {
             // Campaign has no restricted manager assignments: default processing rights enabled,
             // direct approval/credit reserved until explicitly granted by Super Admin.
             $defaults = array_fill_keys(self::MANAGER_PERMS, true);
@@ -113,7 +118,7 @@ class ProcessingEngine
         } elseif ($user['role_slug'] === 'backend_manager') {
             $where .= ' AND (
                 a.assigned_manager_id = ?
-                OR NOT EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id)
+                OR (COALESCE(c.settings_json, "") NOT LIKE \'%"restrict_managers":true%\' AND NOT EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id))
                 OR EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id AND cm.manager_id = ? AND cm.can_view_leads = 1)
             )';
             $params[] = (int) $user['id'];
@@ -1098,14 +1103,16 @@ class ProcessingEngine
                         $chatLink
                     );
                 } else {
-                    NotificationEngine::notifyRole(
-                        'backend_manager',
+                    CampaignEngine::notifyEligibleManagers(
+                        $pdo,
+                        (int) $app['campaign_id'],
                         'application_chat',
                         'Agent Message: ' . $app['app_uid'],
                         $user['full_name'] . ': ' . $preview,
                         'application',
                         $appId,
-                        $chatLink
+                        $chatLink,
+                        'can_chat'
                     );
                     NotificationEngine::notifyRole(
                         'super_admin',

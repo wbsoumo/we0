@@ -23,8 +23,8 @@ class CampaignEngine
         } elseif ($user['role_slug'] === 'backend_manager') {
             $where .= ' AND c.status IN ("published", "paused", "closed")
                         AND (
-                            NOT EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = c.id)
-                            OR EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = c.id AND cm.manager_id = ?)
+                            (COALESCE(c.settings_json, "") NOT LIKE \'%"restrict_managers":true%\' AND NOT EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = c.id))
+                            OR EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = c.id AND cm.manager_id = ? AND cm.can_view_leads = 1)
                         )';
             $params[] = (int) $user['id'];
         }
@@ -293,6 +293,7 @@ class CampaignEngine
 
         $managerIds = is_array($input['manager_ids'] ?? null) ? array_map('intval', $input['manager_ids']) : [];
         $managerAssignments = is_array($input['manager_assignments'] ?? null) ? $input['manager_assignments'] : [];
+        $settings['restrict_managers'] = !empty($input['restrict_managers']) || ($managerAssignments !== [] || $managerIds !== []);
         $approvedAgentIds = is_array($input['approved_agent_ids'] ?? null) ? array_unique(array_filter(array_map('intval', $input['approved_agent_ids']))) : null;
 
         return Database::transaction(function (PDO $pdo) use (
@@ -367,28 +368,7 @@ class CampaignEngine
 
             // Optional direct agent assignment / approval whitelist from Campaign Builder
             if ($approvedAgentIds !== null) {
-                if ($visibility === 'private') {
-                    $pdo->prepare('DELETE FROM campaign_agent_access WHERE campaign_id = ?')->execute([$campaignId]);
-                }
-                if ($approvedAgentIds !== []) {
-                    $aIns = $pdo->prepare(
-                        'INSERT INTO campaign_agent_access (campaign_id, agent_id, status, reviewed_by, reviewed_at)
-                         VALUES (?, ?, "approved", ?, NOW())
-                         ON DUPLICATE KEY UPDATE status = "approved", reviewed_by = VALUES(reviewed_by), reviewed_at = NOW()'
-                    );
-                    foreach ($approvedAgentIds as $agId) {
-                        $aIns->execute([$campaignId, $agId, $actorId]);
-                    }
-                }
-                NotificationEngine::notifyRole(
-                    'backend_manager',
-                    'campaign_published',
-                    'Campaign Published: ' . $title,
-                    'Managers ready • Lead queue open for ' . $title,
-                    'campaign',
-                    $campaignId,
-                    '/manager/'
-                );
+                self::syncCampaignApprovedAgents($pdo, $campaignId, $approvedAgentIds, $actorId, $visibility === 'private');
             }
 
             Security::auditLog($actorId, $id > 0 ? 'campaign.updated' : 'campaign.created', 'campaign', $campaignId, [
@@ -430,8 +410,9 @@ class CampaignEngine
                         );
                     }
                 }
-                NotificationEngine::notifyRole(
-                    'backend_manager',
+                self::notifyEligibleManagers(
+                    $pdo,
+                    $campaignId,
                     'campaign_published',
                     'Campaign Published: ' . $title,
                     'Managers ready • Lead queue open for ' . $title,
@@ -490,8 +471,9 @@ class CampaignEngine
                     $link
                 );
             }
-            NotificationEngine::notifyRole(
-                'backend_manager',
+            self::notifyEligibleManagers(
+                $pdo,
+                $campaignId,
                 'campaign_published',
                 'Campaign LIVE Now: ' . $c['title'],
                 'Queue open for incoming applications.',
@@ -756,5 +738,320 @@ class CampaignEngine
                 '/manager/'
             );
         }
+    }
+
+    public static function syncCampaignApprovedAgents(
+        PDO $pdo,
+        int $campaignId,
+        array $approvedAgentIds,
+        int $actorId,
+        bool $replaceAllApproved = true
+    ): void {
+        $cleanIds = array_values(array_unique(array_filter(array_map('intval', $approvedAgentIds), static fn(int $v): bool => $v > 0)));
+        $prevStmt = $pdo->prepare('SELECT agent_id FROM campaign_agent_access WHERE campaign_id = ? AND status = "approved"');
+        $prevStmt->execute([$campaignId]);
+        $prevApproved = array_map('intval', $prevStmt->fetchAll(PDO::FETCH_COLUMN));
+
+        if ($replaceAllApproved) {
+            if ($cleanIds === []) {
+                $pdo->prepare('DELETE FROM campaign_agent_access WHERE campaign_id = ? AND status = "approved"')->execute([$campaignId]);
+            } else {
+                $ph = implode(',', array_fill(0, count($cleanIds), '?'));
+                $del = $pdo->prepare("DELETE FROM campaign_agent_access WHERE campaign_id = ? AND status = 'approved' AND agent_id NOT IN ({$ph})");
+                $del->execute(array_merge([$campaignId], $cleanIds));
+            }
+        }
+
+        if ($cleanIds !== []) {
+            $aIns = $pdo->prepare(
+                'INSERT INTO campaign_agent_access (campaign_id, agent_id, status, reviewed_by, reviewed_at)
+                 VALUES (?, ?, "approved", ?, NOW())
+                 ON DUPLICATE KEY UPDATE status = "approved", reviewed_by = VALUES(reviewed_by), reviewed_at = NOW()'
+            );
+            foreach ($cleanIds as $agId) {
+                $aIns->execute([$campaignId, $agId, $actorId]);
+            }
+            $newlyApproved = array_values(array_diff($cleanIds, $prevApproved));
+            if ($newlyApproved !== []) {
+                $tStmt = $pdo->prepare('SELECT title, status FROM campaigns WHERE id = ? LIMIT 1');
+                $tStmt->execute([$campaignId]);
+                $cRow = $tStmt->fetch();
+                if ($cRow && ($cRow['status'] ?? '') === 'published') {
+                    NotificationEngine::notifyUsers(
+                        $newlyApproved,
+                        'campaign_access_approved',
+                        'Campaign Assigned: ' . $cRow['title'],
+                        'Tap to fill customer details or join live queue.',
+                        'campaign',
+                        $campaignId,
+                        'pulseflow://campaign/' . $campaignId . '/form'
+                    );
+                }
+            }
+        }
+    }
+
+    public static function setCampaignRestrictManagers(PDO $pdo, int $campaignId, bool $restrict): void
+    {
+        $stmt = $pdo->prepare('SELECT settings_json FROM campaigns WHERE id = ? LIMIT 1');
+        $stmt->execute([$campaignId]);
+        $raw = (string) ($stmt->fetchColumn() ?: '{}');
+        $settings = json_decode($raw, true);
+        if (!is_array($settings)) {
+            $settings = [];
+        }
+        $settings['restrict_managers'] = $restrict;
+        $pdo->prepare('UPDATE campaigns SET settings_json = ? WHERE id = ?')
+            ->execute([json_encode($settings, JSON_UNESCAPED_UNICODE), $campaignId]);
+    }
+
+    public static function getEligibleManagerIdsForCampaign(PDO $pdo, int $campaignId, string $perm = 'can_view_leads'): array
+    {
+        $allowedPerms = [
+            'can_view_leads', 'can_view_customer', 'can_view_docs', 'can_chat',
+            'can_request_otp', 'can_mark_wrong_otp', 'can_update_status', 'can_complete',
+        ];
+        $safePerm = in_array($perm, $allowedPerms, true) ? $perm : 'can_view_leads';
+
+        $chk = $pdo->prepare('SELECT 1 FROM campaign_managers WHERE campaign_id = ? LIMIT 1');
+        $chk->execute([$campaignId]);
+        $hasExplicit = $chk->fetchColumn() !== false;
+
+        $sStmt = $pdo->prepare('SELECT settings_json FROM campaigns WHERE id = ? LIMIT 1');
+        $sStmt->execute([$campaignId]);
+        $settings = json_decode((string) ($sStmt->fetchColumn() ?: '{}'), true) ?: [];
+        $restricted = !empty($settings['restrict_managers']);
+
+        if ($hasExplicit || $restricted) {
+            $stmt = $pdo->prepare(
+                "SELECT cm.manager_id
+                 FROM campaign_managers cm
+                 INNER JOIN users u ON u.id = cm.manager_id AND u.status = 'active'
+                 WHERE cm.campaign_id = ? AND cm.{$safePerm} = 1"
+            );
+            $stmt->execute([$campaignId]);
+            return array_values(array_unique(array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN))));
+        }
+
+        $uStmt = $pdo->query(
+            'SELECT u.id FROM users u
+             INNER JOIN roles r ON r.id = u.role_id AND r.slug = "backend_manager"
+             WHERE u.status = "active"'
+        );
+        return array_values(array_unique(array_map('intval', $uStmt->fetchAll(PDO::FETCH_COLUMN))));
+    }
+
+    public static function notifyEligibleManagers(
+        PDO $pdo,
+        int $campaignId,
+        string $eventType,
+        string $title,
+        string $body,
+        ?string $entityType = null,
+        ?int $entityId = null,
+        ?string $deepLink = null,
+        string $perm = 'can_view_leads'
+    ): void {
+        $mgrIds = self::getEligibleManagerIdsForCampaign($pdo, $campaignId, $perm);
+        if ($mgrIds === []) {
+            return;
+        }
+        NotificationEngine::notifyUsers($mgrIds, $eventType, $title, $body, $entityType, $entityId, $deepLink);
+    }
+
+    public static function getUserCampaignAccessSummary(int $userId): array
+    {
+        $pdo = Database::pdo();
+        $uStmt = $pdo->prepare(
+            'SELECT u.id, u.agent_code, u.full_name, u.mobile, u.email, u.status, r.slug AS role_slug
+             FROM users u INNER JOIN roles r ON r.id = u.role_id
+             WHERE u.id = ? LIMIT 1'
+        );
+        $uStmt->execute([$userId]);
+        $user = $uStmt->fetch();
+        if (!$user || !in_array($user['role_slug'], ['field_agent', 'backend_manager'], true)) {
+            Response::error('Valid Field Agent or Backend Manager not found.', 404);
+        }
+
+        $campaigns = $pdo->query(
+            'SELECT id, title, category, status, visibility, allow_direct_public, commission_amount, settings_json
+             FROM campaigns ORDER BY priority_weight DESC, title ASC'
+        )->fetchAll();
+
+        if ($user['role_slug'] === 'field_agent') {
+            $aStmt = $pdo->prepare('SELECT campaign_id, status FROM campaign_agent_access WHERE agent_id = ?');
+            $aStmt->execute([$userId]);
+            $accMap = [];
+            foreach ($aStmt->fetchAll() as $ar) {
+                $accMap[(int) $ar['campaign_id']] = (string) $ar['status'];
+            }
+            $rows = [];
+            foreach ($campaigns as $c) {
+                $cid = (int) $c['id'];
+                $vis = (string) ($c['visibility'] ?? 'public');
+                $acc = $accMap[$cid] ?? 'none';
+                $isPermitted = ($acc === 'approved') || ($vis === 'public' && !empty($c['allow_direct_public']));
+                $rows[] = [
+                    'campaign_id'   => $cid,
+                    'title'         => (string) $c['title'],
+                    'category'      => (string) $c['category'],
+                    'status'        => (string) $c['status'],
+                    'visibility'    => $vis,
+                    'access_status' => $acc,
+                    'is_assigned'   => $acc === 'approved',
+                    'is_effective'  => $isPermitted,
+                ];
+            }
+            return ['user' => $user, 'campaigns' => $rows];
+        }
+
+        $mStmt = $pdo->prepare('SELECT * FROM campaign_managers WHERE manager_id = ?');
+        $mStmt->execute([$userId]);
+        $mgrMap = [];
+        foreach ($mStmt->fetchAll() as $mr) {
+            $mgrMap[(int) $mr['campaign_id']] = $mr;
+        }
+        $cntRows = $pdo->query('SELECT campaign_id, COUNT(*) AS cnt FROM campaign_managers GROUP BY campaign_id')->fetchAll();
+        $cntMap = [];
+        foreach ($cntRows as $cr) {
+            $cntMap[(int) $cr['campaign_id']] = (int) $cr['cnt'];
+        }
+        $rows = [];
+        foreach ($campaigns as $c) {
+            $cid = (int) $c['id'];
+            $settings = json_decode((string) ($c['settings_json'] ?? '{}'), true) ?: [];
+            $restricted = !empty($settings['restrict_managers']);
+            $explicitRow = $mgrMap[$cid] ?? null;
+            $explicitAssigned = $explicitRow !== null && !empty($explicitRow['can_view_leads']);
+            $globalDefault = !$restricted && empty($cntMap[$cid]);
+            $rows[] = [
+                'campaign_id'    => $cid,
+                'title'          => (string) $c['title'],
+                'category'       => (string) $c['category'],
+                'status'         => (string) $c['status'],
+                'visibility'     => (string) ($c['visibility'] ?? 'public'),
+                'is_assigned'    => $explicitRow !== null,
+                'can_view_leads' => $explicitAssigned,
+                'is_global_open' => $globalDefault,
+                'is_effective'   => $explicitAssigned || $globalDefault,
+            ];
+        }
+        return ['user' => $user, 'campaigns' => $rows];
+    }
+
+    public static function syncUserCampaignAccess(int $userId, array $campaignIds, int $actorId, string $managerPreset = 'processing'): array
+    {
+        $cleanIds = array_values(array_unique(array_filter(array_map('intval', $campaignIds), static fn(int $v): bool => $v > 0)));
+        $summary = self::getUserCampaignAccessSummary($userId);
+        $role = $summary['user']['role_slug'];
+
+        Database::transaction(function (PDO $pdo) use ($userId, $role, $cleanIds, $actorId, $managerPreset): void {
+            if ($role === 'field_agent') {
+                $prevStmt = $pdo->prepare('SELECT campaign_id FROM campaign_agent_access WHERE agent_id = ? AND status = "approved"');
+                $prevStmt->execute([$userId]);
+                $prevIds = array_map('intval', $prevStmt->fetchAll(PDO::FETCH_COLUMN));
+
+                if ($cleanIds === []) {
+                    $pdo->prepare('DELETE FROM campaign_agent_access WHERE agent_id = ? AND status = "approved"')->execute([$userId]);
+                } else {
+                    $ph = implode(',', array_fill(0, count($cleanIds), '?'));
+                    $del = $pdo->prepare("DELETE FROM campaign_agent_access WHERE agent_id = ? AND status = 'approved' AND campaign_id NOT IN ({$ph})");
+                    $del->execute(array_merge([$userId], $cleanIds));
+                }
+
+                if ($cleanIds !== []) {
+                    $ins = $pdo->prepare(
+                        'INSERT INTO campaign_agent_access (campaign_id, agent_id, status, reviewed_by, reviewed_at)
+                         VALUES (?, ?, "approved", ?, NOW())
+                         ON DUPLICATE KEY UPDATE status = "approved", reviewed_by = VALUES(reviewed_by), reviewed_at = NOW()'
+                    );
+                    foreach ($cleanIds as $cid) {
+                        $ins->execute([$cid, $userId, $actorId]);
+                    }
+                }
+                $newlyAdded = array_values(array_diff($cleanIds, $prevIds));
+                if ($newlyAdded !== []) {
+                    $ph2 = implode(',', array_fill(0, count($newlyAdded), '?'));
+                    $cStmt = $pdo->prepare("SELECT id, title FROM campaigns WHERE id IN ({$ph2}) AND status = 'published'");
+                    $cStmt->execute($newlyAdded);
+                    foreach ($cStmt->fetchAll() as $cr) {
+                        NotificationEngine::notifyUser(
+                            $userId,
+                            'campaign_access_approved',
+                            'Campaign Assigned: ' . $cr['title'],
+                            'Tap to submit leads or view campaign details.',
+                            'campaign',
+                            (int) $cr['id'],
+                            'pulseflow://campaign/' . $cr['id'] . '/form'
+                        );
+                    }
+                }
+                Security::auditLog($actorId, 'agent.campaigns_synced', 'user', $userId, ['campaign_ids' => $cleanIds]);
+                return;
+            }
+
+            // backend_manager assignment sync
+            $presets = [
+                'all' => ['can_view_leads' => 1, 'can_view_customer' => 1, 'can_view_docs' => 1, 'can_chat' => 1, 'can_request_otp' => 1, 'can_mark_wrong_otp' => 1, 'can_update_status' => 1, 'can_complete' => 1, 'can_push_admin_review' => 1, 'can_direct_approve' => 1, 'can_approve_with_credit' => 1, 'can_reject' => 1, 'can_hold' => 1],
+                'processing' => ['can_view_leads' => 1, 'can_view_customer' => 1, 'can_view_docs' => 1, 'can_chat' => 1, 'can_request_otp' => 1, 'can_mark_wrong_otp' => 1, 'can_update_status' => 1, 'can_complete' => 1, 'can_push_admin_review' => 1, 'can_direct_approve' => 0, 'can_approve_with_credit' => 0, 'can_reject' => 1, 'can_hold' => 1],
+                'review' => ['can_view_leads' => 1, 'can_view_customer' => 1, 'can_view_docs' => 1, 'can_chat' => 0, 'can_request_otp' => 0, 'can_mark_wrong_otp' => 0, 'can_update_status' => 0, 'can_complete' => 0, 'can_push_admin_review' => 1, 'can_direct_approve' => 0, 'can_approve_with_credit' => 0, 'can_reject' => 1, 'can_hold' => 1],
+                'approval' => ['can_view_leads' => 1, 'can_view_customer' => 1, 'can_view_docs' => 1, 'can_chat' => 1, 'can_request_otp' => 1, 'can_mark_wrong_otp' => 1, 'can_update_status' => 1, 'can_complete' => 1, 'can_push_admin_review' => 1, 'can_direct_approve' => 1, 'can_approve_with_credit' => 1, 'can_reject' => 1, 'can_hold' => 1],
+            ];
+            $pCfg = $presets[$managerPreset] ?? $presets['processing'];
+
+            // Find campaigns where this manager was previously assigned before removing
+            $prevStmt = $pdo->prepare('SELECT campaign_id FROM campaign_managers WHERE manager_id = ?');
+            $prevStmt->execute([$userId]);
+            $prevCids = array_map('intval', $prevStmt->fetchAll(PDO::FETCH_COLUMN));
+
+            if ($cleanIds === []) {
+                $pdo->prepare('DELETE FROM campaign_managers WHERE manager_id = ?')->execute([$userId]);
+            } else {
+                $ph = implode(',', array_fill(0, count($cleanIds), '?'));
+                $del = $pdo->prepare("DELETE FROM campaign_managers WHERE manager_id = ? AND campaign_id NOT IN ({$ph})");
+                $del->execute(array_merge([$userId], $cleanIds));
+            }
+
+            // Lock previously assigned campaigns as restricted if this manager was their last explicit manager
+            foreach (array_diff($prevCids, $cleanIds) as $removedCid) {
+                self::setCampaignRestrictManagers($pdo, $removedCid, true);
+            }
+
+            if ($cleanIds !== []) {
+                $ins = $pdo->prepare(
+                    'INSERT INTO campaign_managers
+                     (campaign_id, manager_id, can_process, can_verify_otp,
+                      can_view_leads, can_view_customer, can_view_docs, can_chat,
+                      can_request_otp, can_mark_wrong_otp, can_update_status, can_complete,
+                      can_push_admin_review, can_direct_approve, can_approve_with_credit, can_reject, can_hold)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     ON DUPLICATE KEY UPDATE can_view_leads = 1'
+                );
+                foreach ($cleanIds as $cid) {
+                    $ins->execute([
+                        $cid,
+                        $userId,
+                        $pCfg['can_update_status'],
+                        $pCfg['can_request_otp'],
+                        $pCfg['can_view_leads'],
+                        $pCfg['can_view_customer'],
+                        $pCfg['can_view_docs'],
+                        $pCfg['can_chat'],
+                        $pCfg['can_request_otp'],
+                        $pCfg['can_mark_wrong_otp'],
+                        $pCfg['can_update_status'],
+                        $pCfg['can_complete'],
+                        $pCfg['can_push_admin_review'],
+                        $pCfg['can_direct_approve'],
+                        $pCfg['can_approve_with_credit'],
+                        $pCfg['can_reject'],
+                        $pCfg['can_hold'],
+                    ]);
+                }
+            }
+            Security::auditLog($actorId, 'manager.campaigns_synced', 'user', $userId, ['campaign_ids' => $cleanIds, 'preset' => $managerPreset]);
+        });
+
+        return self::getUserCampaignAccessSummary($userId);
     }
 }

@@ -293,8 +293,9 @@ class QueueEngine
             Security::auditLog((int) $agent['id'], $saveAsDraft ? 'application.draft_saved' : 'application.submitted', 'application', $appId, ['campaign_id' => $campaignId]);
 
             if (!$saveAsDraft) {
-                NotificationEngine::notifyRole(
-                    'backend_manager',
+                CampaignEngine::notifyEligibleManagers(
+                    $pdo,
+                    $campaignId,
                     'application_submitted',
                     'New Application Queued: ' . $appUid,
                     $campaign['title'] . ' • ' . $customerName . ($priority > 1 ? (' (P' . $priority . ')') : ''),
@@ -404,8 +405,9 @@ class QueueEngine
 
             Security::auditLog((int) $agent['id'], 'application.draft_launched', 'application', $appId);
 
-            NotificationEngine::notifyRole(
-                'backend_manager',
+            CampaignEngine::notifyEligibleManagers(
+                $pdo,
+                $campaignId,
                 'application_submitted',
                 'New Application Queued: ' . $app['app_uid'],
                 $campaign['title'] . ' • ' . $app['customer_name'],
@@ -623,7 +625,10 @@ class QueueEngine
                        WHERE ma.user_id = u.id AND ma.work_date = CURDATE() AND ma.checked_out_at IS NULL
                    )
                    AND (
-                       NOT EXISTS (SELECT 1 FROM campaign_managers cm2 WHERE cm2.campaign_id = ?)
+                       (
+                           COALESCE((SELECT c2.settings_json FROM campaigns c2 WHERE c2.id = ? LIMIT 1), "") NOT LIKE \'%"restrict_managers":true%\'
+                           AND NOT EXISTS (SELECT 1 FROM campaign_managers cm2 WHERE cm2.campaign_id = ?)
+                       )
                        OR EXISTS (
                            SELECT 1 FROM campaign_managers cm
                            WHERE cm.campaign_id = ? AND cm.manager_id = u.id AND cm.can_view_leads = 1 AND cm.can_update_status = 1
@@ -650,7 +655,7 @@ class QueueEngine
             foreach ($queued as $app) {
                 $cid = (int) $app['campaign_id'];
                 $mStmt = $pdo->prepare($mgrSql);
-                $mStmt->execute([$defaultMaxActive, $hbTtl, $cid, $cid]);
+                $mStmt->execute([$defaultMaxActive, $hbTtl, $cid, $cid, $cid]);
                 $mgr = $mStmt->fetch();
                 if (!$mgr) {
                     continue;
@@ -756,10 +761,10 @@ class QueueEngine
                 $params[] = $campaignId;
             }
 
-            // Enforce manager campaign permissions if campaign has explicit managers assigned
+            // Enforce manager campaign permissions if campaign has explicit managers assigned or restriction flag
             if ($manager['role_slug'] !== 'super_admin') {
                 $where .= ' AND (
-                    NOT EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id)
+                    (COALESCE(c.settings_json, "") NOT LIKE \'%"restrict_managers":true%\' AND NOT EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id))
                     OR EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id AND cm.manager_id = ? AND cm.can_view_leads = 1 AND cm.can_update_status = 1)
                 )';
                 $params[] = $managerId;
@@ -911,7 +916,7 @@ class QueueEngine
             $params[] = (int) $user['id'];
         } elseif ($user['role_slug'] === 'backend_manager') {
             $where .= ' AND (
-                NOT EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id)
+                (COALESCE(c.settings_json, "") NOT LIKE \'%"restrict_managers":true%\' AND NOT EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id))
                 OR EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id AND cm.manager_id = ? AND cm.can_view_leads = 1)
             )';
             $params[] = (int) $user['id'];

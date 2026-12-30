@@ -282,14 +282,26 @@ class ReportEngine
 
         $pendingQueueStmt = $pdo->prepare(
             'SELECT COUNT(*) FROM applications a
+             INNER JOIN campaigns c ON c.id = a.campaign_id
              WHERE a.status = "Queued"
                AND (
-                   NOT EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id)
+                   (COALESCE(c.settings_json, "") NOT LIKE \'%"restrict_managers":true%\' AND NOT EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id))
                    OR EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = a.campaign_id AND cm.manager_id = ? AND cm.can_view_leads = 1)
                )'
         );
         $pendingQueueStmt->execute([$managerId]);
         $pendingQueue = (int) $pendingQueueStmt->fetchColumn();
+
+        $liveCampStmt = $pdo->prepare(
+            'SELECT COUNT(*) FROM campaigns c
+             WHERE c.status = "published"
+               AND (
+                   (COALESCE(c.settings_json, "") NOT LIKE \'%"restrict_managers":true%\' AND NOT EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = c.id))
+                   OR EXISTS (SELECT 1 FROM campaign_managers cm WHERE cm.campaign_id = c.id AND cm.manager_id = ? AND cm.can_view_leads = 1)
+               )'
+        );
+        $liveCampStmt->execute([$managerId]);
+        $liveCampaignsCount = (int) $liveCampStmt->fetchColumn();
 
         $unreadStmt = $pdo->prepare(
             'SELECT COUNT(*) FROM notifications n
@@ -304,7 +316,7 @@ class ReportEngine
             'assigned_active'     => $detail['metrics']['active_assigned'],
             'completed_total'     => $detail['metrics']['completed_total'],
             'pending_queue'       => $pendingQueue,
-            'live_campaigns'      => (int) $pdo->query('SELECT COUNT(*) FROM campaigns WHERE status = "published"')->fetchColumn(),
+            'live_campaigns'      => $liveCampaignsCount,
             'profile'             => $detail['profile'],
             'metrics'             => $detail['metrics'],
             'today_attendance'    => $detail['today_attendance'],
@@ -416,12 +428,16 @@ class ReportEngine
         $statsStmt->execute([$agentId]);
         $stats = $statsStmt->fetch() ?: [];
 
-        $liveCount = (int) $pdo->query(
-            'SELECT COUNT(*) FROM campaigns
-             WHERE status = "published"
-               AND (starts_at IS NULL OR starts_at <= NOW())
-               AND (ends_at IS NULL OR ends_at >= NOW())'
-        )->fetchColumn();
+        $liveStmt = $pdo->prepare(
+            'SELECT COUNT(*) FROM campaigns c
+             LEFT JOIN campaign_agent_access caa ON caa.campaign_id = c.id AND caa.agent_id = ?
+             WHERE c.status = "published"
+               AND (c.starts_at IS NULL OR c.starts_at <= NOW())
+               AND (c.ends_at IS NULL OR c.ends_at >= NOW())
+               AND (c.visibility IN ("public", "need_approval") OR (c.visibility = "private" AND caa.status = "approved"))'
+        );
+        $liveStmt->execute([$agentId]);
+        $liveCount = (int) $liveStmt->fetchColumn();
 
         return [
             'wallet'          => $wallet,

@@ -186,13 +186,9 @@ try {
                 }
             }
             if ($user['role_slug'] === 'backend_manager') {
-                $cmChk = Database::pdo()->prepare('SELECT 1 FROM campaign_managers WHERE campaign_id = ? LIMIT 1');
-                $cmChk->execute([$idSeg]);
-                if ($cmChk->fetchColumn() !== false) {
-                    $perms = ProcessingEngine::getManagerCampaignPermissions(Database::pdo(), $idSeg, $user);
-                    if (empty($perms['can_view_leads'])) {
-                        Response::error('Access denied: you are not assigned to this campaign.', 403);
-                    }
+                $perms = ProcessingEngine::getManagerCampaignPermissions(Database::pdo(), $idSeg, $user);
+                if (empty($perms['can_view_leads'])) {
+                    Response::error('Access denied: you are not assigned to this campaign.', 403);
                 }
             }
             Response::success(['campaign' => $c]);
@@ -225,11 +221,29 @@ try {
             }
             $in = getRequestInput();
             $assignments = is_array($in['manager_assignments'] ?? null) ? $in['manager_assignments'] : [];
-            Database::transaction(static function (PDO $pdo) use ($idSeg, $assignments, $admin): void {
+            $restrictManagers = isset($in['restrict_managers']) ? !empty($in['restrict_managers']) : true;
+            Database::transaction(static function (PDO $pdo) use ($idSeg, $assignments, $restrictManagers, $admin): void {
+                CampaignEngine::setCampaignRestrictManagers($pdo, $idSeg, $restrictManagers || $assignments !== []);
                 CampaignEngine::syncCampaignManagers($pdo, $idSeg, $assignments);
                 Security::auditLog((int) $admin['id'], 'campaign.managers_updated', 'campaign', $idSeg);
             });
             Response::success(['campaign' => CampaignEngine::getCampaign($idSeg)], 'Project manager permissions updated.');
+        }
+
+        if ($method === 'POST' && $idSeg !== null && $subAction === 'agents') {
+            $admin = Security::requireAuth(['super_admin']);
+            $c = CampaignEngine::getCampaign($idSeg);
+            if (!$c) {
+                Response::error('Campaign not found.', 404);
+            }
+            $in = getRequestInput();
+            $agentIds = is_array($in['approved_agent_ids'] ?? null) ? $in['approved_agent_ids'] : [];
+            $replaceAll = !isset($in['replace_all']) || !empty($in['replace_all']);
+            Database::transaction(static function (PDO $pdo) use ($idSeg, $agentIds, $replaceAll, $admin): void {
+                CampaignEngine::syncCampaignApprovedAgents($pdo, $idSeg, $agentIds, (int) $admin['id'], $replaceAll);
+                Security::auditLog((int) $admin['id'], 'campaign.agents_updated', 'campaign', $idSeg, ['count' => count($agentIds)]);
+            });
+            Response::success(['campaign' => CampaignEngine::getCampaign($idSeg)], 'Campaign approved agents updated.');
         }
 
         if ($method === 'POST' && $idSeg !== null && $subAction === 'apply') {
@@ -355,6 +369,20 @@ try {
 
     if ($resource === 'users') {
         $admin = Security::requireAuth(['super_admin']);
+        if ($idSeg !== null && $subAction === 'campaign-access') {
+            if ($method === 'GET') {
+                Response::success(CampaignEngine::getUserCampaignAccessSummary($idSeg));
+            }
+            if ($method === 'POST') {
+                $in = getRequestInput();
+                $campaignIds = is_array($in['campaign_ids'] ?? null) ? $in['campaign_ids'] : [];
+                $preset = (string) ($in['manager_preset'] ?? 'processing');
+                Response::success(
+                    CampaignEngine::syncUserCampaignAccess($idSeg, $campaignIds, (int) $admin['id'], $preset),
+                    'User campaign access updated.'
+                );
+            }
+        }
         if ($method === 'GET') {
             Security::closeSessionIfOpen();
             $role = isset($_GET['role']) ? trim((string) $_GET['role']) : null;
