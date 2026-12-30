@@ -577,6 +577,14 @@ try {
             Response::success(['application' => $app], 'Draft lead sent to queue.');
         }
 
+        if ($method === 'POST' && $idSeg !== null && $subAction === 'resubmit-documents') {
+            $agent = Security::requireAuth(['field_agent', 'super_admin']);
+            Security::requireRolePermission($agent, 'applications.submit');
+            $in = getRequestInput();
+            $app = ProcessingEngine::resubmitDocuments($idSeg, $agent, $in, $_FILES);
+            Response::success(['application' => $app], 'Documents submitted for re-verification.');
+        }
+
         if ($method === 'GET' && $idSeg !== null && ($segments[2] ?? '') === '') {
             $user = Security::requireAuth();
             Response::success([

@@ -40,6 +40,7 @@ class AgentStore extends ChangeNotifier {
   String? pendingDeepLink;
   void Function(String deepLink)? onDeepLinkRequested;
   void Function(ApplicationRecord application)? onAutoOpenChatRequested;
+  void Function(ApplicationRecord application)? onDocumentsRequiredRequested;
   Map<String, dynamic>? activeLiveBanner;
   Map<String, dynamic>? activeOtpPrompt;
   Map<String, dynamic>? activeOutcomePrompt;
@@ -48,6 +49,7 @@ class AgentStore extends ChangeNotifier {
   final Set<int> _promptedOtpReqIds = {};
   final Map<int, String> _prevAppStatuses = {};
   final Set<int> _autoOpenedAssignedAppIds = {};
+  final Set<int> _autoOpenedDocsAppIds = {};
 
   AgentStore({
     AgentRepository? repositoryOverride,
@@ -129,15 +131,22 @@ class AgentStore extends ChangeNotifier {
       if (hadBaseline &&
           prevStatus != null &&
           const ['New', 'Submitted', 'Queued'].contains(prevStatus) &&
-          const [
-            'Assigned',
-            'Processing',
-            'OTP Required',
-            'Documents Required',
-          ].contains(app.status) &&
+          const ['Assigned', 'Processing', 'OTP Required'].contains(app.status) &&
           !_autoOpenedAssignedAppIds.contains(app.id)) {
         _autoOpenedAssignedAppIds.add(app.id);
         onAutoOpenChatRequested?.call(app);
+      }
+
+      // Auto-open Documents Re-Upload screen when Admin or Manager marks lead Documents Required
+      if (hadBaseline &&
+          prevStatus != null &&
+          prevStatus != 'Documents Required' &&
+          app.status == 'Documents Required' &&
+          !_autoOpenedDocsAppIds.contains(app.id)) {
+        _autoOpenedDocsAppIds.add(app.id);
+        onDocumentsRequiredRequested?.call(app);
+      } else if (app.status != 'Documents Required') {
+        _autoOpenedDocsAppIds.remove(app.id);
       }
 
       // Real-time Verified / Credited completion popup
@@ -539,6 +548,41 @@ class AgentStore extends ChangeNotifier {
     );
     _lastSyncToken = '';
     unawaited(refreshAll(silent: true));
+    return rec;
+  }
+
+  Future<ApplicationRecord> resubmitDocuments({
+    required int appId,
+    required String customerName,
+    required String customerMobile,
+    String? customerEmail,
+    required Map<String, String> formData,
+    Map<String, String> filePaths = const {},
+    Map<String, String> fileNames = const {},
+    String note = '',
+  }) async {
+    final rec = await repository.resubmitDocuments(
+      appId: appId,
+      customerName: customerName,
+      customerMobile: customerMobile,
+      customerEmail: customerEmail,
+      formData: formData,
+      filePaths: filePaths,
+      fileNames: fileNames,
+      note: note,
+    );
+    _autoOpenedDocsAppIds.remove(appId);
+    final idx = applications.indexWhere((a) => a.id == appId);
+    if (idx != -1) {
+      applications = [
+        ...applications.sublist(0, idx),
+        rec,
+        ...applications.sublist(idx + 1),
+      ];
+    }
+    _lastSyncToken = '';
+    unawaited(refreshAll(silent: true));
+    notifyListeners();
     return rec;
   }
 

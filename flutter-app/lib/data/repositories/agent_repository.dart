@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:http/http.dart' as http;
 import '../../core/network/api_client.dart';
 import '../models/agent_user.dart';
@@ -121,7 +122,22 @@ class AgentRepository {
     String? fileName,
   }) async {
     if (filePath != null && filePath.isNotEmpty) {
-      final file = await http.MultipartFile.fromPath('attachment', filePath);
+      final f = File(filePath);
+      if (!await f.exists()) {
+        throw ApiException('Selected file is no longer accessible.', 422);
+      }
+      final bytes = await f.readAsBytes();
+      if (bytes.isEmpty) {
+        throw ApiException('Selected file is empty (0 bytes).', 422);
+      }
+      final resolvedName = (fileName != null && fileName.trim().isNotEmpty)
+          ? fileName.trim()
+          : f.uri.pathSegments.last;
+      final file = http.MultipartFile.fromBytes(
+        'attachment',
+        bytes,
+        filename: resolvedName,
+      );
       final res = await apiClient.postMultipart(
         'applications/$appId/notes',
         {'note': message, 'is_internal': '0'},
@@ -246,6 +262,66 @@ class AgentRepository {
       'customer_mobile': customerMobile,
       'customer_email': customerEmail,
       'form_data': formData,
+    });
+    return ApplicationRecord.fromJson(
+      (res['application'] as Map).cast<String, dynamic>(),
+    );
+  }
+
+  Future<ApplicationRecord> resubmitDocuments({
+    required int appId,
+    required String customerName,
+    required String customerMobile,
+    String? customerEmail,
+    required Map<String, String> formData,
+    Map<String, String> filePaths = const {},
+    Map<String, String> fileNames = const {},
+    String note = '',
+  }) async {
+    if (filePaths.isNotEmpty) {
+      final fields = <String, String>{
+        'customer_name': customerName,
+        'customer_mobile': customerMobile,
+        if (customerEmail != null && customerEmail.isNotEmpty)
+          'customer_email': customerEmail,
+        'form_data': jsonEncode(formData),
+        if (note.isNotEmpty) 'note': note,
+      };
+      final multipartFiles = <http.MultipartFile>[];
+      for (final entry in filePaths.entries) {
+        final f = File(entry.value);
+        if (!await f.exists()) continue;
+        final bytes = await f.readAsBytes();
+        if (bytes.isEmpty) continue;
+        final fname = fileNames[entry.key]?.trim();
+        multipartFiles.add(
+          http.MultipartFile.fromBytes(
+            'doc_${entry.key}',
+            bytes,
+            filename: (fname != null && fname.isNotEmpty)
+                ? fname
+                : f.uri.pathSegments.last,
+          ),
+        );
+      }
+      if (multipartFiles.isNotEmpty) {
+        final res = await apiClient.postMultipart(
+          'applications/$appId/resubmit-documents',
+          fields,
+          multipartFiles,
+        );
+        return ApplicationRecord.fromJson(
+          (res['application'] as Map).cast<String, dynamic>(),
+        );
+      }
+    }
+
+    final res = await apiClient.post('applications/$appId/resubmit-documents', {
+      'customer_name': customerName,
+      'customer_mobile': customerMobile,
+      'customer_email': customerEmail,
+      'form_data': formData,
+      if (note.isNotEmpty) 'note': note,
     });
     return ApplicationRecord.fromJson(
       (res['application'] as Map).cast<String, dynamic>(),

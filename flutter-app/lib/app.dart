@@ -14,6 +14,7 @@ import 'features/notifications/notifications_screen.dart';
 import 'features/profile/profile_settings_screen.dart';
 import 'features/queue/application_chat_screen.dart';
 import 'features/queue/application_history_screen.dart';
+import 'features/queue/document_resubmit_screen.dart';
 import 'features/queue/live_queue_screen.dart';
 import 'features/queue/provider_otp_dialog.dart';
 import 'features/wallet/wallet_screen.dart';
@@ -49,6 +50,7 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
     _store = widget.storeOverride ?? AgentStore();
     _store.onDeepLinkRequested = _handleDeepLink;
     _store.onAutoOpenChatRequested = _handleAutoOpenChat;
+    _store.onDocumentsRequiredRequested = _handleOpenDocumentsResubmit;
     _store.addListener(_onStoreChanged);
     _splashDone = widget.skipSplash;
     if (!_store.initialized) {
@@ -69,6 +71,20 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
         MaterialPageRoute(
           builder: (_) =>
               ApplicationChatScreen(store: _store, application: app),
+        ),
+      );
+    });
+  }
+
+  void _handleOpenDocumentsResubmit(ApplicationRecord app) {
+    FcmService.instance.playAlertBell();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final nav = _navigatorKey.currentState;
+      if (nav == null || !_store.authenticated) return;
+      nav.push(
+        MaterialPageRoute(
+          builder: (_) =>
+              DocumentResubmitScreen(store: _store, application: app),
         ),
       );
     });
@@ -229,15 +245,24 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
       if (match.isNotEmpty) {
         nav.push(
           MaterialPageRoute(
-            builder: (_) => sub == 'detail'
-                ? ApplicationDetailScreen(
-                    store: _store,
-                    application: match.first,
-                  )
-                : ApplicationChatScreen(
-                    store: _store,
-                    application: match.first,
-                  ),
+            builder: (_) {
+              if (sub == 'documents') {
+                return DocumentResubmitScreen(
+                  store: _store,
+                  application: match.first,
+                );
+              }
+              if (sub == 'detail') {
+                return ApplicationDetailScreen(
+                  store: _store,
+                  application: match.first,
+                );
+              }
+              return ApplicationChatScreen(
+                store: _store,
+                application: match.first,
+              );
+            },
           ),
         );
       }
@@ -253,6 +278,9 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
     }
     if (_store.onAutoOpenChatRequested == _handleAutoOpenChat) {
       _store.onAutoOpenChatRequested = null;
+    }
+    if (_store.onDocumentsRequiredRequested == _handleOpenDocumentsResubmit) {
+      _store.onDocumentsRequiredRequested = null;
     }
     if (widget.storeOverride == null) {
       _store.dispose();

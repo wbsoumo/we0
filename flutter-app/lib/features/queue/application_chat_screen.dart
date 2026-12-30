@@ -10,6 +10,7 @@ import '../../core/widgets/glass_card.dart';
 import '../../data/models/application_record.dart';
 import '../../state/agent_store.dart';
 import 'application_history_screen.dart';
+import 'document_resubmit_screen.dart';
 import 'provider_otp_dialog.dart';
 
 class ApplicationChatScreen extends StatefulWidget {
@@ -141,26 +142,33 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
     );
     if (choice == null || !mounted) return;
     try {
-      const maxBytes = 5 * 1024 * 1024;
+      const maxBytes = 10 * 1024 * 1024;
       if (choice == 'camera' || choice == 'gallery') {
         final img = await _picker.pickImage(
           source: choice == 'camera' ? ImageSource.camera : ImageSource.gallery,
-          imageQuality: 72,
-          maxWidth: 1280,
-          maxHeight: 1280,
+          imageQuality: 78,
+          maxWidth: 1600,
+          maxHeight: 1600,
         );
         if (img != null && mounted) {
-          final bytes = await File(img.path).length();
+          final bytes = File(img.path).lengthSync();
+          if (bytes <= 0) {
+            if (mounted) {
+              AppToast.show(context, 'Selected photo is empty.', isError: true);
+            }
+            return;
+          }
           if (bytes > maxBytes) {
             if (mounted) {
               AppToast.show(
                 context,
-                'Image exceeds 5 MB limit (${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB).',
+                'Image exceeds 10 MB limit (${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB).',
                 isError: true,
               );
             }
             return;
           }
+          AppHaptics.tap();
           setState(() {
             _pendingFilePath = img.path;
             _pendingFileName = img.name;
@@ -174,17 +182,28 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
         final path = res?['path']?.toString();
         final name = res?['name']?.toString();
         if (path != null && path.isNotEmpty && mounted) {
-          final bytes = await File(path).length();
-          if (bytes > maxBytes) {
+          final bytes = File(path).lengthSync();
+          if (bytes <= 0) {
             if (mounted) {
               AppToast.show(
                 context,
-                'Document exceeds 5 MB limit (${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB).',
+                'Selected document is empty.',
                 isError: true,
               );
             }
             return;
           }
+          if (bytes > maxBytes) {
+            if (mounted) {
+              AppToast.show(
+                context,
+                'Document exceeds 10 MB limit (${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB).',
+                isError: true,
+              );
+            }
+            return;
+          }
+          AppHaptics.tap();
           setState(() {
             _pendingFilePath = path;
             _pendingFileName = (name != null && name.isNotEmpty)
@@ -193,11 +212,72 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
           });
         }
       }
+    } on PlatformException catch (e) {
+      if (mounted) {
+        AppToast.show(
+          context,
+          e.message ?? 'Unable to open picker.',
+          isError: true,
+        );
+      }
     } catch (e) {
       if (mounted) {
         AppToast.show(context, 'Attachment failed: $e', isError: true);
       }
     }
+  }
+
+  void _openChatImageViewer(int documentId, String title, String? token) {
+    final url = '${ApiClient.baseUrl}/documents/$documentId';
+    showDialog<void>(
+      context: context,
+      builder: (dCtx) => Dialog(
+        insetPadding: const EdgeInsets.all(16),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => Navigator.of(dCtx).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 420),
+                child: InteractiveViewer(
+                  child: Image.network(
+                    url,
+                    headers: token != null
+                        ? {
+                            'Authorization': 'Bearer $token',
+                            'X-Auth-Token': token,
+                          }
+                        : null,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) =>
+                        const Text('Unable to load image preview.'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _send() async {
@@ -367,6 +447,31 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
                   },
                 ),
               ),
+            if (cur.status == 'Documents Required')
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 4,
+                ),
+                child: GradientButton(
+                  label: 'Re-Upload Required Documents',
+                  icon: Icons.upload_file_rounded,
+                  onPressed: () async {
+                    final updated = await Navigator.of(context)
+                        .push<ApplicationRecord>(
+                          MaterialPageRoute(
+                            builder: (_) => DocumentResubmitScreen(
+                              store: widget.store,
+                              application: cur,
+                            ),
+                          ),
+                        );
+                    if (updated != null && mounted) {
+                      setState(() => _record = updated);
+                    }
+                  },
+                ),
+              ),
             if (cur.status == 'Verification Pending' && cur.providerOtpEnabled)
               Padding(
                 padding: const EdgeInsets.symmetric(
@@ -509,36 +614,44 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
                                   if (m.documentId != null) ...[
                                     const SizedBox(height: 6),
                                     if (isImageAtt)
-                                      ClipRRect(
-                                        borderRadius: BorderRadius.circular(10),
-                                        child: Image.network(
-                                          '${ApiClient.baseUrl}/documents/${m.documentId}',
-                                          headers: token != null
-                                              ? {
-                                                  'Authorization':
-                                                      'Bearer $token',
-                                                  'X-Auth-Token': token,
-                                                }
-                                              : null,
-                                          height: 140,
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, _, _) => Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              const Icon(
-                                                Icons.image_rounded,
-                                                size: 16,
-                                              ),
-                                              const SizedBox(width: 4),
-                                              Flexible(
-                                                child: Text(
-                                                  m.attachmentName ?? 'Image',
-                                                  style: const TextStyle(
-                                                    fontSize: 12,
+                                      GestureDetector(
+                                        onTap: () => _openChatImageViewer(
+                                          m.documentId!,
+                                          m.attachmentName ?? 'Image',
+                                          token,
+                                        ),
+                                        child: ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                          child: Image.network(
+                                            '${ApiClient.baseUrl}/documents/${m.documentId}',
+                                            headers: token != null
+                                                ? {
+                                                    'Authorization':
+                                                        'Bearer $token',
+                                                    'X-Auth-Token': token,
+                                                  }
+                                                : null,
+                                            height: 140,
+                                            fit: BoxFit.cover,
+                                            errorBuilder: (_, _, _) => Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                const Icon(
+                                                  Icons.image_rounded,
+                                                  size: 16,
+                                                ),
+                                                const SizedBox(width: 4),
+                                                Flexible(
+                                                  child: Text(
+                                                    m.attachmentName ?? 'Image',
+                                                    style: const TextStyle(
+                                                      fontSize: 12,
+                                                    ),
                                                   ),
                                                 ),
-                                              ),
-                                            ],
+                                              ],
+                                            ),
                                           ),
                                         ),
                                       )
@@ -643,29 +756,63 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 14,
-                  vertical: 6,
+                  vertical: 8,
                 ),
-                color: Colors.white.withValues(alpha: 0.95),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.96),
+                  border: const Border(
+                    top: BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                ),
                 child: Row(
                   children: [
-                    Icon(
-                      (_pendingFileName ?? '').toLowerCase().endsWith('.pdf')
-                          ? Icons.picture_as_pdf_rounded
-                          : Icons.image_rounded,
-                      size: 18,
-                      color: AppColors.blue,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _pendingFileName ??
-                            File(_pendingFilePath!).uri.pathSegments.last,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
+                    if (!(_pendingFileName ?? _pendingFilePath!)
+                        .toLowerCase()
+                        .endsWith('.pdf'))
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: Image.file(
+                          File(_pendingFilePath!),
+                          width: 38,
+                          height: 38,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => const Icon(
+                            Icons.image_rounded,
+                            size: 22,
+                            color: AppColors.blue,
+                          ),
                         ),
+                      )
+                    else
+                      const Icon(
+                        Icons.picture_as_pdf_rounded,
+                        size: 24,
+                        color: AppColors.rose,
+                      ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _pendingFileName ??
+                                File(_pendingFilePath!).uri.pathSegments.last,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const Text(
+                            'Ready to send — tap Send button',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: AppColors.emerald,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     IconButton(

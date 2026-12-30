@@ -472,6 +472,30 @@ $(function () {
 
     $('#sessMarkCompleteBtn, #sessSideCompleteBtn').on('click', markCompleted);
 
+    $(document).on('click', '.sess-status-act', function (e) {
+        e.preventDefault();
+        if (!appId) return;
+        const targetStatus = $(this).data('status');
+        PF.confirmDialog({
+            title: 'Request Required Documents',
+            message: 'Ask the Field Agent to re-upload documents and corrections for this lead?',
+            tone: 'primary',
+            showInput: true,
+            requireInput: true,
+            inputLabel: 'What documents or corrections are needed?',
+            confirmText: 'Request Re-Upload'
+        }).done(note => {
+            PF.api('POST', `applications/${appId}/status`, {
+                status: targetStatus,
+                note: note || 'Please re-upload the required documents.',
+                lock_version: Number(currentApp?.lock_version || 1)
+            }).done(res => {
+                PF.toast('Agent notified to re-upload required documents.', 'warning', 'Documents Requested');
+                if (res.application) renderSession(res.application);
+            }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Status update failed.', 'error'));
+        });
+    });
+
     $(document).on('click', '.sess-final-act', function (e) {
         e.preventDefault();
         if (!appId) return;

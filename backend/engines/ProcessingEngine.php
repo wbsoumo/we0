@@ -269,6 +269,7 @@ class ProcessingEngine
         $app['completion_payout_mode'] = in_array(($campSettings['completion_payout_mode'] ?? ''), ['verify_only', 'verify_and_credit'], true)
             ? (string) $campSettings['completion_payout_mode']
             : 'verify_and_credit';
+        $app['core_fields'] = is_array($campSettings['core_fields'] ?? null) ? $campSettings['core_fields'] : [];
         unset($app['campaign_settings_json']);
         $app['fields'] = FormEngine::getCampaignFields((int) $app['campaign_id']);
         $app['manager_permissions'] = $user['role_slug'] === 'field_agent' ? null : $perms;
@@ -584,7 +585,7 @@ class ProcessingEngine
             if ($toStatus === 'Processing') {
                 NotificationEngine::notifyUser((int) $app['agent_id'], 'processing_started', 'Processing Started: ' . $app['app_uid'], 'Your application is now being processed.', 'application', $appId, $deepLink);
             } elseif ($toStatus === 'Documents Required') {
-                NotificationEngine::notifyUser((int) $app['agent_id'], 'documents_required', 'Documents Required: ' . $app['app_uid'], $note !== '' ? $note : 'Manager requested additional documents in chat.', 'application', $appId, $deepLink);
+                NotificationEngine::notifyUser((int) $app['agent_id'], 'documents_required', 'Documents Required: ' . $app['app_uid'], $note !== '' ? $note : 'Manager requested updated documents. Tap to re-upload.', 'application', $appId, 'pulseflow://application/' . $appId . '/documents');
             } elseif ($toStatus === 'Rejected') {
                 NotificationEngine::notifyUser((int) $app['agent_id'], 'application_rejected', 'Application Rejected: ' . $app['app_uid'], $note !== '' ? $note : 'Application was rejected during processing.', 'application', $appId, $deepLink);
             } elseif ($toStatus === 'On Hold') {
@@ -799,7 +800,8 @@ class ProcessingEngine
     {
         $clean = Validator::cleanString($note, 2000);
         $uploadedFile = $files['attachment'] ?? ($files['file'] ?? null);
-        $hasFile = is_array($uploadedFile) && ($uploadedFile['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK;
+        $uploadErr = is_array($uploadedFile) ? (int) ($uploadedFile['error'] ?? UPLOAD_ERR_NO_FILE) : UPLOAD_ERR_NO_FILE;
+        $hasFile = is_array($uploadedFile) && $uploadErr !== UPLOAD_ERR_NO_FILE;
 
         if ($clean === '' && !$hasFile) {
             Response::error('Message text or attachment file is required.', 422);
@@ -841,7 +843,11 @@ class ProcessingEngine
         $attMime = null;
         $msgType = 'text';
         if ($hasFile) {
-            $stored = FileStorage::storeUploadedDocument($uploadedFile);
+            try {
+                $stored = FileStorage::storeUploadedDocument($uploadedFile);
+            } catch (InvalidArgumentException $e) {
+                Response::error($e->getMessage(), 422);
+            }
             $dIns = $pdo->prepare(
                 'INSERT INTO application_documents (application_id, field_key, original_name, stored_path, mime_type, file_size, uploaded_by)
                  VALUES (?, "chat_attachment", ?, ?, ?, ?, ?)'
@@ -1419,7 +1425,7 @@ class ProcessingEngine
                     $cleanNote !== '' ? $cleanNote : ('Status updated to ' . $decision . ' by Admin.'),
                     'application',
                     $appId,
-                    $deepLink
+                    $decision === 'Documents Required' ? ('pulseflow://application/' . $appId . '/documents') : $deepLink
                 );
             }
 
@@ -1442,6 +1448,167 @@ class ProcessingEngine
         QueueEngine::autoAssignQueuedApplications($cid);
 
         return self::getApplicationDetail($appId, $admin);
+    }
+
+    /**
+     * Re-upload required documents & corrected details when a lead is marked 'Documents Required',
+     * moving it cleanly back to Processing (assigned manager) or Pending Admin Review for re-verification.
+     */
+    public static function resubmitDocuments(int $appId, array $agent, array $input, array $files = []): array
+    {
+        $cleanNote = Validator::cleanString((string) ($input['note'] ?? ''), 500);
+
+        Database::transaction(function (PDO $pdo) use ($appId, $agent, $input, $files, $cleanNote): void {
+            $stmt = $pdo->prepare(
+                'SELECT a.*, c.title AS campaign_title, c.lock_ttl_seconds
+                 FROM applications a
+                 INNER JOIN campaigns c ON c.id = a.campaign_id
+                 WHERE a.id = ? LIMIT 1 FOR UPDATE'
+            );
+            $stmt->execute([$appId]);
+            $app = $stmt->fetch();
+            if (!$app) {
+                Response::error('Application not found.', 404);
+            }
+            if ($agent['role_slug'] === 'field_agent' && (int) $app['agent_id'] !== (int) $agent['id']) {
+                Response::error('Access denied.', 403);
+            }
+            $fromStatus = (string) $app['status'];
+            if ($fromStatus !== 'Documents Required') {
+                Response::error('Documents can only be re-submitted when application status is Documents Required.', 409);
+            }
+
+            $campaign = CampaignEngine::getCampaign((int) $app['campaign_id'], $agent);
+            if (!$campaign) {
+                Response::error('Campaign not found.', 404);
+            }
+
+            $customerName = isset($input['customer_name'])
+                ? Validator::cleanString((string) $input['customer_name'], 120)
+                : (string) $app['customer_name'];
+            $customerMobile = isset($input['customer_mobile'])
+                ? Validator::normalizeMobile((string) $input['customer_mobile'])
+                : (string) $app['customer_mobile'];
+            $rawEmail = array_key_exists('customer_email', $input)
+                ? trim((string) ($input['customer_email'] ?? ''))
+                : (string) ($app['customer_email'] ?? '');
+            $customerEmail = $rawEmail === '' ? null : Validator::validateEmail($rawEmail);
+
+            if ($customerName === '' || $customerMobile === null) {
+                Response::error('Customer name and valid 10-15 digit customer mobile are required.', 422);
+            }
+            if ($rawEmail !== '' && $customerEmail === null) {
+                Response::error('Customer email format is invalid.', 422);
+            }
+
+            $existingForm = json_decode((string) $app['form_data_json'], true) ?: [];
+            $incomingForm = $input['form_data'] ?? $existingForm;
+            if (is_string($incomingForm)) {
+                $incomingForm = json_decode($incomingForm, true) ?: [];
+            }
+            $mergedForm = array_merge($existingForm, is_array($incomingForm) ? $incomingForm : []);
+
+            $dStmt = $pdo->prepare('SELECT DISTINCT field_key FROM application_documents WHERE application_id = ?');
+            $dStmt->execute([$appId]);
+            $existingDocKeys = $dStmt->fetchAll(PDO::FETCH_COLUMN);
+
+            try {
+                $validated = FormEngine::validateSubmission($campaign, $mergedForm, $files, [], false, $existingDocKeys);
+            } catch (InvalidArgumentException $e) {
+                Response::error($e->getMessage(), 422);
+            }
+
+            $coreChanged = $customerName !== (string) $app['customer_name']
+                || $customerMobile !== (string) $app['customer_mobile']
+                || ($customerEmail ?? '') !== (string) ($app['customer_email'] ?? '');
+            $formChanged = $validated['form_data'] != $existingForm;
+
+            if ($validated['documents'] === [] && !$coreChanged && !$formChanged && $cleanNote === '') {
+                Response::error('Upload at least one updated document or update details before submitting for re-verification.', 422);
+            }
+
+            if ($validated['documents'] !== []) {
+                $delDoc = $pdo->prepare('DELETE FROM application_documents WHERE application_id = ? AND field_key = ?');
+                $dIns = $pdo->prepare(
+                    'INSERT INTO application_documents (application_id, field_key, original_name, stored_path, mime_type, file_size, uploaded_by)
+                     VALUES (?, ?, ?, ?, ?, ?, ?)'
+                );
+                foreach ($validated['documents'] as $doc) {
+                    $delDoc->execute([$appId, $doc['field_key']]);
+                    $dIns->execute([
+                        $appId,
+                        $doc['field_key'],
+                        $doc['original_name'],
+                        $doc['stored_path'],
+                        $doc['mime_type'],
+                        $doc['file_size'],
+                        (int) $agent['id'],
+                    ]);
+                }
+            }
+
+            $hasAssignedManager = !empty($app['assigned_manager_id']);
+            $nextStatus = $hasAssignedManager ? 'Processing' : 'Pending Admin Review';
+            $ttl = max(60, (int) ($app['lock_ttl_seconds'] ?? 300));
+            $lockExpr = $hasAssignedManager
+                ? ", lock_expires_at = DATE_ADD(NOW(), INTERVAL {$ttl} SECOND)"
+                : ', lock_expires_at = NULL';
+
+            $pdo->prepare(
+                "UPDATE applications
+                 SET customer_name = ?, customer_mobile = ?, customer_email = ?, form_data_json = ?,
+                     status = ?, verification_status = 'pending', lock_version = lock_version + 1{$lockExpr}
+                 WHERE id = ?"
+            )->execute([
+                $customerName,
+                $customerMobile,
+                $customerEmail,
+                json_encode($validated['form_data'], JSON_UNESCAPED_UNICODE),
+                $nextStatus,
+                $appId,
+            ]);
+
+            $docLabels = array_map(static fn (array $d): string => (string) $d['field_key'], $validated['documents']);
+            $historyNote = 'Agent re-submitted documents for re-verification'
+                . ($docLabels !== [] ? ' (' . implode(', ', $docLabels) . ')' : '')
+                . ($cleanNote !== '' ? ': ' . $cleanNote : '.');
+
+            $pdo->prepare(
+                'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
+                 VALUES (?, ?, ?, ?, ?)'
+            )->execute([$appId, $fromStatus, $nextStatus, (int) $agent['id'], $historyNote]);
+
+            self::addSystemChatNote($pdo, $appId, (int) $agent['id'], $historyNote);
+
+            $deepLink = 'pulseflow://application/' . $appId . '/chat';
+            if ($hasAssignedManager) {
+                NotificationEngine::notifyUser(
+                    (int) $app['assigned_manager_id'],
+                    'documents_resubmitted',
+                    'Documents Re-Uploaded: ' . $app['app_uid'],
+                    ($agent['full_name'] ?? 'Agent') . ' uploaded requested documents for re-verification.',
+                    'application',
+                    $appId,
+                    $deepLink
+                );
+            }
+            NotificationEngine::notifyRole(
+                'super_admin',
+                'documents_resubmitted',
+                'Re-Verification Ready: ' . $app['app_uid'],
+                ($agent['full_name'] ?? 'Agent') . ' re-submitted documents (' . $app['campaign_title'] . ').',
+                'application',
+                $appId,
+                $deepLink
+            );
+
+            Security::auditLog((int) $agent['id'], 'application.documents_resubmitted', 'application', $appId, [
+                'next_status' => $nextStatus,
+                'docs'        => $docLabels,
+            ]);
+        });
+
+        return self::getApplicationDetail($appId, $agent);
     }
 
     /**

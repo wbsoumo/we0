@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pulseflow_agent/app.dart';
 import 'package:pulseflow_agent/core/network/api_client.dart';
@@ -9,6 +11,7 @@ import 'package:pulseflow_agent/data/models/application_record.dart';
 import 'package:pulseflow_agent/data/models/campaign.dart';
 import 'package:pulseflow_agent/data/models/wallet_models.dart';
 import 'package:pulseflow_agent/data/repositories/agent_repository.dart';
+import 'package:pulseflow_agent/features/queue/application_chat_screen.dart';
 import 'package:pulseflow_agent/state/agent_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -161,6 +164,11 @@ class _TestAgentRepository extends AgentRepository {
       commissionSnapshot: cur.commissionSnapshot,
       managerName: cur.managerName,
       createdAt: cur.createdAt,
+      formData: cur.formData,
+      documents: cur.documents,
+      history: cur.history,
+      fields: cur.fields,
+      coreFields: cur.coreFields,
       notes: [
         ...cur.notes,
         ApplicationChatNote(
@@ -168,9 +176,75 @@ class _TestAgentRepository extends AgentRepository {
           userId: _agent.id,
           authorName: _agent.fullName,
           authorRole: 'field_agent',
-          note: message,
+          messageType: (filePath != null && filePath.isNotEmpty)
+              ? 'document'
+              : 'text',
+          note: message.isNotEmpty
+              ? message
+              : 'Shared document: ${fileName ?? 'attachment'}',
+          documentId: (filePath != null && filePath.isNotEmpty) ? ++_seq : null,
+          attachmentName: fileName,
+          attachmentMime: (fileName ?? '').endsWith('.pdf')
+              ? 'application/pdf'
+              : 'image/jpeg',
           createdAt: 'Just now',
         ),
+      ],
+    );
+    _apps[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<ApplicationRecord> resubmitDocuments({
+    required int appId,
+    required String customerName,
+    required String customerMobile,
+    String? customerEmail,
+    required Map<String, String> formData,
+    Map<String, String> filePaths = const {},
+    Map<String, String> fileNames = const {},
+    String note = '',
+  }) async {
+    final idx = _apps.indexWhere((a) => a.id == appId);
+    final cur = _apps[idx];
+    final updatedDocs = [
+      for (final entry in filePaths.entries)
+        ApplicationDocument(
+          id: ++_seq,
+          fieldKey: entry.key,
+          originalName: fileNames[entry.key] ?? 'updated_${entry.key}.pdf',
+          mimeType: 'application/pdf',
+          fileSize: 1024,
+        ),
+    ];
+    final updated = ApplicationRecord(
+      id: cur.id,
+      appUid: cur.appUid,
+      campaignId: cur.campaignId,
+      campaignTitle: cur.campaignTitle,
+      customerName: customerName,
+      customerMobile: customerMobile,
+      customerEmail: customerEmail,
+      status: 'Processing',
+      verificationStatus: 'pending',
+      providerOtpEnabled: cur.providerOtpEnabled,
+      commissionSnapshot: cur.commissionSnapshot,
+      managerName: cur.managerName,
+      createdAt: cur.createdAt,
+      formData: formData,
+      documents: updatedDocs.isNotEmpty ? updatedDocs : cur.documents,
+      fields: cur.fields,
+      notes: cur.notes,
+      history: [
+        ApplicationHistoryItem(
+          fromStatus: 'Documents Required',
+          toStatus: 'Processing',
+          actorName: _agent.fullName,
+          note: note.isNotEmpty ? note : 'Documents re-submitted',
+          createdAt: 'Just now',
+        ),
+        ...cur.history,
       ],
     );
     _apps[idx] = updated;
@@ -525,6 +599,145 @@ void main() {
       await tokenStore.clearToken();
       expect(await tokenStore.readToken(), isNull);
       store.dispose();
+    },
+  );
+
+  testWidgets(
+    'Chat attachment upload and Documents Required re-upload & re-verify flow',
+    (tester) async {
+      final tmpDir = Directory.systemTemp.createTempSync('pf_widget_doc_');
+      final samplePdf = File('${tmpDir.path}/pan_reupload.pdf');
+      samplePdf.writeAsBytesSync('%PDF-1.4\n%%EOF\n'.codeUnits);
+
+      const channel = MethodChannel('com.pulseflow.in/alert_sound');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'pickDocument') {
+              return <String, dynamic>{
+                'path': samplePdf.path,
+                'name': 'pan_reupload.pdf',
+              };
+            }
+            return true;
+          });
+
+      try {
+        final repo = _TestAgentRepository();
+        const docsApp = ApplicationRecord(
+          id: 502,
+          appUid: 'APPDOCS01',
+          campaignId: 3,
+          campaignTitle: 'Smart Broadband Fiber Lead',
+          customerName: 'Rohan Roy',
+          customerMobile: '9830011224',
+          status: 'Documents Required',
+          verificationStatus: 'pending',
+          providerOtpEnabled: false,
+          commissionSnapshot: 220.0,
+          managerName: 'Priya Nair',
+          createdAt: '2026-12-30 10:00:00',
+          formData: {'install_address': 'Salt Lake Sector V', 'plan_tier': '200 Mbps Pro'},
+          documents: [
+            ApplicationDocument(
+              id: 701,
+              fieldKey: 'kyc_pdf',
+              originalName: 'blurry_pan.pdf',
+              mimeType: 'application/pdf',
+              fileSize: 2048,
+            ),
+          ],
+          history: [
+            ApplicationHistoryItem(
+              fromStatus: 'Processing',
+              toStatus: 'Documents Required',
+              actorName: 'Priya Nair',
+              note: 'Please upload clear PAN PDF',
+              createdAt: '2026-12-30 10:05:00',
+            ),
+          ],
+          fields: [
+            CampaignField(
+              id: 31,
+              fieldKey: 'install_address',
+              label: 'Installation Address',
+              fieldType: CampaignFieldType.text,
+              isRequired: true,
+            ),
+            CampaignField(
+              id: 33,
+              fieldKey: 'kyc_pdf',
+              label: 'KYC Document',
+              fieldType: CampaignFieldType.file,
+              isRequired: true,
+            ),
+          ],
+        );
+        repo._apps.add(docsApp);
+
+        final store = AgentStore(
+          repositoryOverride: repo,
+          tokenStoreOverride: SecureTokenStore(usePlatformStorage: false),
+        );
+        store.authenticated = true;
+        store.initialized = true;
+        store.onboardingSeen = true;
+        store.applications = List<ApplicationRecord>.from(repo._apps);
+
+        // 1. Test Chat attachment send with PDF
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ApplicationChatScreen(store: store, application: docsApp),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Re-Upload Required Documents'), findsOneWidget);
+
+        await tester.tap(find.byIcon(Icons.attach_file_rounded));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('PDF or Document File'));
+        await tester.pumpAndSettle();
+        expect(find.text('pan_reupload.pdf'), findsOneWidget);
+        expect(find.text('Ready to send — tap Send button'), findsOneWidget);
+
+        await tester.tap(find.byIcon(Icons.send_rounded));
+        await tester.pumpAndSettle();
+        expect(find.text('pan_reupload.pdf'), findsWidgets);
+
+        // 2. Test DocumentResubmitScreen re-upload & submit for re-verification
+        await tester.tap(find.text('Re-Upload Required Documents'));
+        await tester.pumpAndSettle();
+        expect(find.text('Re-Upload Documents'), findsOneWidget);
+        expect(find.textContaining('Please upload clear PAN PDF'), findsOneWidget);
+
+        await tester.tap(find.text('Re-Upload Document'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Choose PDF / Document File'));
+        await tester.pumpAndSettle();
+        expect(find.text('New File Ready'), findsOneWidget);
+
+        await tester.scrollUntilVisible(
+          find.text('Submit for Re-Verification'),
+          200,
+          scrollable: find
+              .descendant(
+                of: find.byType(Form),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await tester.ensureVisible(find.text('Submit for Re-Verification'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Submit for Re-Verification'));
+        await tester.pumpAndSettle();
+        expect(find.text('Documents Re-Submitted'), findsOneWidget);
+        expect(find.text('Open Live Chat'), findsOneWidget);
+
+        store.dispose();
+      } finally {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+        tmpDir.deleteSync(recursive: true);
+      }
     },
   );
 }

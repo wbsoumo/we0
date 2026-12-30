@@ -1,4 +1,5 @@
 import '../../core/utils/json_parse.dart';
+import 'campaign.dart';
 
 class ApplicationHistoryItem {
   final String? fromStatus;
@@ -176,6 +177,8 @@ class ApplicationRecord {
   final List<ApplicationHistoryItem> history;
   final List<ApplicationChatNote> notes;
   final List<OtpRequestItem> otpRequests;
+  final List<CampaignField> fields;
+  final Map<String, dynamic> coreFields;
 
   const ApplicationRecord({
     required this.id,
@@ -199,7 +202,25 @@ class ApplicationRecord {
     this.history = const [],
     this.notes = const [],
     this.otpRequests = const [],
+    this.fields = const [],
+    this.coreFields = const {},
   });
+
+  bool get requiresDocuments => status == 'Documents Required';
+
+  String? get documentsRequestRemark {
+    for (final h in history) {
+      if (h.toStatus == 'Documents Required' && (h.note ?? '').trim().isNotEmpty) {
+        return h.note!.trim();
+      }
+    }
+    for (final n in notes) {
+      if (!n.isAgent && !n.isSystem && n.note.trim().isNotEmpty) {
+        return n.note.trim();
+      }
+    }
+    return null;
+  }
 
   OtpRequestItem? get pendingOtpRequest {
     for (final r in otpRequests) {
@@ -267,6 +288,15 @@ class ApplicationRecord {
               .map((e) => OtpRequestItem.fromJson(e.cast<String, dynamic>()))
               .toList() ??
           const [],
+      fields:
+          (json['fields'] as List?)
+              ?.whereType<Map>()
+              .map((e) => CampaignField.fromJson(e.cast<String, dynamic>()))
+              .toList() ??
+          const [],
+      coreFields: json['core_fields'] is Map
+          ? (json['core_fields'] as Map).cast<String, dynamic>()
+          : const {},
     );
   }
 }

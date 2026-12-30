@@ -74,6 +74,7 @@ if ($basePath === '.' || $basePath === '/') {
                 </button>
                 <div class="dropdown-menu dropdown-menu-right">
                     <a class="dropdown-item sess-final-act" href="#" data-action="push_admin_review" data-perm="can_push_admin_review"><i class="fas fa-paper-plane text-warning mr-2"></i>Push for Admin Review</a>
+                    <a class="dropdown-item sess-status-act" href="#" data-status="Documents Required" data-perm="can_update_status"><i class="fas fa-file-upload text-warning mr-2"></i>Request Re-Upload Docs</a>
                     <a class="dropdown-item sess-final-act" href="#" data-action="direct_approve" data-perm="can_direct_approve"><i class="fas fa-check text-success mr-2"></i>Direct Approve</a>
                     <a class="dropdown-item sess-final-act" href="#" data-action="approve_with_credit" data-perm="can_approve_with_credit"><i class="fas fa-coins text-success mr-2"></i>Approve + Credit Balance</a>
                     <a class="dropdown-item sess-final-act" href="#" data-action="hold" data-perm="can_hold"><i class="fas fa-pause-circle text-secondary mr-2"></i>Put On Hold</a>

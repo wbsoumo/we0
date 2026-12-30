@@ -6,6 +6,7 @@ import '../../core/widgets/glass_card.dart';
 import '../../data/models/application_record.dart';
 import '../../state/agent_store.dart';
 import 'application_chat_screen.dart';
+import 'document_resubmit_screen.dart';
 import 'provider_otp_dialog.dart';
 
 class ApplicationHistoryScreen extends StatefulWidget {
@@ -367,6 +368,27 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
               ],
             ),
           ),
+          if (current.status == 'Documents Required') ...[
+            const SizedBox(height: 12),
+            GradientButton(
+              label: 'Re-Upload Required Documents',
+              icon: Icons.upload_file_rounded,
+              onPressed: () async {
+                final updated = await Navigator.of(context)
+                    .push<ApplicationRecord>(
+                      MaterialPageRoute(
+                        builder: (_) => DocumentResubmitScreen(
+                          store: widget.store,
+                          application: current,
+                        ),
+                      ),
+                    );
+                if (updated != null && mounted) {
+                  setState(() => _detailed = updated);
+                }
+              },
+            ),
+          ],
           if (current.status == 'Verification Pending' &&
               current.providerOtpEnabled) ...[
             const SizedBox(height: 12),

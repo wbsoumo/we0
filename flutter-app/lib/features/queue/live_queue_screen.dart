@@ -9,6 +9,7 @@ import '../../state/agent_store.dart';
 import '../campaigns/dynamic_registration_screen.dart';
 import 'application_chat_screen.dart';
 import 'application_history_screen.dart';
+import 'document_resubmit_screen.dart';
 import 'provider_otp_dialog.dart';
 
 class LiveQueueScreen extends StatefulWidget {
@@ -828,6 +829,24 @@ class _QueueCard extends StatelessWidget {
               label: 'Verify Provider OTP',
               icon: Icons.verified_user_rounded,
               onPressed: onVerifyOtp,
+            ),
+          ] else if (app.status == 'Documents Required') ...[
+            const SizedBox(height: 12),
+            Builder(
+              builder: (ctx) => GradientButton(
+                label: 'Re-Upload Documents',
+                icon: Icons.upload_file_rounded,
+                onPressed: () {
+                  Navigator.of(ctx).push(
+                    MaterialPageRoute(
+                      builder: (_) => DocumentResubmitScreen(
+                        store: store,
+                        application: app,
+                      ),
+                    ),
+                  );
+                },
+              ),
             ),
           ],
           const SizedBox(height: 10),

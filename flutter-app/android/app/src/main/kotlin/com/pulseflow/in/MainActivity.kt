@@ -99,10 +99,18 @@ class MainActivity : FlutterActivity() {
                         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                             addCategory(Intent.CATEGORY_OPENABLE)
                             type = "*/*"
-                            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/*"))
+                            putExtra(
+                                Intent.EXTRA_MIME_TYPES,
+                                arrayOf("application/pdf", "image/jpeg", "image/png", "image/webp", "image/*")
+                            )
                         }
-                        @Suppress("DEPRECATION")
-                        startActivityForResult(intent, REQ_PICK_DOC)
+                        try {
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, REQ_PICK_DOC)
+                        } catch (e: Exception) {
+                            pendingDocResult = null
+                            result.error("PICK_UNAVAILABLE", e.message ?: "No document picker available", null)
+                        }
                     }
                 }
                 else -> result.notImplemented()
@@ -121,7 +129,15 @@ class MainActivity : FlutterActivity() {
             }
             val uri = data.data!!
             try {
-                var displayName = "document_${System.currentTimeMillis()}.pdf"
+                val resolvedMime = (contentResolver.getType(uri) ?: "").lowercase()
+                val defaultExt = when {
+                    resolvedMime.contains("pdf") -> "pdf"
+                    resolvedMime.contains("png") -> "png"
+                    resolvedMime.contains("webp") -> "webp"
+                    resolvedMime.startsWith("image/") -> "jpg"
+                    else -> "pdf"
+                }
+                var displayName = "document_${System.currentTimeMillis()}.$defaultExt"
                 contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                     if (c.moveToFirst()) {
                         val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
@@ -131,12 +147,32 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
+                if (!displayName.contains('.')) {
+                    displayName = "$displayName.$defaultExt"
+                }
                 val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
                 val outFile = File(cacheDir, "${System.currentTimeMillis()}_$safeName")
-                contentResolver.openInputStream(uri)?.use { input ->
+                val inputStream = contentResolver.openInputStream(uri)
+                if (inputStream == null) {
+                    res?.error("READ_FAILED", "Could not open selected file.", null)
+                    return
+                }
+                inputStream.use { input ->
                     FileOutputStream(outFile).use { output -> input.copyTo(output) }
                 }
-                res?.success(mapOf("path" to outFile.absolutePath, "name" to displayName))
+                if (!outFile.exists() || outFile.length() <= 0L) {
+                    outFile.delete()
+                    res?.error("EMPTY_FILE", "Selected file is empty (0 bytes).", null)
+                    return
+                }
+                res?.success(
+                    mapOf(
+                        "path" to outFile.absolutePath,
+                        "name" to displayName,
+                        "mime" to resolvedMime,
+                        "size" to outFile.length()
+                    )
+                )
             } catch (e: Exception) {
                 res?.error("PICK_FAILED", e.message ?: "Unable to read document", null)
             }

@@ -5,9 +5,15 @@ class FileStorage
 {
     private const ALLOWED_MIME = [
         'image/jpeg'      => 'jpg',
+        'image/jpg'       => 'jpg',
+        'image/pjpeg'     => 'jpg',
         'image/png'       => 'png',
+        'image/x-png'     => 'png',
         'image/webp'      => 'webp',
+        'image/heic'      => 'heic',
+        'image/heif'      => 'heif',
         'application/pdf' => 'pdf',
+        'application/x-pdf' => 'pdf',
     ];
 
     public static function storeUploadedDocument(array $file): array
@@ -18,30 +24,55 @@ class FileStorage
                 UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => 'Uploaded file exceeds server size limit.',
                 UPLOAD_ERR_PARTIAL => 'File upload was interrupted before finishing. Please retry.',
                 UPLOAD_ERR_NO_FILE => 'No file was uploaded.',
+                UPLOAD_ERR_NO_TMP_DIR => 'Server missing temporary upload directory.',
+                UPLOAD_ERR_CANT_WRITE => 'Server failed to save uploaded file.',
                 default => 'File upload failed with code ' . $errCode,
             };
             throw new InvalidArgumentException($errMsg);
         }
 
-        $maxMb = max(1, min(20, (int) (env('MAX_UPLOAD_MB', '5') ?: 5)));
+        $tmpPath = (string) ($file['tmp_name'] ?? '');
+        if ($tmpPath === '' || (!is_uploaded_file($tmpPath) && !is_file($tmpPath))) {
+            throw new InvalidArgumentException('Invalid uploaded file source.');
+        }
+
+        $maxMb = max(1, min(20, (int) (env('MAX_UPLOAD_MB', '10') ?: 10)));
         $maxBytes = $maxMb * 1024 * 1024;
         $size = (int) ($file['size'] ?? 0);
+        if ($size <= 0 && is_file($tmpPath)) {
+            $size = (int) filesize($tmpPath);
+        }
         if ($size <= 0 || $size > $maxBytes) {
             throw new InvalidArgumentException("File size must be between 1 byte and {$maxMb} MB.");
         }
 
-        $tmpPath = (string) ($file['tmp_name'] ?? '');
-        if ($tmpPath === '' || !is_uploaded_file($tmpPath)) {
-            // Allow programmatic/base64 staging via internal helper only if real file exists in test
-            if (!is_file($tmpPath)) {
-                throw new InvalidArgumentException('Invalid uploaded file source.');
+        $finfo = new finfo(FILEINFO_MIME_TYPE);
+        $mime = strtolower(trim((string) $finfo->file($tmpPath)));
+        if (!isset(self::ALLOWED_MIME[$mime])) {
+            // Android content providers sometimes upload valid JPG/PNG/WEBP/PDF as application/octet-stream
+            $imgType = function_exists('exif_imagetype') ? @exif_imagetype($tmpPath) : false;
+            if ($imgType === IMAGETYPE_JPEG) {
+                $mime = 'image/jpeg';
+            } elseif ($imgType === IMAGETYPE_PNG) {
+                $mime = 'image/png';
+            } elseif (defined('IMAGETYPE_WEBP') && $imgType === IMAGETYPE_WEBP) {
+                $mime = 'image/webp';
+            } else {
+                $head = @file_get_contents($tmpPath, false, null, 0, 8);
+                if (is_string($head) && str_starts_with($head, '%PDF-')) {
+                    $mime = 'application/pdf';
+                }
             }
         }
-
-        $finfo = new finfo(FILEINFO_MIME_TYPE);
-        $mime = (string) $finfo->file($tmpPath);
         if (!isset(self::ALLOWED_MIME[$mime])) {
-            throw new InvalidArgumentException('Unsupported file type. Allowed: JPG, PNG, WEBP, PDF.');
+            throw new InvalidArgumentException('Unsupported file type (' . ($mime ?: 'unknown') . '). Allowed: JPG, PNG, WEBP, PDF.');
+        }
+        if ($mime === 'image/jpg' || $mime === 'image/pjpeg') {
+            $mime = 'image/jpeg';
+        } elseif ($mime === 'image/x-png') {
+            $mime = 'image/png';
+        } elseif ($mime === 'application/x-pdf') {
+            $mime = 'application/pdf';
         }
 
         $ext = self::ALLOWED_MIME[$mime];
