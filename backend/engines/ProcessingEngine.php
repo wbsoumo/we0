@@ -796,14 +796,90 @@ class ProcessingEngine
         return self::getApplicationDetail($appId, $manager);
     }
 
-    public static function addNote(int $appId, array $user, string $note, bool $isInternal = true, array $files = []): array
+    public static function uploadChatAttachment(int $appId, array $user, array $input = [], array $files = []): array
+    {
+        $pdo = Database::pdo();
+        $stmt = $pdo->prepare(
+            'SELECT a.id, a.campaign_id, a.agent_id, a.assigned_manager_id, a.status
+             FROM applications a WHERE a.id = ? LIMIT 1'
+        );
+        $stmt->execute([$appId]);
+        $app = $stmt->fetch();
+        if (!$app) {
+            Response::error('Application not found.', 404);
+        }
+        if ($app['status'] === 'Draft') {
+            Response::error('Attachments are available after sending the Draft lead to the queue.', 409);
+        }
+        if ($user['role_slug'] === 'field_agent') {
+            if ((int) $app['agent_id'] !== (int) $user['id']) {
+                Response::error('Access denied.', 403);
+            }
+            if (in_array($app['status'], ['Approved', 'Rejected'], true)) {
+                Response::error('This lead is already finalized (' . $app['status'] . ').', 409);
+            }
+        } elseif ($user['role_slug'] === 'backend_manager') {
+            if (!empty($app['assigned_manager_id']) && (int) $app['assigned_manager_id'] !== (int) $user['id']) {
+                Response::error('Only the assigned manager can upload chat attachments.', 403);
+            }
+            if (empty($app['assigned_manager_id']) && $app['status'] === 'Queued') {
+                Response::error('Claim the lead before sending chat attachments to the agent.', 409);
+            }
+            self::requireManagerPermission($pdo, (int) $app['campaign_id'], $user, 'can_chat');
+        }
+
+        $uploadedFile = $files['attachment'] ?? ($files['file'] ?? null);
+        $uploadErr = is_array($uploadedFile) ? (int) ($uploadedFile['error'] ?? UPLOAD_ERR_NO_FILE) : UPLOAD_ERR_NO_FILE;
+        $hasMultipart = is_array($uploadedFile) && $uploadErr !== UPLOAD_ERR_NO_FILE;
+        $b64Data = trim((string) ($input['file_base64'] ?? ($input['attachment_base64'] ?? '')));
+        $b64Name = trim((string) ($input['file_name'] ?? ($input['attachment_name'] ?? 'attachment.jpg')));
+
+        if (!$hasMultipart && $b64Data === '') {
+            Response::error('Attachment file is required.', 422);
+        }
+
+        try {
+            $stored = $hasMultipart
+                ? FileStorage::storeUploadedDocument($uploadedFile)
+                : FileStorage::storeBase64Document($b64Data, $b64Name !== '' ? $b64Name : 'attachment.jpg');
+        } catch (InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        }
+
+        $dIns = $pdo->prepare(
+            'INSERT INTO application_documents (application_id, field_key, original_name, stored_path, mime_type, file_size, uploaded_by)
+             VALUES (?, "chat_attachment", ?, ?, ?, ?, ?)'
+        );
+        $dIns->execute([
+            $appId,
+            $stored['original_name'],
+            $stored['stored_path'],
+            $stored['mime_type'],
+            $stored['file_size'],
+            (int) $user['id'],
+        ]);
+        $docId = (int) $pdo->lastInsertId();
+
+        return [
+            'id'            => $docId,
+            'field_key'     => 'chat_attachment',
+            'original_name' => $stored['original_name'],
+            'mime_type'     => $stored['mime_type'],
+            'file_size'     => (int) $stored['file_size'],
+        ];
+    }
+
+    public static function addNote(int $appId, array $user, string $note, bool $isInternal = true, array $files = [], array $input = []): array
     {
         $clean = Validator::cleanString($note, 2000);
         $uploadedFile = $files['attachment'] ?? ($files['file'] ?? null);
         $uploadErr = is_array($uploadedFile) ? (int) ($uploadedFile['error'] ?? UPLOAD_ERR_NO_FILE) : UPLOAD_ERR_NO_FILE;
         $hasFile = is_array($uploadedFile) && $uploadErr !== UPLOAD_ERR_NO_FILE;
+        $b64Data = trim((string) ($input['attachment_base64'] ?? ($input['file_base64'] ?? '')));
+        $b64Name = trim((string) ($input['attachment_name'] ?? ($input['file_name'] ?? 'attachment.jpg')));
+        $preDocId = !empty($input['document_id']) ? (int) $input['document_id'] : null;
 
-        if ($clean === '' && !$hasFile) {
+        if ($clean === '' && !$hasFile && $b64Data === '' && !$preDocId) {
             Response::error('Message text or attachment file is required.', 422);
         }
 
@@ -842,9 +918,30 @@ class ProcessingEngine
         $attName = null;
         $attMime = null;
         $msgType = 'text';
-        if ($hasFile) {
+        if ($preDocId !== null && $preDocId > 0) {
+            $dCheck = $pdo->prepare(
+                'SELECT id, original_name, mime_type, uploaded_by FROM application_documents WHERE id = ? AND application_id = ? LIMIT 1'
+            );
+            $dCheck->execute([$preDocId, $appId]);
+            $docRow = $dCheck->fetch();
+            if (!$docRow) {
+                Response::error('Uploaded attachment not found for this application.', 404);
+            }
+            if ($user['role_slug'] !== 'super_admin' && (int) $docRow['uploaded_by'] !== (int) $user['id']) {
+                Response::error('Attachment ownership mismatch.', 403);
+            }
+            $docId = (int) $docRow['id'];
+            $attName = (string) $docRow['original_name'];
+            $attMime = (string) $docRow['mime_type'];
+            $msgType = 'document';
+            if ($clean === '') {
+                $clean = 'Shared document: ' . $attName;
+            }
+        } elseif ($hasFile || $b64Data !== '') {
             try {
-                $stored = FileStorage::storeUploadedDocument($uploadedFile);
+                $stored = $hasFile
+                    ? FileStorage::storeUploadedDocument($uploadedFile)
+                    : FileStorage::storeBase64Document($b64Data, $b64Name !== '' ? $b64Name : 'attachment.jpg');
             } catch (InvalidArgumentException $e) {
                 Response::error($e->getMessage(), 422);
             }

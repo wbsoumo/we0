@@ -162,6 +162,70 @@ class ApiClient {
     }
   }
 
+  Future<Map<String, dynamic>> uploadFileWithProgress(
+    String path,
+    Uint8List bytes,
+    String fileName, {
+    String fieldName = 'attachment',
+    String mimeType = 'application/octet-stream',
+    void Function(double progress)? onProgress,
+  }) async {
+    final ioClient = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 25);
+    try {
+      final boundary =
+          '----PulseFlowBoundary${DateTime.now().microsecondsSinceEpoch}';
+      final safeName = fileName.replaceAll(RegExp(r'["\r\n\\]'), '_');
+      final headerBytes = utf8.encode(
+        '--$boundary\r\n'
+        'Content-Disposition: form-data; name="$fieldName"; filename="$safeName"\r\n'
+        'Content-Type: $mimeType\r\n\r\n',
+      );
+      final footerBytes = utf8.encode('\r\n--$boundary--\r\n');
+      final totalLen = headerBytes.length + bytes.length + footerBytes.length;
+
+      final req = await ioClient.postUrl(_uri(path));
+      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      req.headers.set(HttpHeaders.connectionHeader, 'close');
+      req.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'multipart/form-data; boundary=$boundary',
+      );
+      if (bearerToken != null && bearerToken!.isNotEmpty) {
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $bearerToken');
+        req.headers.set('X-Auth-Token', bearerToken!);
+      }
+      req.contentLength = totalLen;
+
+      req.add(headerBytes);
+      var sent = headerBytes.length;
+      const chunkSize = 32 * 1024;
+      for (var offset = 0; offset < bytes.length; offset += chunkSize) {
+        final end = (offset + chunkSize) > bytes.length
+            ? bytes.length
+            : (offset + chunkSize);
+        req.add(bytes.sublist(offset, end));
+        await req.flush();
+        sent += (end - offset);
+        onProgress?.call((sent / totalLen).clamp(0.05, 0.95));
+      }
+      req.add(footerBytes);
+
+      final httpResp = await req.close().timeout(const Duration(seconds: 90));
+      final respBody = await utf8.decodeStream(httpResp);
+      onProgress?.call(1.0);
+      return _parse(http.Response(respBody, httpResp.statusCode));
+    } on TimeoutException {
+      throw ApiException('Upload timed out. Please retry.', 408);
+    } on SocketException {
+      throw ApiException('No internet connection during upload.', 503);
+    } on HttpException catch (e) {
+      throw ApiException('Upload error: ${e.message}', 503);
+    } finally {
+      ioClient.close(force: true);
+    }
+  }
+
   Map<String, dynamic> _parse(http.Response resp) {
     Map<String, dynamic> map = <String, dynamic>{};
     if (resp.body.isNotEmpty) {

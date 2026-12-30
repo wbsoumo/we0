@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -18,6 +19,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _TestAgentRepository extends AgentRepository {
   bool failNextCampaigns401 = false;
   bool failMe401 = false;
+  Completer<ApplicationDocument>? nextUploadCompleter;
+  final Map<int, ApplicationDocument> _uploadedChatDocs = {};
   int _seq = 600;
 
   final AgentUser _agent = const AgentUser(
@@ -143,14 +146,47 @@ class _TestAgentRepository extends AgentRepository {
   }) async => _apps.firstWhere((a) => a.id == appId);
 
   @override
+  Future<ApplicationDocument> uploadChatAttachment(
+    int appId,
+    String filePath, {
+    String? fileName,
+    void Function(double progress)? onProgress,
+  }) async {
+    onProgress?.call(0.6);
+    if (nextUploadCompleter != null) {
+      final res = await nextUploadCompleter!.future;
+      nextUploadCompleter = null;
+      _uploadedChatDocs[res.id] = res;
+      onProgress?.call(1.0);
+      return res;
+    }
+    final resolvedName = fileName ?? filePath.split('/').last;
+    final doc = ApplicationDocument(
+      id: ++_seq,
+      fieldKey: 'chat_attachment',
+      originalName: resolvedName,
+      mimeType: resolvedName.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg',
+      fileSize: 2048,
+    );
+    _uploadedChatDocs[doc.id] = doc;
+    onProgress?.call(1.0);
+    return doc;
+  }
+
+  @override
   Future<ApplicationRecord> sendChatMessage(
     int appId,
     String message, {
+    int? documentId,
     String? filePath,
     String? fileName,
   }) async {
     final idx = _apps.indexWhere((a) => a.id == appId);
     final cur = _apps[idx];
+    final staged = documentId != null ? _uploadedChatDocs[documentId] : null;
+    final effectiveDocId = staged?.id ?? ((filePath != null && filePath.isNotEmpty) ? ++_seq : null);
+    final effectiveName = staged?.originalName ?? fileName;
+    final effectiveMime = staged?.mimeType ?? ((effectiveName ?? '').endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
     final updated = ApplicationRecord(
       id: cur.id,
       appUid: cur.appUid,
@@ -176,17 +212,13 @@ class _TestAgentRepository extends AgentRepository {
           userId: _agent.id,
           authorName: _agent.fullName,
           authorRole: 'field_agent',
-          messageType: (filePath != null && filePath.isNotEmpty)
-              ? 'document'
-              : 'text',
+          messageType: effectiveDocId != null ? 'document' : 'text',
           note: message.isNotEmpty
               ? message
-              : 'Shared document: ${fileName ?? 'attachment'}',
-          documentId: (filePath != null && filePath.isNotEmpty) ? ++_seq : null,
-          attachmentName: fileName,
-          attachmentMime: (fileName ?? '').endsWith('.pdf')
-              ? 'application/pdf'
-              : 'image/jpeg',
+              : 'Shared document: ${effectiveName ?? 'attachment'}',
+          documentId: effectiveDocId,
+          attachmentName: effectiveName,
+          attachmentMime: effectiveMime,
           createdAt: 'Just now',
         ),
       ],
@@ -729,7 +761,7 @@ void main() {
         store.onboardingSeen = true;
         store.applications = List<ApplicationRecord>.from(repo._apps);
 
-        // 1. Test Chat attachment send with PDF
+        // 1. Test Chat attachment pre-upload progress + send lock + send
         await tester.pumpWidget(
           MaterialApp(
             home: ApplicationChatScreen(store: store, application: docsApp),
@@ -738,12 +770,42 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Re-Upload Required Documents'), findsOneWidget);
 
+        final uploadGate = Completer<ApplicationDocument>();
+        repo.nextUploadCompleter = uploadGate;
+
         await tester.tap(find.byIcon(Icons.attach_file_rounded));
         await tester.pumpAndSettle();
         await tester.tap(find.text('PDF or Document File'));
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
         expect(find.text('pan_reupload.pdf'), findsOneWidget);
-        expect(find.text('Ready to send — tap Send button'), findsOneWidget);
+        expect(find.text('Uploading 60%...'), findsOneWidget);
+        expect(find.byType(LinearProgressIndicator), findsOneWidget);
+
+        // Send button MUST be disabled while file upload is in progress
+        final sendBtnUploading = tester.widget<FilledButton>(
+          find.byType(FilledButton).last,
+        );
+        expect(sendBtnUploading.onPressed, isNull);
+
+        // Finish upload -> Ready to send & Send button enabled
+        uploadGate.complete(
+          const ApplicationDocument(
+            id: 901,
+            fieldKey: 'chat_attachment',
+            originalName: 'pan_reupload.pdf',
+            mimeType: 'application/pdf',
+            fileSize: 2048,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Uploaded • Ready to send'), findsOneWidget);
+
+        final sendBtnReady = tester.widget<FilledButton>(
+          find.byType(FilledButton).last,
+        );
+        expect(sendBtnReady.onPressed, isNotNull);
 
         await tester.tap(find.byIcon(Icons.send_rounded));
         await tester.pumpAndSettle();

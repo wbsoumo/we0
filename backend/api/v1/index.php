@@ -597,6 +597,16 @@ try {
             Response::success(['application' => ProcessingEngine::markChatRead($idSeg, $user)], 'Chat marked read.');
         }
 
+        if ($method === 'POST' && $idSeg !== null && ($segments[2] ?? '') === 'chat' && ($segments[3] ?? '') === 'upload') {
+            $user = Security::requireAuth();
+            if ($user['role_slug'] === 'backend_manager') {
+                Security::requireRolePermission($user, 'notes.create');
+            }
+            $in = getRequestInput();
+            $doc = ProcessingEngine::uploadChatAttachment($idSeg, $user, $in, $_FILES);
+            Response::success(['document' => $doc], 'Attachment uploaded.');
+        }
+
         if ($method === 'POST' && $idSeg !== null && $subAction === 'start-session') {
             $user = Security::requireAuth(['backend_manager', 'super_admin']);
             Security::requireRolePermission($user, 'applications.process');
@@ -636,7 +646,8 @@ try {
                 $user,
                 (string) ($in['note'] ?? ''),
                 $isInternal,
-                $_FILES
+                $_FILES,
+                $in
             );
             Response::success(['application' => $app], 'Message sent.');
         }

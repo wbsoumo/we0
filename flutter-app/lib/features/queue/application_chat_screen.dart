@@ -40,6 +40,11 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
   int _lastMessageCount = 0;
   String? _pendingFilePath;
   String? _pendingFileName;
+  bool _uploadingAttachment = false;
+  double _uploadProgress = 0.0;
+  ApplicationDocument? _uploadedDocument;
+  String? _uploadError;
+  int _uploadGen = 0;
 
   @override
   void initState() {
@@ -184,10 +189,7 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
             return;
           }
           AppHaptics.tap();
-          setState(() {
-            _pendingFilePath = img.path;
-            _pendingFileName = img.name;
-          });
+          _beginAttachmentUpload(img.path, img.name);
         }
       } else {
         const docChannel = MethodChannel('com.pulseflow.in/alert_sound');
@@ -219,12 +221,10 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
             return;
           }
           AppHaptics.tap();
-          setState(() {
-            _pendingFilePath = path;
-            _pendingFileName = (name != null && name.isNotEmpty)
-                ? name
-                : path.split('/').last;
-          });
+          _beginAttachmentUpload(
+            path,
+            (name != null && name.isNotEmpty) ? name : path.split('/').last,
+          );
         }
       }
     } on PlatformException catch (e) {
@@ -240,6 +240,61 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
         AppToast.show(context, 'Attachment failed: $e', isError: true);
       }
     }
+  }
+
+  Future<void> _beginAttachmentUpload(String path, String name) async {
+    final gen = ++_uploadGen;
+    setState(() {
+      _pendingFilePath = path;
+      _pendingFileName = name;
+      _uploadingAttachment = true;
+      _uploadProgress = 0.05;
+      _uploadedDocument = null;
+      _uploadError = null;
+    });
+    try {
+      final doc = await widget.store.uploadChatAttachment(
+        _record.id,
+        path,
+        fileName: name,
+        onProgress: (p) {
+          if (mounted && gen == _uploadGen) {
+            setState(() => _uploadProgress = p);
+          }
+        },
+      );
+      if (mounted && gen == _uploadGen) {
+        AppHaptics.success();
+        setState(() {
+          _uploadingAttachment = false;
+          _uploadProgress = 1.0;
+          _uploadedDocument = doc;
+          _uploadError = null;
+        });
+      }
+    } catch (e) {
+      if (mounted && gen == _uploadGen) {
+        AppHaptics.error();
+        setState(() {
+          _uploadingAttachment = false;
+          _uploadProgress = 0.0;
+          _uploadedDocument = null;
+          _uploadError = e.toString().replaceFirst('Exception: ', '');
+        });
+      }
+    }
+  }
+
+  void _clearPendingAttachment() {
+    _uploadGen++;
+    setState(() {
+      _pendingFilePath = null;
+      _pendingFileName = null;
+      _uploadingAttachment = false;
+      _uploadProgress = 0.0;
+      _uploadedDocument = null;
+      _uploadError = null;
+    });
   }
 
   void _openChatImageViewer(int documentId, String title, String? token) {
@@ -327,9 +382,11 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
 
   Future<void> _send() async {
     final text = _msgCtrl.text.trim();
-    final filePath = _pendingFilePath;
-    final fileName = _pendingFileName;
-    if ((text.isEmpty && (filePath == null || filePath.isEmpty)) || _sending) {
+    final uploadedDoc = _uploadedDocument;
+    if (_sending || _uploadingAttachment || _uploadError != null) {
+      return;
+    }
+    if (text.isEmpty && uploadedDoc == null) {
       return;
     }
     setState(() => _sending = true);
@@ -337,16 +394,21 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
       final updated = await widget.store.sendChatMessage(
         _record.id,
         text,
-        filePath: filePath,
-        fileName: fileName,
+        documentId: uploadedDoc?.id,
       );
       _msgCtrl.clear();
       if (mounted) {
         AppHaptics.success();
+        _uploadGen++;
         setState(() {
           _record = updated;
+          _lastMessageCount = updated.notes.length;
           _pendingFilePath = null;
           _pendingFileName = null;
+          _uploadingAttachment = false;
+          _uploadProgress = 0.0;
+          _uploadedDocument = null;
+          _uploadError = null;
         });
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (_scrollCtrl.hasClients) {
@@ -827,74 +889,120 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
             ),
             if (_pendingFilePath != null)
               Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 8,
-                ),
+                padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
                 decoration: BoxDecoration(
                   color: Colors.white.withValues(alpha: 0.96),
                   border: const Border(
                     top: BorderSide(color: Color(0xFFE2E8F0)),
                   ),
                 ),
-                child: Row(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (!(_pendingFileName ?? _pendingFilePath!)
-                        .toLowerCase()
-                        .endsWith('.pdf'))
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: Image.file(
-                          File(_pendingFilePath!),
-                          width: 38,
-                          height: 38,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => const Icon(
-                            Icons.image_rounded,
-                            size: 22,
-                            color: AppColors.blue,
+                    Row(
+                      children: [
+                        if (!(_pendingFileName ?? _pendingFilePath!)
+                            .toLowerCase()
+                            .endsWith('.pdf'))
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: Image.file(
+                              File(_pendingFilePath!),
+                              width: 38,
+                              height: 38,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => const Icon(
+                                Icons.image_rounded,
+                                size: 22,
+                                color: AppColors.blue,
+                              ),
+                            ),
+                          )
+                        else
+                          const Icon(
+                            Icons.picture_as_pdf_rounded,
+                            size: 24,
+                            color: AppColors.rose,
+                          ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _pendingFileName ??
+                                    File(
+                                      _pendingFilePath!,
+                                    ).uri.pathSegments.last,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              if (_uploadingAttachment)
+                                Text(
+                                  'Uploading ${(_uploadProgress * 100).round()}%...',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: AppColors.blue,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                )
+                              else if (_uploadError != null)
+                                Text(
+                                  'Upload failed: $_uploadError',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: AppColors.rose,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                )
+                              else
+                                const Text(
+                                  'Uploaded • Ready to send',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: AppColors.emerald,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
-                      )
-                    else
-                      const Icon(
-                        Icons.picture_as_pdf_rounded,
-                        size: 24,
-                        color: AppColors.rose,
-                      ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _pendingFileName ??
-                                File(_pendingFilePath!).uri.pathSegments.last,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
+                        if (_uploadError != null)
+                          IconButton(
+                            tooltip: 'Retry Upload',
+                            icon: const Icon(
+                              Icons.refresh_rounded,
+                              size: 19,
+                              color: AppColors.blue,
+                            ),
+                            onPressed: () => _beginAttachmentUpload(
+                              _pendingFilePath!,
+                              _pendingFileName ?? 'attachment',
                             ),
                           ),
-                          const Text(
-                            'Ready to send — tap Send button',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: AppColors.emerald,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
+                        IconButton(
+                          tooltip: 'Cancel Attachment',
+                          icon: const Icon(Icons.close_rounded, size: 19),
+                          onPressed: _clearPendingAttachment,
+                        ),
+                      ],
+                    ),
+                    if (_uploadingAttachment) ...[
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: _uploadProgress > 0 ? _uploadProgress : null,
+                          minHeight: 4,
+                        ),
                       ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close_rounded, size: 18),
-                      onPressed: () => setState(() {
-                        _pendingFilePath = null;
-                        _pendingFileName = null;
-                      }),
-                    ),
+                    ],
                   ],
                 ),
               ),
@@ -912,7 +1020,8 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
                       Icons.attach_file_rounded,
                       color: AppColors.blue,
                     ),
-                    onPressed: _sending ? null : _pickAttachment,
+                    onPressed:
+                        (_sending || _uploadingAttachment) ? null : _pickAttachment,
                   ),
                   Expanded(
                     child: TextField(
@@ -932,27 +1041,38 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
                     ),
                   ),
                   const SizedBox(width: 8),
-                  FilledButton(
-                    onPressed: _sending ? null : _send,
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 14,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                    child: _sending
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Icon(Icons.send_rounded, size: 19),
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _msgCtrl,
+                    builder: (_, val, _) {
+                      final canSend =
+                          !_sending &&
+                          !_uploadingAttachment &&
+                          _uploadError == null &&
+                          (_uploadedDocument != null ||
+                              val.text.trim().isNotEmpty);
+                      return FilledButton(
+                        onPressed: canSend ? _send : null,
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 14,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        child: _sending
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.send_rounded, size: 19),
+                      );
+                    },
                   ),
                 ],
               ),

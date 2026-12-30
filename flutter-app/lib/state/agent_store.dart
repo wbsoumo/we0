@@ -575,15 +575,31 @@ class AgentStore extends ChangeNotifier {
     return detail;
   }
 
+  Future<ApplicationDocument> uploadChatAttachment(
+    int appId,
+    String filePath, {
+    String? fileName,
+    void Function(double progress)? onProgress,
+  }) {
+    return repository.uploadChatAttachment(
+      appId,
+      filePath,
+      fileName: fileName,
+      onProgress: onProgress,
+    );
+  }
+
   Future<ApplicationRecord> sendChatMessage(
     int appId,
     String message, {
+    int? documentId,
     String? filePath,
     String? fileName,
   }) async {
     final detail = await repository.sendChatMessage(
       appId,
       message,
+      documentId: documentId,
       filePath: filePath,
       fileName: fileName,
     );

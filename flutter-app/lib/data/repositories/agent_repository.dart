@@ -115,12 +115,80 @@ class AgentRepository {
     return (access['status'] ?? 'pending').toString();
   }
 
+  String _inferMimeType(String fileName) {
+    final lower = fileName.toLowerCase();
+    if (lower.endsWith('.pdf')) return 'application/pdf';
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    return 'image/jpeg';
+  }
+
+  Future<ApplicationDocument> uploadChatAttachment(
+    int appId,
+    String filePath, {
+    String? fileName,
+    void Function(double progress)? onProgress,
+  }) async {
+    final f = File(filePath);
+    if (!await f.exists()) {
+      throw ApiException('Selected file is no longer accessible.', 422);
+    }
+    final bytes = await f.readAsBytes();
+    if (bytes.isEmpty) {
+      throw ApiException('Selected file is empty (0 bytes).', 422);
+    }
+    final resolvedName = (fileName != null && fileName.trim().isNotEmpty)
+        ? fileName.trim()
+        : f.uri.pathSegments.last;
+    final mime = _inferMimeType(resolvedName);
+
+    try {
+      final res = await apiClient.uploadFileWithProgress(
+        'applications/$appId/chat/upload',
+        bytes,
+        resolvedName,
+        fieldName: 'attachment',
+        mimeType: mime,
+        onProgress: onProgress,
+      );
+      return ApplicationDocument.fromJson(
+        (res['document'] as Map).cast<String, dynamic>(),
+      );
+    } on ApiException catch (e) {
+      // Preserve auth & validation rejections; retry over JSON base64 if multipart blocked by WAF/proxy
+      if (e.statusCode == 401 || e.statusCode == 403 || e.statusCode == 422) {
+        rethrow;
+      }
+      onProgress?.call(0.55);
+      final b64 = base64Encode(bytes);
+      final res = await apiClient.post('applications/$appId/chat/upload', {
+        'file_base64': b64,
+        'file_name': resolvedName,
+      });
+      onProgress?.call(1.0);
+      return ApplicationDocument.fromJson(
+        (res['document'] as Map).cast<String, dynamic>(),
+      );
+    }
+  }
+
   Future<ApplicationRecord> sendChatMessage(
     int appId,
     String message, {
+    int? documentId,
     String? filePath,
     String? fileName,
   }) async {
+    if (documentId != null && documentId > 0) {
+      final res = await apiClient.post('applications/$appId/notes', {
+        'note': message,
+        'is_internal': 0,
+        'document_id': documentId,
+      });
+      return ApplicationRecord.fromJson(
+        (res['application'] as Map).cast<String, dynamic>(),
+      );
+    }
     if (filePath != null && filePath.isNotEmpty) {
       final f = File(filePath);
       if (!await f.exists()) {
@@ -133,19 +201,32 @@ class AgentRepository {
       final resolvedName = (fileName != null && fileName.trim().isNotEmpty)
           ? fileName.trim()
           : f.uri.pathSegments.last;
-      final file = http.MultipartFile.fromBytes(
-        'attachment',
-        bytes,
-        filename: resolvedName,
-      );
-      final res = await apiClient.postMultipart(
-        'applications/$appId/notes',
-        {'note': message, 'is_internal': '0'},
-        [file],
-      );
-      return ApplicationRecord.fromJson(
-        (res['application'] as Map).cast<String, dynamic>(),
-      );
+      final mime = _inferMimeType(resolvedName);
+      try {
+        final res = await apiClient.uploadFileWithProgress(
+          'applications/$appId/notes',
+          bytes,
+          resolvedName,
+          fieldName: 'attachment',
+          mimeType: mime,
+        );
+        return ApplicationRecord.fromJson(
+          (res['application'] as Map).cast<String, dynamic>(),
+        );
+      } on ApiException catch (e) {
+        if (e.statusCode == 401 || e.statusCode == 403 || e.statusCode == 422) {
+          rethrow;
+        }
+        final res = await apiClient.post('applications/$appId/notes', {
+          'note': message,
+          'is_internal': 0,
+          'attachment_base64': base64Encode(bytes),
+          'attachment_name': resolvedName,
+        });
+        return ApplicationRecord.fromJson(
+          (res['application'] as Map).cast<String, dynamic>(),
+        );
+      }
     }
     final res = await apiClient.post('applications/$appId/notes', {
       'note': message,
