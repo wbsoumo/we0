@@ -36,6 +36,7 @@ class _WalletScreenState extends State<WalletScreen> {
         .toList();
     final withdrawals = widget.store.withdrawals;
 
+    final curCode = summary?.currency ?? 'INR';
     return RefreshIndicator(
       onRefresh: () async {
         AppHaptics.tap();
@@ -76,7 +77,7 @@ class _WalletScreenState extends State<WalletScreen> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '${summary?.currency ?? 'INR'} ${(summary?.availableBalance ?? 0).toStringAsFixed(2)}',
+                  '$curCode ${(summary?.availableBalance ?? 0).toStringAsFixed(2)}',
                   style: AppTypography.tabular.copyWith(
                     color: Colors.white,
                     fontSize: 28,
@@ -90,15 +91,15 @@ class _WalletScreenState extends State<WalletScreen> {
                   children: [
                     _BalanceCol(
                       'Credits',
-                      (summary?.totalCredits ?? 0).toStringAsFixed(2),
+                      '$curCode ${(summary?.totalCredits ?? 0).toStringAsFixed(2)}',
                     ),
                     _BalanceCol(
                       'Debits',
-                      (summary?.totalDebits ?? 0).toStringAsFixed(2),
+                      '$curCode ${(summary?.totalDebits ?? 0).toStringAsFixed(2)}',
                     ),
                     _BalanceCol(
                       'Pending',
-                      (summary?.pendingWithdrawals ?? 0).toStringAsFixed(2),
+                      '$curCode ${(summary?.pendingWithdrawals ?? 0).toStringAsFixed(2)}',
                     ),
                   ],
                 ),
@@ -137,63 +138,103 @@ class _WalletScreenState extends State<WalletScreen> {
           else
             SectionListGroup(
               children: withdrawals.map((w) {
-                return Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              w.requestUid,
-                              style: AppTypography.tabular.copyWith(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 13.5,
-                              ),
-                            ),
-                            Text(
-                              '${w.payoutMethod} • ${w.payoutAccount}',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppColors.textMuted,
-                              ),
-                            ),
-                            if (w.paymentReference != null)
-                              Text(
-                                'Ref: ${w.paymentReference}',
-                                style: AppTypography.tabular.copyWith(
-                                  fontSize: 11.5,
-                                  color: AppColors.blue,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
+                return InkWell(
+                  onTap: () => showDialog<void>(
+                    context: context,
+                    builder: (dCtx) => AlertDialog(
+                      title: Text('Withdrawal ${w.requestUid}'),
+                      content: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            w.amount.toStringAsFixed(2),
+                            '$curCode ${w.amount.toStringAsFixed(2)}',
                             style: AppTypography.tabular.copyWith(
-                              fontWeight: FontWeight.w700,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.blue,
                             ),
                           ),
-                          const SizedBox(height: 4),
+                          const SizedBox(height: 10),
                           StatusBadge(status: w.status),
+                          const SizedBox(height: 10),
+                          Text('Method: ${w.payoutMethod}'),
+                          Text('Account: ${w.payoutAccount}'),
+                          if (w.paymentReference != null &&
+                              w.paymentReference!.isNotEmpty)
+                            Text('Payment Ref: ${w.paymentReference}'),
+                          Text('Requested: ${w.createdAt}'),
                         ],
                       ),
-                    ],
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(dCtx).pop(),
+                          child: const Text('Close'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                w.requestUid,
+                                style: AppTypography.tabular.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                              Text(
+                                '${w.payoutMethod} • ${w.payoutAccount}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.textMuted,
+                                ),
+                              ),
+                              if (w.paymentReference != null)
+                                Text(
+                                  'Ref: ${w.paymentReference}',
+                                  style: AppTypography.tabular.copyWith(
+                                    fontSize: 11.5,
+                                    color: AppColors.blue,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              '$curCode ${w.amount.toStringAsFixed(2)}',
+                              style: AppTypography.tabular.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            StatusBadge(status: w.status),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 );
               }).toList(),
             ),
           const SizedBox(height: 20),
 
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
             children: [
               const Text(
                 'Transactions',
@@ -274,7 +315,7 @@ class _WalletScreenState extends State<WalletScreen> {
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        '${isCredit ? '+' : '-'}${t.amount.toStringAsFixed(2)}',
+                        '${isCredit ? '+' : '-'}$curCode ${t.amount.toStringAsFixed(2)}',
                         style: AppTypography.tabular.copyWith(
                           fontWeight: FontWeight.w700,
                           color: isCredit ? AppColors.emerald : AppColors.rose,

@@ -37,6 +37,7 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
   bool _sending = false;
   bool _refreshing = false;
   bool _inForeground = true;
+  int _lastMessageCount = 0;
   String? _pendingFilePath;
   String? _pendingFileName;
 
@@ -45,6 +46,7 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _record = widget.application;
+    _lastMessageCount = _record.notes.length;
     _refresh();
     _startChatPoll();
   }
@@ -90,7 +92,20 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
         markRead: true,
       );
       if (mounted) {
+        final hasNew = latest.notes.length > _lastMessageCount;
+        _lastMessageCount = latest.notes.length;
         setState(() => _record = latest);
+        if (hasNew) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (_scrollCtrl.hasClients) {
+              _scrollCtrl.animateTo(
+                _scrollCtrl.position.maxScrollExtent,
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOut,
+              );
+            }
+          });
+        }
       }
     } catch (_) {
     } finally {
@@ -278,6 +293,36 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
         ),
       ),
     );
+  }
+
+  Future<void> _openChatDocumentViewer(
+    int documentId,
+    String fileName,
+    String mime,
+  ) async {
+    AppHaptics.tap();
+    AppToast.show(context, 'Opening $fileName...');
+    try {
+      final bytes = await widget.store.apiClient.getBytes(
+        'documents/$documentId',
+      );
+      final safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+      final tmp = File('${Directory.systemTemp.path}/pf_${documentId}_$safe');
+      await tmp.writeAsBytes(bytes, flush: true);
+      const docChannel = MethodChannel('com.pulseflow.in/alert_sound');
+      await docChannel.invokeMethod('openFile', {
+        'path': tmp.path,
+        'mime': mime,
+      });
+    } catch (e) {
+      if (mounted) {
+        AppToast.show(
+          context,
+          e.toString().replaceFirst('Exception: ', ''),
+          isError: true,
+        );
+      }
+    }
   }
 
   Future<void> _send() async {
@@ -634,6 +679,19 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
                                                 : null,
                                             height: 140,
                                             fit: BoxFit.cover,
+                                            loadingBuilder: (_, child, prog) =>
+                                                prog == null
+                                                ? child
+                                                : const SizedBox(
+                                                    width: 140,
+                                                    height: 100,
+                                                    child: Center(
+                                                      child:
+                                                          CircularProgressIndicator(
+                                                            strokeWidth: 2,
+                                                          ),
+                                                    ),
+                                                  ),
                                             errorBuilder: (_, _, _) => Row(
                                               mainAxisSize: MainAxisSize.min,
                                               children: [
@@ -656,50 +714,65 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
                                         ),
                                       )
                                     else
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
-                                          vertical: 6,
+                                      InkWell(
+                                        onTap: () => _openChatDocumentViewer(
+                                          m.documentId!,
+                                          m.attachmentName ?? 'document.pdf',
+                                          m.attachmentMime ?? 'application/pdf',
                                         ),
-                                        decoration: BoxDecoration(
-                                          color: mine
-                                              ? Colors.white.withValues(
-                                                  alpha: 0.16,
-                                                )
-                                              : const Color(0xFFF1F5F9),
-                                          borderRadius: BorderRadius.circular(
-                                            10,
+                                        borderRadius: BorderRadius.circular(10),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 6,
                                           ),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(
-                                              isImageAtt
-                                                  ? Icons.image_rounded
-                                                  : Icons
-                                                        .picture_as_pdf_rounded,
-                                              size: 16,
-                                              color: mine
-                                                  ? Colors.white
-                                                  : AppColors.rose,
+                                          decoration: BoxDecoration(
+                                            color: mine
+                                                ? Colors.white.withValues(
+                                                    alpha: 0.16,
+                                                  )
+                                                : const Color(0xFFF1F5F9),
+                                            borderRadius: BorderRadius.circular(
+                                              10,
                                             ),
-                                            const SizedBox(width: 6),
-                                            Flexible(
-                                              child: Text(
-                                                m.attachmentName ?? 'Document',
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: mine
-                                                      ? Colors.white
-                                                      : AppColors.textPrimary,
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                Icons.picture_as_pdf_rounded,
+                                                size: 16,
+                                                color: mine
+                                                    ? Colors.white
+                                                    : AppColors.rose,
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Flexible(
+                                                child: Text(
+                                                  m.attachmentName ??
+                                                      'Document',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: mine
+                                                        ? Colors.white
+                                                        : AppColors.textPrimary,
+                                                  ),
                                                 ),
                                               ),
-                                            ),
-                                          ],
+                                              const SizedBox(width: 6),
+                                              Icon(
+                                                Icons.open_in_new_rounded,
+                                                size: 14,
+                                                color: mine
+                                                    ? Colors.white70
+                                                    : AppColors.blue,
+                                              ),
+                                            ],
+                                          ),
                                         ),
                                       ),
                                   ],
@@ -844,8 +917,10 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
                   Expanded(
                     child: TextField(
                       controller: _msgCtrl,
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: (_) => _send(),
+                      minLines: 1,
+                      maxLines: 4,
+                      keyboardType: TextInputType.multiline,
+                      textInputAction: TextInputAction.newline,
                       decoration: const InputDecoration(
                         hintText: 'Write message to manager...',
                         isDense: true,

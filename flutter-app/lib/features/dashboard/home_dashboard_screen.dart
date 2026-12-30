@@ -3,8 +3,11 @@ import '../../core/notifications/fcm_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/app_feedback.dart';
 import '../../core/widgets/glass_card.dart';
+import '../../data/models/application_record.dart';
 import '../../data/models/campaign.dart';
 import '../../state/agent_store.dart';
+import '../queue/document_resubmit_screen.dart';
+import '../queue/provider_otp_dialog.dart';
 
 class HomeDashboardScreen extends StatelessWidget {
   final AgentStore store;
@@ -241,6 +244,148 @@ class HomeDashboardScreen extends StatelessWidget {
             },
           ),
           const SizedBox(height: 20),
+
+          if (apps.any(
+            (a) =>
+                a.pendingOtpRequest != null ||
+                a.status == 'Documents Required' ||
+                (a.status == 'Verification Pending' && a.providerOtpEnabled),
+          )) ...[
+            const SectionHeader(title: 'Action Needed'),
+            const SizedBox(height: 10),
+            SectionListGroup(
+              children: apps
+                  .where(
+                    (a) =>
+                        a.pendingOtpRequest != null ||
+                        a.status == 'Documents Required' ||
+                        (a.status == 'Verification Pending' &&
+                            a.providerOtpEnabled),
+                  )
+                  .take(4)
+                  .map((a) {
+                    final isDocs = a.status == 'Documents Required';
+                    final isOtpReq = a.pendingOtpRequest != null;
+                    final cta = isDocs
+                        ? 'Re-Upload'
+                        : (isOtpReq ? 'Enter OTP' : 'Verify OTP');
+                    return InkWell(
+                      onTap: () {
+                        AppHaptics.tap();
+                        if (isDocs) {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => DocumentResubmitScreen(
+                                store: store,
+                                application: a,
+                              ),
+                            ),
+                          );
+                        } else if (isOtpReq) {
+                          final req = a.pendingOtpRequest!;
+                          final wrong = a.latestWrongOtpRequest;
+                          showDialog<ApplicationRecord>(
+                            context: context,
+                            builder: (_) => CustomerOtpRequestDialog(
+                              store: store,
+                              application: a,
+                              request: req,
+                              isWrongRetry: wrong != null,
+                              wrongReason: wrong?.wrongReason,
+                            ),
+                          );
+                        } else {
+                          showDialog<ApplicationRecord>(
+                            context: context,
+                            builder: (_) => ProviderOtpDialog(
+                              store: store,
+                              application: a,
+                            ),
+                          );
+                        }
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: (isDocs ? AppColors.rose : AppColors.amber)
+                                    .withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Icon(
+                                isDocs
+                                    ? Icons.upload_file_rounded
+                                    : Icons.pin_rounded,
+                                color:
+                                    isDocs ? AppColors.rose : AppColors.amber,
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${a.appUid} • ${a.customerName}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                  Text(
+                                    a.campaignTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: AppColors.textMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: (isDocs
+                                        ? AppColors.rose
+                                        : AppColors.blue)
+                                    .withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                cta,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color:
+                                      isDocs ? AppColors.rose : AppColors.blue,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  })
+                  .toList(),
+            ),
+            const SizedBox(height: 20),
+          ],
 
           SectionHeader(
             title: 'Live Campaigns',

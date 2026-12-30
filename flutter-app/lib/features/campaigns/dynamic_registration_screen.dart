@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import '../queue/application_chat_screen.dart';
@@ -510,46 +511,63 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
               ),
               if (picked != null) ...[
                 const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: AppColors.emerald.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: AppColors.emerald.withValues(alpha: 0.3),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: Image.file(
-                          File(picked.path),
-                          width: 44,
-                          height: 44,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) =>
-                              const Icon(Icons.insert_drive_file_rounded),
-                        ),
+                InkWell(
+                  onTap: () => _previewPickedFile(picked),
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: AppColors.emerald.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: AppColors.emerald.withValues(alpha: 0.3),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          picked.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
+                    ),
+                    child: Row(
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Image.file(
+                            File(picked.path),
+                            width: 44,
+                            height: 44,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) =>
+                                const Icon(Icons.insert_drive_file_rounded),
                           ),
                         ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close_rounded, size: 18),
-                        onPressed: () =>
-                            setState(() => _pickedFiles.remove(f.fieldKey)),
-                      ),
-                    ],
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                picked.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                _formatFileSize(picked.path),
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: AppColors.emerald,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: () =>
+                              setState(() => _pickedFiles.remove(f.fieldKey)),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],
@@ -594,6 +612,11 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
             controller: _controllers[f.fieldKey],
             keyboardType: kb,
             maxLength: maxLenRule,
+            inputFormatters: [
+              if (preset == 'aadhaar' || preset == 'mobile')
+                FilteringTextInputFormatter.digitsOnly,
+              if (preset == 'pan') _UpperCaseTextFormatter(),
+            ],
             textCapitalization: preset == 'pan'
                 ? TextCapitalization.characters
                 : (preset == 'name'
@@ -601,7 +624,7 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
                       : TextCapitalization.none),
             decoration: InputDecoration(
               labelText: '${f.label}$reqMark',
-              counterText: '',
+              counterText: preset == 'aadhaar' ? null : '',
             ),
             validator: (v) {
               final text = v?.trim() ?? '';
@@ -641,6 +664,68 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
           ),
         );
     }
+  }
+
+  String _formatFileSize(String path) {
+    try {
+      final bytes = File(path).lengthSync();
+      if (bytes >= 1024 * 1024) {
+        return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB • Tap to preview';
+      }
+      return '${(bytes / 1024).toStringAsFixed(0)} KB • Tap to preview';
+    } catch (_) {
+      return 'Tap to preview';
+    }
+  }
+
+  void _previewPickedFile(XFile file) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        insetPadding: const EdgeInsets.all(16),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      file.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 420),
+                child: InteractiveViewer(
+                  child: Image.file(File(file.path), fit: BoxFit.contain),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _UpperCaseTextFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    return newValue.copyWith(text: newValue.text.toUpperCase());
   }
 }
 
@@ -717,18 +802,20 @@ class _SubmissionSuccessScreen extends StatelessWidget {
                   icon: Icons.layers_rounded,
                   onPressed: onTrackQueue,
                 ),
-                const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  onPressed: onOpenChat,
-                  icon: const Icon(Icons.chat_rounded, size: 18),
-                  label: const Text('Open Team Chat'),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(46),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                if (record.hasManagerStarted) ...[
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: onOpenChat,
+                    icon: const Icon(Icons.chat_rounded, size: 18),
+                    label: const Text('Open Team Chat'),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(46),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                   ),
-                ),
+                ],
               ],
             ),
           ),

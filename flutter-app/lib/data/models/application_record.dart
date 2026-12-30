@@ -208,6 +208,14 @@ class ApplicationRecord {
 
   bool get requiresDocuments => status == 'Documents Required';
 
+  bool get hasManagerStarted => !const [
+    'Draft',
+    'New',
+    'Submitted',
+    'Queued',
+    'Assigned',
+  ].contains(status);
+
   String? get documentsRequestRemark {
     for (final h in history) {
       if (h.toStatus == 'Documents Required' && (h.note ?? '').trim().isNotEmpty) {

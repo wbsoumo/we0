@@ -380,6 +380,20 @@ class StatusBadge extends StatelessWidget {
       'Approved' => 'Credited',
       'Processing Completed' => 'Completed',
       'Pending Admin Review' => 'Admin Review',
+      'need_approval' => 'Need Approval',
+      'wrong_otp' => 'Wrong OTP',
+      'published' => 'Live',
+      'public' => 'Public',
+      'paused' => 'Paused',
+      'pending' => 'Pending',
+      'approved' => 'Approved',
+      'rejected' => 'Rejected',
+      'paid' => 'Paid',
+      'submitted' => 'Submitted',
+      'active' => 'Active',
+      'inactive' => 'Inactive',
+      'suspended' => 'Suspended',
+      'verified' => 'Verified',
       _ => status,
     };
   }
@@ -403,12 +417,17 @@ class StatusBadge extends StatelessWidget {
             decoration: BoxDecoration(color: fg, shape: BoxShape.circle),
           ),
           const SizedBox(width: 5),
-          Text(
-            _displayLabel,
-            style: TextStyle(
-              color: fg,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
+          Flexible(
+            child: Text(
+              _displayLabel,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: fg,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
         ],

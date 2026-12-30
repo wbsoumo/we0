@@ -222,11 +222,11 @@ class AgentStore extends ChangeNotifier {
       final prevStatus = _prevAppStatuses[app.id];
       _prevAppStatuses[app.id] = app.status;
 
-      // Prompt 2.8: Auto-open Agent-Manager chat when lead transitions from Queued -> Assigned
+      // Auto-open Agent-Manager chat ONLY after Manager actually starts processing
       if (hadBaseline &&
           prevStatus != null &&
-          const ['New', 'Submitted', 'Queued'].contains(prevStatus) &&
-          const ['Assigned', 'Processing', 'OTP Required'].contains(app.status) &&
+          const ['New', 'Submitted', 'Queued', 'Assigned'].contains(prevStatus) &&
+          const ['Processing', 'OTP Required'].contains(app.status) &&
           !_autoOpenedAssignedAppIds.contains(app.id)) {
         _autoOpenedAssignedAppIds.add(app.id);
         onAutoOpenChatRequested?.call(app);

@@ -29,6 +29,7 @@ class LiveQueueScreen extends StatefulWidget {
 class _LiveQueueScreenState extends State<LiveQueueScreen> {
   int? _selectedDraftId;
   bool _launchingDraft = false;
+  String _queueFilter = 'all'; // 'all' | 'action' | 'queued' | 'processing'
 
   Future<void> _openDraftLeadPicker(
     BuildContext context,
@@ -221,6 +222,19 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
   @override
   Widget build(BuildContext context) {
     final active = widget.store.queuedAndActiveApplications;
+    final filteredActive = active.where((a) {
+      return switch (_queueFilter) {
+        'action' =>
+          a.pendingOtpRequest != null ||
+              a.status == 'Documents Required' ||
+              a.status == 'OTP Required' ||
+              (a.status == 'Verification Pending' && a.providerOtpEnabled),
+        'queued' =>
+          a.status == 'Queued' || a.status == 'Submitted' || a.status == 'New',
+        'processing' => a.status == 'Assigned' || a.status == 'Processing',
+        _ => true,
+      };
+    }).toList();
     final drafts = widget.store.draftApplications;
     final selectedDraft = _selectedDraftId != null
         ? drafts.cast<ApplicationRecord?>().firstWhere(
@@ -365,7 +379,7 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
                       store: widget.store,
                       campaign: camp,
                       editingDraft: selectedDraft,
-                      onViewQueue: () {},
+                      onViewQueue: () => widget.store.refreshAll(silent: true),
                     ),
                   ),
                 );
@@ -375,6 +389,37 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
             ),
           ],
           const SizedBox(height: 14),
+          if (active.isNotEmpty) ...[
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final entry in const [
+                    ('all', 'All'),
+                    ('action', 'Action Needed'),
+                    ('queued', 'Queued'),
+                    ('processing', 'In Processing'),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(
+                          entry.$1 == 'all'
+                              ? 'All (${active.length})'
+                              : entry.$2,
+                        ),
+                        selected: _queueFilter == entry.$1,
+                        onSelected: (_) {
+                          AppHaptics.tap();
+                          setState(() => _queueFilter = entry.$1);
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           if (widget.store.errorMessage != null) ...[
             ErrorBannerCard(
               message: widget.store.errorMessage!,
@@ -382,26 +427,41 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
             ),
             const SizedBox(height: 12),
           ],
-          if (active.isEmpty)
-            const EmptyStateView(
+          if (filteredActive.isEmpty)
+            EmptyStateView(
               icon: Icons.layers_clear_rounded,
-              title: 'No active applications in queue',
+              title: active.isEmpty
+                  ? 'No active applications in queue'
+                  : 'No leads match selected filter',
             )
           else
-            ...active.map(
+            ...filteredActive.map(
               (app) => Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: _QueueCard(
                   store: widget.store,
                   app: app,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => ApplicationChatScreen(
-                        store: widget.store,
-                        application: app,
-                      ),
-                    ),
-                  ),
+                  onTap: () {
+                    if (app.hasManagerStarted) {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => ApplicationChatScreen(
+                            store: widget.store,
+                            application: app,
+                          ),
+                        ),
+                      );
+                    } else {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => ApplicationDetailScreen(
+                            store: widget.store,
+                            application: app,
+                          ),
+                        ),
+                      );
+                    }
+                  },
                   onOpenDetail: () => Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (_) => ApplicationDetailScreen(
@@ -682,6 +742,15 @@ class _QueueCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final activeStep = _stepIndex(app.status);
+    final isActionWarn =
+        app.status == 'OTP Required' ||
+        app.status == 'Documents Required' ||
+        app.status == 'Verification Failed' ||
+        app.status == 'On Hold';
+    final stepColor = app.status == 'Documents Required' ||
+            app.status == 'Verification Failed'
+        ? AppColors.rose
+        : (isActionWarn ? AppColors.amber : AppColors.blue);
     return GlassCard(
       onTap: onTap,
       child: Column(
@@ -769,6 +838,12 @@ class _QueueCard extends StatelessWidget {
           Row(
             children: List.generate(_steps.length, (i) {
               final reached = i <= activeStep;
+              final barColor = (reached && i == activeStep && isActionWarn)
+                  ? stepColor
+                  : (reached ? AppColors.blue : AppColors.border);
+              final labelColor = (reached && i == activeStep && isActionWarn)
+                  ? stepColor
+                  : (reached ? AppColors.blue : AppColors.textMuted);
               return Expanded(
                 child: Column(
                   children: [
@@ -776,7 +851,7 @@ class _QueueCard extends StatelessWidget {
                       height: 5,
                       margin: const EdgeInsets.symmetric(horizontal: 2),
                       decoration: BoxDecoration(
-                        color: reached ? AppColors.blue : AppColors.border,
+                        color: barColor,
                         borderRadius: BorderRadius.circular(999),
                       ),
                     ),
@@ -788,7 +863,7 @@ class _QueueCard extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 9.5,
                         fontWeight: reached ? FontWeight.w700 : FontWeight.w500,
-                        color: reached ? AppColors.blue : AppColors.textMuted,
+                        color: labelColor,
                       ),
                     ),
                   ],
@@ -850,22 +925,43 @@ class _QueueCard extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: onTap,
-                  icon: const Icon(Icons.chat_rounded, size: 17),
-                  label: const Text('Open Chat'),
+          if (app.hasManagerStarted)
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: onTap,
+                    icon: const Icon(Icons.chat_rounded, size: 17),
+                    label: const Text('Open Chat'),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton(
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: onOpenDetail,
+                  child: const Text('Details'),
+                ),
+              ],
+            )
+          else ...[
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
                 onPressed: onOpenDetail,
-                child: const Text('Details'),
+                icon: const Icon(Icons.visibility_rounded, size: 17),
+                label: const Text('View Application Details'),
               ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              app.status == 'Assigned'
+                  ? 'Assigned — chat opens once manager starts processing'
+                  : 'Queued — awaiting manager pickup',
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AppColors.textMuted,
+              ),
+            ),
+          ],
         ],
       ),
     );

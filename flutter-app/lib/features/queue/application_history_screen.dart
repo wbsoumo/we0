@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/app_feedback.dart';
@@ -52,8 +54,10 @@ class _ApplicationHistoryScreenState extends State<ApplicationHistoryScreen> {
 
     return GlassScaffold(
       appBar: AppBar(title: const Text('Application History')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      body: RefreshIndicator(
+        onRefresh: () => widget.store.refreshAll(),
+        child: ListView(
+          padding: const EdgeInsets.all(16),
         children: [
           TextField(
             onChanged: (v) => setState(() => _search = v.trim()),
@@ -157,6 +161,7 @@ class _ApplicationHistoryScreenState extends State<ApplicationHistoryScreen> {
               }).toList(),
             ),
         ],
+      ),
       ),
     );
   }
@@ -280,6 +285,12 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                           color: AppColors.textMuted,
                         ),
                       ),
+                      const SizedBox(height: 14),
+                      FilledButton.icon(
+                        onPressed: () => _openRemoteDoc(context, doc),
+                        icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                        label: const Text('Open PDF / File'),
+                      ),
                     ],
                   ),
                 ),
@@ -300,8 +311,10 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
 
     return GlassScaffold(
       appBar: AppBar(title: Text(current.appUid)),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      body: RefreshIndicator(
+        onRefresh: _loadFull,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
         children: [
           GlassCard(
             child: Column(
@@ -347,24 +360,48 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: () {
-                      AppHaptics.tap();
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => ApplicationChatScreen(
-                            store: widget.store,
-                            application: current,
+                if (current.hasManagerStarted)
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        AppHaptics.tap();
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => ApplicationChatScreen(
+                              store: widget.store,
+                              application: current,
+                            ),
                           ),
-                        ),
-                      );
-                    },
-                    icon: const Icon(Icons.chat_rounded, size: 18),
-                    label: const Text('Open Processing Chat'),
+                        );
+                      },
+                      icon: const Icon(Icons.chat_rounded, size: 18),
+                      label: const Text('Open Processing Chat'),
+                    ),
+                  )
+                else
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Text(
+                      current.status == 'Assigned'
+                          ? 'Assigned to manager — chat unlocks once processing begins'
+                          : 'Waiting for manager pickup before chat unlocks',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textMuted,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
-                ),
               ],
             ),
           ),
@@ -545,6 +582,36 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
           ),
         ],
       ),
+      ),
     );
+  }
+
+  Future<void> _openRemoteDoc(
+    BuildContext context,
+    ApplicationDocument doc,
+  ) async {
+    AppHaptics.tap();
+    AppToast.show(context, 'Downloading ${doc.originalName}...');
+    try {
+      final bytes = await widget.store.apiClient.getBytes(
+        'documents/${doc.id}',
+      );
+      final safe = doc.originalName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+      final tmp = File('${Directory.systemTemp.path}/pf_${doc.id}_$safe');
+      await tmp.writeAsBytes(bytes, flush: true);
+      const docChannel = MethodChannel('com.pulseflow.in/alert_sound');
+      await docChannel.invokeMethod('openFile', {
+        'path': tmp.path,
+        'mime': doc.mimeType,
+      });
+    } catch (e) {
+      if (context.mounted) {
+        AppToast.show(
+          context,
+          e.toString().replaceFirst('Exception: ', ''),
+          isError: true,
+        );
+      }
+    }
   }
 }

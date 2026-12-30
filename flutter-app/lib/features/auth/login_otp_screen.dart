@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/app_feedback.dart';
 import '../../core/widgets/glass_card.dart';
@@ -37,7 +38,10 @@ class _LoginOtpScreenState extends State<LoginOtpScreen> {
     });
     try {
       if (!_otpSent) {
-        final mobile = _mobileCtrl.text.trim();
+        final rawId = _mobileCtrl.text.trim();
+        final mobile = RegExp(r'^[A-Za-z]').hasMatch(rawId)
+            ? rawId.toUpperCase()
+            : rawId;
         if (mobile.length < 3) {
           throw Exception('Enter a valid Agent ID or mobile number.');
         }
@@ -50,8 +54,12 @@ class _LoginOtpScreenState extends State<LoginOtpScreen> {
           });
         }
       } else {
+        final rawId = _mobileCtrl.text.trim();
+        final identifier = RegExp(r'^[A-Za-z]').hasMatch(rawId)
+            ? rawId.toUpperCase()
+            : rawId;
         await widget.store.verifyOtp(
-          _mobileCtrl.text.trim(),
+          identifier,
           _otpCtrl.text.trim(),
         );
         AppHaptics.success();
@@ -141,7 +149,8 @@ class _LoginOtpScreenState extends State<LoginOtpScreen> {
                           controller: _mobileCtrl,
                           enabled: !_otpSent && !_loading,
                           keyboardType: TextInputType.text,
-                          textCapitalization: TextCapitalization.characters,
+                          textCapitalization: TextCapitalization.none,
+                          autocorrect: false,
                           textInputAction: TextInputAction.done,
                           onSubmitted: (_) => _otpSent ? null : _submit(),
                           decoration: const InputDecoration(
@@ -156,10 +165,16 @@ class _LoginOtpScreenState extends State<LoginOtpScreen> {
                             controller: _otpCtrl,
                             enabled: !_loading,
                             keyboardType: TextInputType.number,
+                            maxLength: 6,
+                            autofillHints: const [AutofillHints.oneTimeCode],
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                            ],
                             textInputAction: TextInputAction.done,
                             onSubmitted: (_) => _submit(),
                             decoration: const InputDecoration(
                               labelText: '6-Digit OTP',
+                              counterText: '',
                               prefixIcon: Icon(Icons.lock_rounded),
                             ),
                           ),

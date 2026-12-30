@@ -39,130 +39,213 @@ class _CampaignDetailsScreenState extends State<CampaignDetailsScreen> {
         .where((a) => a.campaignId == current.id)
         .toList();
 
-    final choice = await showModalBottomSheet<String>(
+    bool showPendingList = false;
+    final res = await showModalBottomSheet<({String action, int? leadId})>(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 14),
-                  decoration: BoxDecoration(
-                    color: AppColors.border,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
-              ),
-              const Text(
-                'Join Campaign Queue',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                current.title,
-                style: const TextStyle(
-                  color: AppColors.textMuted,
-                  fontSize: 13,
-                ),
-              ),
-              const SizedBox(height: 16),
-              SectionListGroup(
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.68,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  ListTile(
-                    onTap: () {
-                      AppHaptics.tap();
-                      Navigator.of(ctx).pop('existing');
-                    },
-                    leading: Container(
-                      width: 40,
-                      height: 40,
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 14),
                       decoration: BoxDecoration(
-                        color: AppColors.surfaceSubtle,
-                        borderRadius: BorderRadius.circular(10),
+                        color: AppColors.border,
+                        borderRadius: BorderRadius.circular(999),
                       ),
-                      child: const Icon(
-                        Icons.playlist_add_check_rounded,
-                        color: AppColors.blue,
-                      ),
-                    ),
-                    title: const Text(
-                      'Select Existing Pending Lead',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14.5,
-                      ),
-                    ),
-                    subtitle: Text(
-                      pendingLeads.isEmpty
-                          ? 'No saved pending leads for this campaign'
-                          : '${pendingLeads.length} pending lead(s) ready',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppColors.textMuted,
-                      ),
-                    ),
-                    trailing: const Icon(
-                      Icons.chevron_right_rounded,
-                      color: AppColors.textMuted,
                     ),
                   ),
-                  ListTile(
-                    onTap: () {
-                      AppHaptics.tap();
-                      Navigator.of(ctx).pop('new');
-                    },
-                    leading: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        gradient: AppColors.primaryGradient,
-                        borderRadius: BorderRadius.circular(10),
+                  Row(
+                    children: [
+                      if (showPendingList)
+                        IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          icon: const Icon(Icons.arrow_back_rounded, size: 22),
+                          onPressed: () =>
+                              setSheetState(() => showPendingList = false),
+                        ),
+                      if (showPendingList) const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              showPendingList
+                                  ? 'Select Pending Lead to Join Queue'
+                                  : 'Join Campaign Queue',
+                              style: const TextStyle(
+                                fontSize: 17.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              current.title,
+                              style: const TextStyle(
+                                color: AppColors.textMuted,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      child: const Icon(
-                        Icons.person_add_alt_1_rounded,
-                        color: Colors.white,
-                      ),
-                    ),
-                    title: const Text(
-                      'Add New Lead',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14.5,
-                      ),
-                    ),
-                    subtitle: const Text(
-                      'Fill customer form & upload documents',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppColors.textMuted,
-                      ),
-                    ),
-                    trailing: const Icon(
-                      Icons.chevron_right_rounded,
-                      color: AppColors.textMuted,
-                    ),
+                    ],
                   ),
+                  const SizedBox(height: 16),
+                  if (!showPendingList)
+                    SectionListGroup(
+                      children: [
+                        ListTile(
+                          onTap: () {
+                            AppHaptics.tap();
+                            if (pendingLeads.isEmpty) {
+                              Navigator.of(
+                                ctx,
+                              ).pop((action: 'empty_existing', leadId: null));
+                            } else {
+                              setSheetState(() => showPendingList = true);
+                            }
+                          },
+                          leading: Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: AppColors.surfaceSubtle,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Icon(
+                              Icons.playlist_add_check_rounded,
+                              color: AppColors.blue,
+                            ),
+                          ),
+                          title: const Text(
+                            'Select Existing Pending Lead',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14.5,
+                            ),
+                          ),
+                          subtitle: Text(
+                            pendingLeads.isEmpty
+                                ? 'No saved pending leads for this campaign'
+                                : '${pendingLeads.length} pending lead(s) ready',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                          trailing: const Icon(
+                            Icons.chevron_right_rounded,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                        ListTile(
+                          onTap: () {
+                            AppHaptics.tap();
+                            Navigator.of(ctx).pop((action: 'new', leadId: null));
+                          },
+                          leading: Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              gradient: AppColors.primaryGradient,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Icon(
+                              Icons.person_add_alt_1_rounded,
+                              color: Colors.white,
+                            ),
+                          ),
+                          title: const Text(
+                            'Add New Lead',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14.5,
+                            ),
+                          ),
+                          subtitle: const Text(
+                            'Fill customer form & upload documents',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                          trailing: const Icon(
+                            Icons.chevron_right_rounded,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    )
+                  else
+                    Flexible(
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: pendingLeads.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 8),
+                        itemBuilder: (_, i) {
+                          final d = pendingLeads[i];
+                          return GlassCard(
+                            onTap: () => Navigator.of(
+                              ctx,
+                            ).pop((action: 'existing', leadId: d.id)),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        d.customerName,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      Text(
+                                        '${d.appUid} • ${d.customerMobile}',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: AppColors.textMuted,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const StatusBadge(status: 'Queued'),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
                 ],
               ),
-            ],
+            ),
           ),
         ),
       ),
     );
 
-    if (!mounted || choice == null) return;
-    if (choice == 'new') {
+    if (!mounted || res == null) return;
+    if (res.action == 'new') {
       widget.onStartRegistration();
       return;
     }
 
-    if (pendingLeads.isEmpty) {
+    if (res.action == 'empty_existing') {
       AppToast.show(
         context,
         'No existing pending leads. Tap Add New Lead to create one.',
@@ -170,72 +253,7 @@ class _CampaignDetailsScreenState extends State<CampaignDetailsScreen> {
       return;
     }
 
-    final pickedLead = await showModalBottomSheet<int>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(ctx).size.height * 0.65,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(20, 18, 20, 8),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Select Pending Lead to Join Queue',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-                  ),
-                ),
-              ),
-              Flexible(
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-                  itemCount: pendingLeads.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (_, i) {
-                    final d = pendingLeads[i];
-                    return GlassCard(
-                      onTap: () => Navigator.of(ctx).pop(d.id),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  d.customerName,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                Text(
-                                  '${d.appUid} • ${d.customerMobile}',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: AppColors.textMuted,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const StatusBadge(status: 'Queued'),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-
+    final pickedLead = res.leadId;
     if (pickedLead != null && mounted) {
       setState(() => _launching = true);
       try {
@@ -320,7 +338,9 @@ class _CampaignDetailsScreenState extends State<CampaignDetailsScreen> {
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
-                        campaign.category,
+                        campaign.brandingBadge.isNotEmpty
+                            ? '${campaign.category} • ${campaign.brandingBadge}'
+                            : campaign.category,
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 12,
@@ -340,6 +360,16 @@ class _CampaignDetailsScreenState extends State<CampaignDetailsScreen> {
                     fontWeight: FontWeight.w800,
                   ),
                 ),
+                if (campaign.brandingSubtitle.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    campaign.brandingSubtitle,
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.85),
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 6),
                 Text(
                   'Payout: ${campaign.commissionAmount.toStringAsFixed(2)}',

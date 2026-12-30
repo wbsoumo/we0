@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.Settings
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -110,6 +111,26 @@ class MainActivity : FlutterActivity() {
                         } catch (e: Exception) {
                             pendingDocResult = null
                             result.error("PICK_UNAVAILABLE", e.message ?: "No document picker available", null)
+                        }
+                    }
+                }
+                "openFile" -> {
+                    val filePath = call.argument<String>("path") ?: ""
+                    val mime = call.argument<String>("mime") ?: "application/pdf"
+                    val f = File(filePath)
+                    if (!f.exists()) {
+                        result.error("NOT_FOUND", "File missing on device", null)
+                    } else {
+                        try {
+                            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", f)
+                            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, mime)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(Intent.createChooser(viewIntent, "Open Document"))
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("OPEN_FAILED", e.message ?: "No viewer app available", null)
                         }
                     }
                 }

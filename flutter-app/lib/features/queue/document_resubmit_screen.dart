@@ -474,25 +474,32 @@ class _DocumentResubmitScreenState extends State<DocumentResubmitScreen> {
                     ),
                   ),
                   const SizedBox(height: 22),
-                  GradientButton(
-                    label: 'Open Live Chat',
-                    icon: Icons.chat_rounded,
-                    onPressed: () {
-                      Navigator.of(context).pushReplacement(
-                        MaterialPageRoute(
-                          builder: (_) => ApplicationChatScreen(
-                            store: widget.store,
-                            application: rec,
+                  if (rec.hasManagerStarted) ...[
+                    GradientButton(
+                      label: 'Open Live Chat',
+                      icon: Icons.chat_rounded,
+                      onPressed: () {
+                        Navigator.of(context).pushReplacement(
+                          MaterialPageRoute(
+                            builder: (_) => ApplicationChatScreen(
+                              store: widget.store,
+                              application: rec,
+                            ),
                           ),
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(rec),
-                    child: const Text('Back'),
-                  ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    TextButton(
+                      onPressed: () => Navigator.of(context).pop(rec),
+                      child: const Text('Back'),
+                    ),
+                  ] else
+                    GradientButton(
+                      label: 'Back to Queue',
+                      icon: Icons.layers_rounded,
+                      onPressed: () => Navigator.of(context).pop(rec),
+                    ),
                 ],
               ),
             ),

@@ -424,6 +424,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Campaign Details'), findsOneWidget);
 
+      await tester.ensureVisible(find.text('Join Queue'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Join Queue'));
       await tester.pumpAndSettle();
       expect(find.text('Join Campaign Queue'), findsOneWidget);
@@ -460,6 +462,13 @@ void main() {
 
       // 5. Live Queue & Provider OTP verification
       expect(find.text('Live Queue'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Verify Provider OTP'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text('Verify Provider OTP'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Verify Provider OTP'));
       await tester.pumpAndSettle();
       expect(find.text('Provider OTP Verification'), findsOneWidget);
@@ -482,6 +491,13 @@ void main() {
       await tester.pumpAndSettle();
 
       // 5b. Open Chat Screen & send agent message
+      await tester.scrollUntilVisible(
+        find.text('Open Chat').first,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text('Open Chat').first);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Open Chat').first);
       await tester.pumpAndSettle();
       await tester.enterText(
@@ -498,6 +514,8 @@ void main() {
       await tester.tap(find.text('Campaigns'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Smart Broadband Fiber Lead'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Join Queue'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Join Queue'));
       await tester.pumpAndSettle();
@@ -523,10 +541,22 @@ void main() {
       await tester.tap(find.text('Go to Queue & Drafts'));
       await tester.pumpAndSettle();
 
+      await tester.scrollUntilVisible(
+        find.text('Proceed Saved Draft Lead'),
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.tap(find.text('Proceed Saved Draft Lead'));
       await tester.pumpAndSettle();
       expect(find.text('Choose Lead to Proceed'), findsOneWidget);
       await tester.tap(find.text('Priya Sen'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Send to Queue'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text('Send to Queue'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Send to Queue'));
       await tester.pumpAndSettle();
@@ -823,6 +853,102 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Open Wallet'), findsNothing);
       store2.dispose();
+    },
+  );
+
+  testWidgets(
+    'Chat hidden before manager starts application & Back returns Home before double-tap exit',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'onboarding_seen': true,
+        'user_id': 101,
+      });
+      final tokenStore = SecureTokenStore(usePlatformStorage: false);
+      await tokenStore.writeToken('persistent_tok_789');
+
+      final repo = _TestAgentRepository();
+      repo._apps
+        ..clear()
+        ..addAll(const [
+          ApplicationRecord(
+            id: 601,
+            appUid: 'APPQ01',
+            campaignId: 3,
+            campaignTitle: 'Smart Broadband Fiber Lead',
+            customerName: 'Queued Lead',
+            customerMobile: '9830000001',
+            status: 'Queued',
+            queuePosition: 1,
+            verificationStatus: 'none',
+            providerOtpEnabled: false,
+            commissionSnapshot: 220.0,
+            createdAt: '2026-12-30 12:00:00',
+          ),
+          ApplicationRecord(
+            id: 602,
+            appUid: 'APPA02',
+            campaignId: 3,
+            campaignTitle: 'Smart Broadband Fiber Lead',
+            customerName: 'Assigned Lead',
+            customerMobile: '9830000002',
+            status: 'Assigned',
+            verificationStatus: 'none',
+            providerOtpEnabled: false,
+            commissionSnapshot: 220.0,
+            managerName: 'Priya Nair',
+            createdAt: '2026-12-30 12:05:00',
+          ),
+          ApplicationRecord(
+            id: 603,
+            appUid: 'APPP03',
+            campaignId: 3,
+            campaignTitle: 'Smart Broadband Fiber Lead',
+            customerName: 'Started Lead',
+            customerMobile: '9830000003',
+            status: 'Processing',
+            verificationStatus: 'none',
+            providerOtpEnabled: false,
+            commissionSnapshot: 220.0,
+            managerName: 'Priya Nair',
+            createdAt: '2026-12-30 12:10:00',
+          ),
+        ]);
+
+      final store = AgentStore(
+        repositoryOverride: repo,
+        tokenStoreOverride: tokenStore,
+      );
+      await store.bootstrap();
+
+      await tester.pumpWidget(
+        PulseFlowAgentApp(storeOverride: store, skipSplash: true),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to Queue tab
+      await tester.tap(find.text('Queue'));
+      await tester.pumpAndSettle();
+
+      // Queued & Assigned must NOT show Open Chat; Processing MUST show Open Chat (exact 1 widget)
+      await tester.scrollUntilVisible(
+        find.text('Open Chat'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Open Chat'), findsOneWidget);
+
+      // System Back from Queue tab navigates to Home first (Hello, ... visible)
+      await TestWidgetsFlutterBinding.instance.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Hello,'), findsOneWidget);
+
+      // System Back on Home asks for double tap instead of closing immediately
+      await TestWidgetsFlutterBinding.instance.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Press back again to exit PulseFlow'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+
+      store.dispose();
     },
   );
 }

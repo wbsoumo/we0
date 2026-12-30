@@ -43,21 +43,63 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
 
   Future<void> _saveProfile() async {
     if (_saving) return;
+    final name = _nameCtrl.text.trim();
+    final email = _emailCtrl.text.trim();
+    if (name.length < 2) {
+      AppToast.show(context, 'Enter your full name.', isError: true);
+      return;
+    }
+    if (email.isNotEmpty &&
+        !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+      AppToast.show(context, 'Enter a valid email address.', isError: true);
+      return;
+    }
     setState(() => _saving = true);
     try {
       await widget.store.updateProfile(
-        _nameCtrl.text.trim(),
-        _emailCtrl.text.trim().isEmpty ? null : _emailCtrl.text.trim(),
+        name,
+        email.isEmpty ? null : email,
       );
       if (mounted) {
         AppToast.show(context, 'Profile updated', isSuccess: true);
       }
     } catch (e) {
       if (mounted) {
-        AppToast.show(context, 'Error: $e', isError: true);
+        AppToast.show(
+          context,
+          e.toString().replaceFirst('Exception: ', ''),
+          isError: true,
+        );
       }
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _confirmLogout() async {
+    AppHaptics.impact();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sign Out?'),
+        content: const Text(
+          'You will need to verify OTP again next time you sign in.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.rose),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Sign Out'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await widget.store.logout();
     }
   }
 
@@ -80,8 +122,14 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
         .length;
     final wallet = widget.store.walletSummary;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+    return RefreshIndicator(
+      onRefresh: () async {
+        AppHaptics.tap();
+        await widget.store.refreshAll();
+        await _checkOverlay();
+      },
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
       children: [
         const Text(
           'Profile & Settings',
@@ -414,10 +462,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
         ),
         const SizedBox(height: 18),
         OutlinedButton.icon(
-          onPressed: () {
-            AppHaptics.impact();
-            widget.store.logout();
-          },
+          onPressed: _confirmLogout,
           style: OutlinedButton.styleFrom(
             foregroundColor: AppColors.rose,
             side: const BorderSide(color: AppColors.rose),
@@ -432,7 +477,15 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
             style: TextStyle(fontWeight: FontWeight.w700),
           ),
         ),
+        const SizedBox(height: 14),
+        const Center(
+          child: Text(
+            'PulseFlow Agent • com.pulseflow.in',
+            style: TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+          ),
+        ),
       ],
+    ),
     );
   }
 }

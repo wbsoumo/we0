@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 class ApiException implements Exception {
@@ -57,6 +58,32 @@ class ApiClient {
       throw ApiException('No internet connection. Check your network.', 503);
     } on http.ClientException catch (e) {
       throw ApiException('Network error: ${e.message}', 503);
+    }
+  }
+
+  Future<Uint8List> getBytes(String path) async {
+    try {
+      final h = <String, String>{};
+      if (bearerToken != null && bearerToken!.isNotEmpty) {
+        h['Authorization'] = 'Bearer $bearerToken';
+        h['X-Auth-Token'] = bearerToken!;
+      }
+      final resp = await _client
+          .get(_uri(path), headers: h)
+          .timeout(const Duration(seconds: 30));
+      if (resp.statusCode >= 400) {
+        throw ApiException(
+          'Unable to download file (${resp.statusCode}).',
+          resp.statusCode,
+        );
+      }
+      return resp.bodyBytes;
+    } on TimeoutException {
+      throw ApiException('Download timed out. Please try again.', 408);
+    } on SocketException {
+      throw ApiException('No internet connection. Check your network.', 503);
+    } on http.ClientException catch (e) {
+      throw ApiException('Download error: ${e.message}', 503);
     }
   }
 

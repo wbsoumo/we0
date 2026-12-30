@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'core/notifications/fcm_service.dart';
 import 'core/theme/app_theme.dart';
+import 'core/utils/app_feedback.dart';
 import 'core/widgets/glass_card.dart';
 import 'data/models/application_record.dart';
 import 'data/models/campaign.dart';
@@ -42,6 +44,7 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
   int _tabIndex = 0;
   bool _otpDialogOpen = false;
   bool _outcomeDialogOpen = false;
+  DateTime? _lastBackPressedAt;
 
   @override
   void initState() {
@@ -383,7 +386,34 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
                 builder: (context, constraints) {
                   final wide = constraints.maxWidth >= 720;
                   final banner = _store.activeLiveBanner;
-                  return Stack(
+                  return PopScope(
+                    canPop: false,
+                    onPopInvokedWithResult: (didPop, _) {
+                      if (didPop) return;
+                      final nav = _navigatorKey.currentState;
+                      if (nav != null && nav.canPop()) {
+                        nav.pop();
+                        return;
+                      }
+                      if (_tabIndex != 0) {
+                        AppHaptics.tap();
+                        setState(() => _tabIndex = 0);
+                        return;
+                      }
+                      final now = DateTime.now();
+                      if (_lastBackPressedAt == null ||
+                          now.difference(_lastBackPressedAt!) >
+                              const Duration(seconds: 2)) {
+                        _lastBackPressedAt = now;
+                        AppToast.show(
+                          navContext,
+                          'Press back again to exit PulseFlow',
+                        );
+                        return;
+                      }
+                      SystemNavigator.pop();
+                    },
+                    child: Stack(
                     children: [
                       GlassScaffold(
                         body: SafeArea(
@@ -534,7 +564,8 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
                           ),
                         ),
                     ],
-                  );
+                  ),
+                );
                 },
               );
             },

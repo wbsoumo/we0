@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/app_feedback.dart';
 import '../../core/widgets/glass_card.dart';
@@ -14,7 +15,9 @@ class WithdrawalRequestSheet extends StatefulWidget {
 
 class _WithdrawalRequestSheetState extends State<WithdrawalRequestSheet> {
   final _amountCtrl = TextEditingController();
-  final _accountCtrl = TextEditingController();
+  final _upiCtrl = TextEditingController();
+  final _bankAccCtrl = TextEditingController();
+  final _ifscCtrl = TextEditingController();
   String _method = 'bank_transfer';
   bool _busy = false;
   String? _error;
@@ -22,18 +25,50 @@ class _WithdrawalRequestSheetState extends State<WithdrawalRequestSheet> {
   @override
   void dispose() {
     _amountCtrl.dispose();
-    _accountCtrl.dispose();
+    _upiCtrl.dispose();
+    _bankAccCtrl.dispose();
+    _ifscCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
     if (_busy) return;
     final amount = double.tryParse(_amountCtrl.text.trim()) ?? 0.0;
-    final account = _accountCtrl.text.trim();
-    if (amount <= 0 || account.isEmpty) {
+    final avail = widget.store.walletSummary?.availableBalance ?? 0.0;
+    if (amount <= 0) {
       AppHaptics.error();
-      setState(() => _error = 'Enter a valid amount and payout account.');
+      setState(() => _error = 'Enter a valid payout amount.');
       return;
+    }
+    if (avail > 0 && amount > avail) {
+      AppHaptics.error();
+      setState(() => _error = 'Amount exceeds your available balance.');
+      return;
+    }
+
+    String accountPayload;
+    if (_method == 'upi') {
+      final upi = _upiCtrl.text.trim();
+      if (!RegExp(r'^[\w.-]{2,}@[A-Za-z0-9.-]{2,}$').hasMatch(upi)) {
+        AppHaptics.error();
+        setState(() => _error = 'Enter a valid UPI ID (e.g. name@bank).');
+        return;
+      }
+      accountPayload = upi;
+    } else {
+      final acc = _bankAccCtrl.text.trim().replaceAll(RegExp(r'\s+'), '');
+      final ifsc = _ifscCtrl.text.trim().toUpperCase();
+      if (!RegExp(r'^\d{6,20}$').hasMatch(acc)) {
+        AppHaptics.error();
+        setState(() => _error = 'Enter a valid 6–20 digit Bank Account Number.');
+        return;
+      }
+      if (!RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(ifsc)) {
+        AppHaptics.error();
+        setState(() => _error = 'Enter valid 11-char IFSC (e.g. HDFC0001234).');
+        return;
+      }
+      accountPayload = 'A/C $acc • IFSC $ifsc';
     }
 
     setState(() {
@@ -41,7 +76,7 @@ class _WithdrawalRequestSheetState extends State<WithdrawalRequestSheet> {
       _error = null;
     });
     try {
-      await widget.store.requestWithdrawal(amount, _method, account);
+      await widget.store.requestWithdrawal(amount, _method, accountPayload);
       AppHaptics.success();
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
@@ -54,7 +89,9 @@ class _WithdrawalRequestSheetState extends State<WithdrawalRequestSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final avail = widget.store.walletSummary?.availableBalance ?? 0.0;
+    final summary = widget.store.walletSummary;
+    final avail = summary?.availableBalance ?? 0.0;
+    final cur = summary?.currency ?? 'INR';
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
         20,
@@ -72,7 +109,7 @@ class _WithdrawalRequestSheetState extends State<WithdrawalRequestSheet> {
           ),
           const SizedBox(height: 4),
           Text(
-            'Available: ${avail.toStringAsFixed(2)}',
+            'Available: $cur ${avail.toStringAsFixed(2)}',
             style: const TextStyle(
               color: AppColors.emerald,
               fontWeight: FontWeight.w700,
@@ -95,15 +132,63 @@ class _WithdrawalRequestSheetState extends State<WithdrawalRequestSheet> {
           TextField(
             controller: _amountCtrl,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Amount'),
+            decoration: InputDecoration(labelText: 'Amount ($cur)'),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (final preset in [500.0, 1000.0])
+                if (avail >= preset)
+                  ActionChip(
+                    label: Text('$cur ${preset.toStringAsFixed(0)}'),
+                    onPressed: () {
+                      AppHaptics.tap();
+                      _amountCtrl.text = preset.toStringAsFixed(0);
+                    },
+                  ),
+              if (avail > 0)
+                ActionChip(
+                  label: const Text('Max'),
+                  onPressed: () {
+                    AppHaptics.tap();
+                    _amountCtrl.text = avail.toStringAsFixed(2);
+                  },
+                ),
+            ],
           ),
           const SizedBox(height: 12),
-          TextField(
-            controller: _accountCtrl,
-            decoration: InputDecoration(
-              labelText: _method == 'upi' ? 'UPI ID' : 'Bank Account & IFSC',
+          if (_method == 'upi')
+            TextField(
+              controller: _upiCtrl,
+              keyboardType: TextInputType.emailAddress,
+              decoration: const InputDecoration(
+                labelText: 'UPI ID',
+                hintText: 'agent@okaxis',
+              ),
+            )
+          else ...[
+            TextField(
+              controller: _bankAccCtrl,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: const InputDecoration(
+                labelText: 'Bank Account Number',
+              ),
             ),
-          ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _ifscCtrl,
+              textCapitalization: TextCapitalization.characters,
+              maxLength: 11,
+              decoration: const InputDecoration(
+                labelText: 'IFSC Code',
+                hintText: 'HDFC0001234',
+                counterText: '',
+              ),
+            ),
+          ],
           if (_error != null) ...[
             const SizedBox(height: 8),
             Text(
