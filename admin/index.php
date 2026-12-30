@@ -327,226 +327,92 @@ if ($basePath === '.' || $basePath === '/') {
                     </div>
                 </section>
 
-                <!-- TAB: ASSIGN CAMPAIGNS (AGENT & MANAGER ACCESS WORKSPACE) -->
+                <!-- TAB: ASSIGN CAMPAIGNS (SINGLE UNIFIED WORKSPACE FOR AGENTS & MANAGERS) -->
                 <section class="admin-tab d-none" id="tab-campaign-access">
-                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
-                        <div class="btn-group" role="group">
-                            <button type="button" class="btn btn-sm btn-primary font-weight-bold" id="caTabAgentsBtn">
-                                <i class="fas fa-users mr-1"></i>Field Agent Access
-                            </button>
-                            <button type="button" class="btn btn-sm btn-outline-primary font-weight-bold" id="caTabManagersBtn">
-                                <i class="fas fa-user-tie mr-1"></i>Backend Manager Access
-                            </button>
+                    <div class="card card-outline card-primary">
+                        <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <div class="btn-group btn-group-sm" role="group">
+                                    <button type="button" class="btn btn-primary font-weight-bold ca-role-btn" data-role="agent">
+                                        <i class="fas fa-users mr-1"></i>Field Agents
+                                    </button>
+                                    <button type="button" class="btn btn-outline-primary font-weight-bold ca-role-btn" data-role="manager">
+                                        <i class="fas fa-user-tie mr-1"></i>Backend Managers
+                                    </button>
+                                </div>
+                                <div class="btn-group btn-group-sm" role="group">
+                                    <button type="button" class="btn btn-info font-weight-bold ca-mode-btn" data-mode="by_campaign">
+                                        By Campaign
+                                    </button>
+                                    <button type="button" class="btn btn-outline-info font-weight-bold ca-mode-btn" data-mode="by_user">
+                                        By Person
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="d-flex align-items-center gap-2">
+                                <span id="caPrimaryBadge"></span>
+                            </div>
                         </div>
-                        <span class="small text-muted">Unapproved agents won't see Private campaigns; unassigned managers receive zero leads, queues, or alerts.</span>
-                    </div>
 
-                    <!-- Pane 1: Field Agents -->
-                    <div id="caPaneAgents">
-                        <div class="row">
-                            <!-- Card A: By Campaign -> Assign Field Agents -->
-                            <div class="col-lg-6 mb-3">
-                                <div class="card card-outline card-success h-100 mb-0">
-                                    <div class="card-header d-flex align-items-center justify-content-between">
-                                        <h2 class="card-title mb-0"><i class="fas fa-bullhorn text-success mr-1"></i>Assign Agents to Campaign</h2>
-                                        <span id="caAgentCampVisBadge"></span>
+                        <div class="card-body">
+                            <div class="row align-items-end">
+                                <div class="col-md-8 form-group mb-2">
+                                    <label class="small font-weight-bold mb-1" id="caPrimaryLabel">Select Campaign</label>
+                                    <div class="pf-s2-wrap">
+                                        <select class="form-control form-control-sm" id="caPrimarySelect"></select>
                                     </div>
-                                    <div class="card-body">
-                                        <div class="form-group mb-2">
-                                            <label class="small font-weight-bold">Select Campaign</label>
-                                            <select class="form-control form-control-sm pf-select2" id="caAgentCampSelect"></select>
-                                        </div>
-                                        <div class="form-group mb-2">
-                                            <label class="small font-weight-bold">Search &amp; Pick Approved Field Agents</label>
-                                            <select class="form-control form-control-sm pf-select2-multi" id="caCampAgentsSelect" multiple></select>
-                                        </div>
-                                        <div class="row mt-2">
-                                            <div class="col-md-6 mb-2 mb-md-0">
-                                                <div class="border border-success rounded p-2 bg-white h-100">
-                                                    <div class="d-flex justify-content-between align-items-center mb-1 pb-1 border-bottom">
-                                                        <span class="small font-weight-bold text-success"><i class="fas fa-check-circle mr-1"></i>Selected / Permitted</span>
-                                                        <span class="badge badge-success" id="caCampAgentsSelectedCount">0</span>
-                                                    </div>
-                                                    <div id="caCampAgentsSelectedBox" class="vstack gap-1" style="max-height:210px;overflow-y:auto;"></div>
-                                                </div>
-                                            </div>
-                                            <div class="col-md-6">
-                                                <div class="border rounded p-2 bg-light h-100">
-                                                    <div class="d-flex justify-content-between align-items-center mb-1 pb-1 border-bottom">
-                                                        <span class="small font-weight-bold text-secondary">Not Selected</span>
-                                                        <span class="badge badge-secondary" id="caCampAgentsUnselectedCount">0</span>
-                                                    </div>
-                                                    <div id="caCampAgentsUnselectedBox" class="vstack gap-1" style="max-height:210px;overflow-y:auto;"></div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <div class="card-footer d-flex justify-content-end">
-                                        <button type="button" class="btn btn-sm btn-gradient-emerald font-weight-bold" id="caSaveCampAgentsBtn">
-                                            <i class="fas fa-save mr-1"></i>Save Campaign Agents
-                                        </button>
-                                    </div>
+                                </div>
+                                <div class="col-md-4 form-group mb-2 d-none" id="caPresetWrap">
+                                    <label class="small font-weight-bold mb-1">Manager Permission Preset</label>
+                                    <select class="custom-select custom-select-sm" id="caMgrPresetSelect" style="height:38px;">
+                                        <option value="processing">Processing Only</option>
+                                        <option value="approval">Approval + Credit</option>
+                                        <option value="review">Review Only</option>
+                                        <option value="all">All Permissions</option>
+                                    </select>
                                 </div>
                             </div>
 
-                            <!-- Card B: By Particular Agent -> Assign Campaigns -->
-                            <div class="col-lg-6 mb-3">
-                                <div class="card card-outline card-primary h-100 mb-0">
-                                    <div class="card-header">
-                                        <h2 class="card-title mb-0"><i class="fas fa-user-check text-primary mr-1"></i>Assign Campaigns to Field Agent</h2>
+                            <div class="form-group mt-2 mb-3">
+                                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+                                    <label class="small font-weight-bold mb-0" id="caMultiLabel">Search &amp; Select Permitted Field Agents</label>
+                                    <div class="btn-group btn-group-xs">
+                                        <button type="button" class="btn btn-xs btn-outline-success" id="caSelectAllBtn">Select All</button>
+                                        <button type="button" class="btn btn-xs btn-outline-secondary" id="caClearAllBtn">Clear All</button>
                                     </div>
-                                    <div class="card-body">
-                                        <div class="form-group mb-2">
-                                            <label class="small font-weight-bold">Select Particular Field Agent</label>
-                                            <select class="form-control form-control-sm pf-select2" id="caSingleAgentSelect"></select>
+                                </div>
+                                <div class="pf-s2-wrap">
+                                    <select class="form-control form-control-sm" id="caMultiSelect" multiple></select>
+                                </div>
+                            </div>
+
+                            <div class="row">
+                                <div class="col-md-6 mb-3 mb-md-0">
+                                    <div class="pf-dual-box pf-dual-selected">
+                                        <div class="pf-dual-box-head">
+                                            <span class="small font-weight-bold text-success"><i class="fas fa-check-circle mr-1"></i><span id="caSelectedTitle">Selected / Permitted</span></span>
+                                            <span class="badge badge-success" id="caSelectedCount">0</span>
                                         </div>
-                                        <div class="form-group mb-2">
-                                            <label class="small font-weight-bold">Search &amp; Pick Permitted Campaigns</label>
-                                            <select class="form-control form-control-sm pf-select2-multi" id="caAgentCampaignsSelect" multiple></select>
-                                        </div>
-                                        <div class="row mt-2">
-                                            <div class="col-md-6 mb-2 mb-md-0">
-                                                <div class="border border-primary rounded p-2 bg-white h-100">
-                                                    <div class="d-flex justify-content-between align-items-center mb-1 pb-1 border-bottom">
-                                                        <span class="small font-weight-bold text-primary"><i class="fas fa-check-circle mr-1"></i>Assigned Campaigns</span>
-                                                        <span class="badge badge-primary" id="caAgentCampsSelectedCount">0</span>
-                                                    </div>
-                                                    <div id="caAgentCampsSelectedBox" class="vstack gap-1" style="max-height:210px;overflow-y:auto;"></div>
-                                                </div>
-                                            </div>
-                                            <div class="col-md-6">
-                                                <div class="border rounded p-2 bg-light h-100">
-                                                    <div class="d-flex justify-content-between align-items-center mb-1 pb-1 border-bottom">
-                                                        <span class="small font-weight-bold text-secondary">Not Assigned</span>
-                                                        <span class="badge badge-secondary" id="caAgentCampsUnselectedCount">0</span>
-                                                    </div>
-                                                    <div id="caAgentCampsUnselectedBox" class="vstack gap-1" style="max-height:210px;overflow-y:auto;"></div>
-                                                </div>
-                                            </div>
-                                        </div>
+                                        <div class="pf-dual-box-body" id="caSelectedBox"></div>
                                     </div>
-                                    <div class="card-footer d-flex justify-content-end">
-                                        <button type="button" class="btn btn-sm btn-gradient-primary font-weight-bold" id="caSaveSingleAgentBtn">
-                                            <i class="fas fa-save mr-1"></i>Save Agent Campaigns
-                                        </button>
+                                </div>
+                                <div class="col-md-6">
+                                    <div class="pf-dual-box">
+                                        <div class="pf-dual-box-head">
+                                            <span class="small font-weight-bold text-secondary"><i class="fas fa-ban mr-1"></i><span id="caUnselectedTitle">Not Selected (No Access)</span></span>
+                                            <span class="badge badge-secondary" id="caUnselectedCount">0</span>
+                                        </div>
+                                        <div class="pf-dual-box-body" id="caUnselectedBox"></div>
                                     </div>
                                 </div>
                             </div>
                         </div>
-                    </div>
 
-                    <!-- Pane 2: Backend Managers -->
-                    <div id="caPaneManagers" class="d-none">
-                        <div class="row">
-                            <!-- Card A: By Campaign -> Assign Managers -->
-                            <div class="col-lg-6 mb-3">
-                                <div class="card card-outline card-info h-100 mb-0">
-                                    <div class="card-header">
-                                        <h2 class="card-title mb-0"><i class="fas fa-bullhorn text-info mr-1"></i>Assign Managers to Campaign</h2>
-                                    </div>
-                                    <div class="card-body">
-                                        <div class="row">
-                                            <div class="col-md-7 form-group mb-2">
-                                                <label class="small font-weight-bold">Select Campaign</label>
-                                                <select class="form-control form-control-sm pf-select2" id="caMgrCampSelect"></select>
-                                            </div>
-                                            <div class="col-md-5 form-group mb-2">
-                                                <label class="small font-weight-bold">New Manager Preset</label>
-                                                <select class="custom-select custom-select-sm" id="caCampMgrsPreset">
-                                                    <option value="processing">Processing Only</option>
-                                                    <option value="approval">Approval + Credit</option>
-                                                    <option value="review">Review Only</option>
-                                                    <option value="all">All Permissions</option>
-                                                </select>
-                                            </div>
-                                        </div>
-                                        <div class="form-group mb-2">
-                                            <label class="small font-weight-bold">Search &amp; Pick Assigned Managers (others get 0 leads/queues)</label>
-                                            <select class="form-control form-control-sm pf-select2-multi" id="caCampManagersSelect" multiple></select>
-                                        </div>
-                                        <div class="row mt-2">
-                                            <div class="col-md-6 mb-2 mb-md-0">
-                                                <div class="border border-info rounded p-2 bg-white h-100">
-                                                    <div class="d-flex justify-content-between align-items-center mb-1 pb-1 border-bottom">
-                                                        <span class="small font-weight-bold text-info"><i class="fas fa-check-circle mr-1"></i>Assigned Managers</span>
-                                                        <span class="badge badge-info" id="caCampMgrsSelectedCount">0</span>
-                                                    </div>
-                                                    <div id="caCampMgrsSelectedBox" class="vstack gap-1" style="max-height:210px;overflow-y:auto;"></div>
-                                                </div>
-                                            </div>
-                                            <div class="col-md-6">
-                                                <div class="border rounded p-2 bg-light h-100">
-                                                    <div class="d-flex justify-content-between align-items-center mb-1 pb-1 border-bottom">
-                                                        <span class="small font-weight-bold text-secondary">Not Assigned (Blocked)</span>
-                                                        <span class="badge badge-secondary" id="caCampMgrsUnselectedCount">0</span>
-                                                    </div>
-                                                    <div id="caCampMgrsUnselectedBox" class="vstack gap-1" style="max-height:210px;overflow-y:auto;"></div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <div class="card-footer d-flex justify-content-end">
-                                        <button type="button" class="btn btn-sm btn-gradient-primary font-weight-bold" id="caSaveCampMgrsBtn">
-                                            <i class="fas fa-save mr-1"></i>Save Campaign Managers
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- Card B: By Particular Manager -> Assign Campaigns -->
-                            <div class="col-lg-6 mb-3">
-                                <div class="card card-outline card-warning h-100 mb-0">
-                                    <div class="card-header">
-                                        <h2 class="card-title mb-0"><i class="fas fa-user-tie text-warning mr-1"></i>Assign Campaigns to Manager</h2>
-                                    </div>
-                                    <div class="card-body">
-                                        <div class="row">
-                                            <div class="col-md-7 form-group mb-2">
-                                                <label class="small font-weight-bold">Select Particular Manager</label>
-                                                <select class="form-control form-control-sm pf-select2" id="caSingleMgrSelect"></select>
-                                            </div>
-                                            <div class="col-md-5 form-group mb-2">
-                                                <label class="small font-weight-bold">Permission Preset</label>
-                                                <select class="custom-select custom-select-sm" id="caSingleMgrPreset">
-                                                    <option value="processing">Processing Only</option>
-                                                    <option value="approval">Approval + Credit</option>
-                                                    <option value="review">Review Only</option>
-                                                    <option value="all">All Permissions</option>
-                                                </select>
-                                            </div>
-                                        </div>
-                                        <div class="form-group mb-2">
-                                            <label class="small font-weight-bold">Search &amp; Pick Permitted Campaigns</label>
-                                            <select class="form-control form-control-sm pf-select2-multi" id="caMgrCampaignsSelect" multiple></select>
-                                        </div>
-                                        <div class="row mt-2">
-                                            <div class="col-md-6 mb-2 mb-md-0">
-                                                <div class="border border-primary rounded p-2 bg-white h-100">
-                                                    <div class="d-flex justify-content-between align-items-center mb-1 pb-1 border-bottom">
-                                                        <span class="small font-weight-bold text-primary"><i class="fas fa-check-circle mr-1"></i>Assigned Campaigns</span>
-                                                        <span class="badge badge-primary" id="caMgrCampsSelectedCount">0</span>
-                                                    </div>
-                                                    <div id="caMgrCampsSelectedBox" class="vstack gap-1" style="max-height:210px;overflow-y:auto;"></div>
-                                                </div>
-                                            </div>
-                                            <div class="col-md-6">
-                                                <div class="border rounded p-2 bg-light h-100">
-                                                    <div class="d-flex justify-content-between align-items-center mb-1 pb-1 border-bottom">
-                                                        <span class="small font-weight-bold text-secondary">Not Assigned (Blocked)</span>
-                                                        <span class="badge badge-secondary" id="caMgrCampsUnselectedCount">0</span>
-                                                    </div>
-                                                    <div id="caMgrCampsUnselectedBox" class="vstack gap-1" style="max-height:210px;overflow-y:auto;"></div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <div class="card-footer d-flex justify-content-end">
-                                        <button type="button" class="btn btn-sm btn-gradient-primary font-weight-bold" id="caSaveSingleMgrBtn">
-                                            <i class="fas fa-save mr-1"></i>Save Manager Campaigns
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
+                        <div class="card-footer d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <span class="small text-muted" id="caRuleHint">Unselected agents will not see Private campaigns; unassigned managers receive zero leads, queues, or alerts.</span>
+                            <button type="button" class="btn btn-sm btn-gradient-emerald font-weight-bold" id="caSaveBtn">
+                                <i class="fas fa-save mr-1"></i><span>Save Assignment</span>
+                            </button>
                         </div>
                     </div>
                 </section>
@@ -1156,24 +1022,26 @@ if ($basePath === '.' || $basePath === '/') {
                                                 <button type="button" class="btn btn-xs btn-outline-secondary" id="campAgentsClearBtn">Clear All</button>
                                             </div>
                                         </div>
-                                        <select class="form-control form-control-sm pf-select2-multi" id="campAgentsSelect" multiple></select>
+                                        <div class="pf-s2-wrap">
+                                            <select class="form-control form-control-sm" id="campAgentsSelect" multiple></select>
+                                        </div>
                                         <div class="row mt-2">
                                             <div class="col-md-6 mb-2 mb-md-0">
-                                                <div class="border border-success rounded p-2 bg-white">
-                                                    <div class="d-flex justify-content-between align-items-center mb-1 pb-1 border-bottom">
+                                                <div class="pf-dual-box pf-dual-selected">
+                                                    <div class="pf-dual-box-head">
                                                         <span class="small font-weight-bold text-success"><i class="fas fa-check-circle mr-1"></i>Selected / Approved Agents</span>
                                                         <span class="badge badge-success" id="campAgentsSelectedCount">0</span>
                                                     </div>
-                                                    <div id="campAgentsSelectedBox" class="vstack gap-1" style="max-height:175px;overflow-y:auto;"></div>
+                                                    <div id="campAgentsSelectedBox" class="pf-dual-box-body" style="max-height:200px;"></div>
                                                 </div>
                                             </div>
                                             <div class="col-md-6">
-                                                <div class="border rounded p-2 bg-light">
-                                                    <div class="d-flex justify-content-between align-items-center mb-1 pb-1 border-bottom">
-                                                        <span class="small font-weight-bold text-secondary">Not Selected Agents</span>
+                                                <div class="pf-dual-box">
+                                                    <div class="pf-dual-box-head">
+                                                        <span class="small font-weight-bold text-secondary"><i class="fas fa-ban mr-1"></i>Not Selected Agents</span>
                                                         <span class="badge badge-secondary" id="campAgentsUnselectedCount">0</span>
                                                     </div>
-                                                    <div id="campAgentsUnselectedBox" class="vstack gap-1" style="max-height:175px;overflow-y:auto;"></div>
+                                                    <div id="campAgentsUnselectedBox" class="pf-dual-box-body" style="max-height:200px;"></div>
                                                 </div>
                                             </div>
                                         </div>
