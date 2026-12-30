@@ -478,6 +478,8 @@ $(function () {
                             <option value="both" ${uploadSrc === 'both' ? 'selected' : ''}>Camera &amp; Gallery</option>
                             <option value="camera" ${uploadSrc === 'camera' ? 'selected' : ''}>Camera Only</option>
                             <option value="gallery" ${uploadSrc === 'gallery' ? 'selected' : ''}>Gallery Only</option>
+                            <option value="scanner" ${uploadSrc === 'scanner' ? 'selected' : ''}>Document Scanner Only</option>
+                            <option value="scanner_gallery" ${uploadSrc === 'scanner_gallery' ? 'selected' : ''}>Scanner &amp; Gallery</option>
                         </select>
                         <input class="form-control form-control-sm f-opts ${field.field_type === 'file' ? 'd-none' : ''}" placeholder="Dropdown opts (comma)" value="${PF.esc(optsText)}">
                     </div>
@@ -652,6 +654,7 @@ $(function () {
     $('#presetAadhaarBtn').on('click', () => addFieldRow({ label: 'Aadhaar Number', field_key: 'aadhaar_number', field_type: 'number', is_required: true, validation_rules: { preset: 'aadhaar' } }));
     $('#presetPanBtn').on('click', () => addFieldRow({ label: 'PAN Number', field_key: 'pan_number', field_type: 'text', is_required: true, validation_rules: { preset: 'pan' } }));
     $('#presetPhotoBtn').on('click', () => addFieldRow({ label: 'Document Photo', field_key: 'doc_photo', field_type: 'file', is_required: true, validation_rules: { upload_source: 'camera' } }));
+    $('#presetScanBtn').on('click', () => addFieldRow({ label: 'Scanned Document', field_key: 'scanned_doc', field_type: 'file', is_required: true, validation_rules: { upload_source: 'scanner' } }));
     $(document).on('click', '.btn-rem-field', function () { $(this).closest('.dyn-field-row').remove(); });
 
     $(document).on('click', '.btn-edit-camp', function () {

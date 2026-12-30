@@ -952,10 +952,11 @@ if ($basePath === '.' || $basePath === '/') {
                         <!-- Card 3: Dynamic Form Fields & Document Controls -->
                         <div class="card">
                             <div class="card-header">
-                                <h3 class="card-title">3. Dynamic Form Fields, KYC Presets &amp; Camera/Gallery Controls</h3>
+                                <h3 class="card-title">3. Dynamic Form Fields, KYC Presets &amp; Camera/Scanner Controls</h3>
                                 <div class="card-tools">
                                     <button type="button" class="btn btn-sm btn-outline-secondary" id="presetAadhaarBtn">+ Aadhaar (12 Digits)</button>
                                     <button type="button" class="btn btn-sm btn-outline-secondary" id="presetPanBtn">+ PAN Card</button>
+                                    <button type="button" class="btn btn-sm btn-outline-primary" id="presetScanBtn"><i class="fas fa-expand mr-1"></i>+ Scan Document</button>
                                     <button type="button" class="btn btn-sm btn-outline-secondary" id="presetPhotoBtn">+ Document Photo</button>
                                     <button type="button" class="btn btn-sm btn-outline-primary" id="addDynamicFieldBtn"><i class="fas fa-plus"></i><span>Custom Field</span></button>
                                 </div>

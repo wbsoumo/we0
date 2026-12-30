@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import '../queue/application_chat_screen.dart';
@@ -88,6 +89,69 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
       c.dispose();
     }
     super.dispose();
+  }
+
+  Future<void> _scanDocument(
+    String fieldKey, {
+    bool allowGalleryImport = false,
+  }) async {
+    final scanner = DocumentScanner(
+      options: DocumentScannerOptions(
+        documentFormats: const {DocumentFormat.jpeg},
+        pageLimit: 1,
+        mode: ScannerMode.full,
+        isGalleryImport: allowGalleryImport,
+      ),
+    );
+    try {
+      final result = await scanner.scanDocument();
+      final images = result.images ?? const <String>[];
+      if (images.isEmpty || !mounted) return;
+      final scannedPath = images.first;
+      final bytes = await File(scannedPath).length();
+      if (bytes <= 0) {
+        if (mounted) {
+          AppToast.show(context, 'Scanned image is empty.', isError: true);
+        }
+        return;
+      }
+      if (bytes > _maxUploadBytes) {
+        if (mounted) {
+          AppToast.show(
+            context,
+            'Scanned image exceeds 5 MB limit (${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB).',
+            isError: true,
+          );
+        }
+        return;
+      }
+      final picked = XFile(
+        scannedPath,
+        name: '${fieldKey}_scan_${DateTime.now().millisecondsSinceEpoch}.jpg',
+      );
+      setState(() {
+        _pickedFiles[fieldKey] = picked;
+        _stagedTokens.remove(fieldKey);
+        _uploadErrors.remove(fieldKey);
+      });
+      _startBackgroundUpload(fieldKey, picked);
+    } on PlatformException catch (e) {
+      final msg = (e.message ?? '').toLowerCase();
+      if (msg.contains('cancel')) return;
+      if (mounted) {
+        AppToast.show(
+          context,
+          'Scanner failed: ${e.message ?? e.code}',
+          isError: true,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        AppToast.show(context, 'Scanner error: $e', isError: true);
+      }
+    } finally {
+      unawaited(scanner.close().catchError((_) {}));
+    }
   }
 
   Future<void> _pickImage(String fieldKey, ImageSource source) async {
@@ -566,8 +630,14 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
         final picked = _pickedFiles[f.fieldKey];
         final uploadSrc = (f.validationRules['upload_source'] ?? 'both')
             .toString();
-        final allowCamera = uploadSrc == 'both' || uploadSrc == 'camera';
-        final allowGallery = uploadSrc == 'both' || uploadSrc == 'gallery';
+        final useScanner =
+            uploadSrc == 'scanner' || uploadSrc == 'scanner_gallery';
+        final allowCamera =
+            !useScanner && (uploadSrc == 'both' || uploadSrc == 'camera');
+        final allowGallery =
+            uploadSrc == 'both' ||
+            uploadSrc == 'gallery' ||
+            uploadSrc == 'scanner_gallery';
         return Padding(
           padding: const EdgeInsets.only(bottom: 14),
           child: Column(
@@ -583,6 +653,21 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
               const SizedBox(height: 8),
               Row(
                 children: [
+                  if (useScanner)
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _scanDocument(
+                          f.fieldKey,
+                          allowGalleryImport: uploadSrc == 'scanner_gallery',
+                        ),
+                        icon: const Icon(
+                          Icons.document_scanner_rounded,
+                          size: 18,
+                          color: AppColors.blue,
+                        ),
+                        label: const Text('Scan Document'),
+                      ),
+                    ),
                   if (allowCamera)
                     Expanded(
                       child: OutlinedButton.icon(
@@ -592,7 +677,8 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
                         label: const Text('Camera'),
                       ),
                     ),
-                  if (allowCamera && allowGallery) const SizedBox(width: 10),
+                  if ((useScanner || allowCamera) && allowGallery)
+                    const SizedBox(width: 10),
                   if (allowGallery)
                     Expanded(
                       child: OutlinedButton.icon(

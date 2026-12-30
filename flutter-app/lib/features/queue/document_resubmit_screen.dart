@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import '../../core/network/api_client.dart';
@@ -131,15 +133,23 @@ class _DocumentResubmitScreenState extends State<DocumentResubmitScreen> {
   }
 
   Future<void> _pickFile(String fieldKey, {String uploadSource = 'both'}) async {
+    final allowScan =
+        uploadSource == 'scanner' || uploadSource == 'scanner_gallery';
     final allowCam =
-        uploadSource == 'both' || uploadSource == 'camera' || uploadSource.isEmpty;
+        !allowScan &&
+        (uploadSource == 'both' || uploadSource == 'camera' || uploadSource.isEmpty);
     final allowGal =
-        uploadSource == 'both' || uploadSource == 'gallery' || uploadSource.isEmpty;
+        uploadSource == 'both' ||
+        uploadSource == 'gallery' ||
+        uploadSource == 'scanner_gallery' ||
+        uploadSource.isEmpty;
     final allowDoc =
         uploadSource == 'both' || uploadSource == 'file' || uploadSource.isEmpty;
 
     String? choice;
-    if (uploadSource == 'camera') {
+    if (uploadSource == 'scanner') {
+      choice = 'scanner';
+    } else if (uploadSource == 'camera') {
       choice = 'camera';
     } else if (uploadSource == 'gallery') {
       choice = 'gallery';
@@ -158,6 +168,15 @@ class _DocumentResubmitScreenState extends State<DocumentResubmitScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (allowScan)
+                  ListTile(
+                    leading: const Icon(
+                      Icons.document_scanner_rounded,
+                      color: AppColors.blue,
+                    ),
+                    title: const Text('Scan Document'),
+                    onTap: () => Navigator.of(ctx).pop('scanner'),
+                  ),
                 if (allowCam)
                   ListTile(
                     leading: const Icon(
@@ -195,7 +214,45 @@ class _DocumentResubmitScreenState extends State<DocumentResubmitScreen> {
     if (choice == null || !mounted) return;
     const maxBytes = 10 * 1024 * 1024;
     try {
-      if (choice == 'camera' || choice == 'gallery') {
+      if (choice == 'scanner') {
+        final scanner = DocumentScanner(
+          options: DocumentScannerOptions(
+            documentFormats: const {DocumentFormat.jpeg},
+            pageLimit: 1,
+            mode: ScannerMode.full,
+            isGalleryImport: uploadSource == 'scanner_gallery',
+          ),
+        );
+        try {
+          final result = await scanner.scanDocument();
+          final images = result.images ?? const <String>[];
+          if (images.isEmpty || !mounted) return;
+          final path = images.first;
+          final size = File(path).lengthSync();
+          if (size <= 0 || size > maxBytes) {
+            if (!mounted) return;
+            AppToast.show(
+              context,
+              size <= 0
+                  ? 'Scanned image is empty.'
+                  : 'Scanned image exceeds 10 MB limit.',
+              isError: true,
+            );
+            return;
+          }
+          AppHaptics.tap();
+          setState(() {
+            _pickedPaths[fieldKey] = path;
+            _pickedNames[fieldKey] =
+                '${fieldKey}_scan_${DateTime.now().millisecondsSinceEpoch}.jpg';
+          });
+        } on PlatformException catch (e) {
+          if ((e.message ?? '').toLowerCase().contains('cancel')) return;
+          rethrow;
+        } finally {
+          unawaited(scanner.close().catchError((_) {}));
+        }
+      } else if (choice == 'camera' || choice == 'gallery') {
         final img = await _picker.pickImage(
           source: choice == 'camera' ? ImageSource.camera : ImageSource.gallery,
           imageQuality: 78,
@@ -845,13 +902,19 @@ class _DocumentResubmitScreenState extends State<DocumentResubmitScreen> {
               icon: Icon(
                 newPath != null
                     ? Icons.swap_horiz_rounded
-                    : Icons.cloud_upload_rounded,
+                    : (uploadSource == 'scanner'
+                          ? Icons.document_scanner_rounded
+                          : Icons.cloud_upload_rounded),
                 size: 18,
               ),
               label: Text(
                 newPath != null
                     ? 'Replace Selected File'
-                    : (existing != null ? 'Re-Upload Document' : 'Upload File'),
+                    : (uploadSource == 'scanner'
+                          ? 'Scan Document'
+                          : (existing != null
+                                ? 'Re-Upload Document'
+                                : 'Upload File')),
               ),
             ),
           ),
