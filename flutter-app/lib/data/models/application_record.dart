@@ -155,6 +155,50 @@ class ApplicationDocument {
   }
 }
 
+class ApplicationReview {
+  final int id;
+  final int applicationId;
+  final int overallRating;
+  final int qBehavior;
+  final int qProfessionalism;
+  final int qCommunication;
+  final int qSpeed;
+  final String? adminMessage;
+  final String? reviewerName;
+  final String? revieweeName;
+  final String createdAt;
+
+  const ApplicationReview({
+    required this.id,
+    required this.applicationId,
+    required this.overallRating,
+    required this.qBehavior,
+    required this.qProfessionalism,
+    required this.qCommunication,
+    required this.qSpeed,
+    this.adminMessage,
+    this.reviewerName,
+    this.revieweeName,
+    this.createdAt = '',
+  });
+
+  factory ApplicationReview.fromJson(Map<String, dynamic> json) {
+    return ApplicationReview(
+      id: parseInt(json['id']),
+      applicationId: parseInt(json['application_id']),
+      overallRating: parseInt(json['overall_rating'], 5),
+      qBehavior: parseInt(json['q_behavior'], 5),
+      qProfessionalism: parseInt(json['q_professionalism'], 5),
+      qCommunication: parseInt(json['q_communication'], 5),
+      qSpeed: parseInt(json['q_speed'], 5),
+      adminMessage: json['admin_message']?.toString(),
+      reviewerName: json['reviewer_name']?.toString(),
+      revieweeName: json['reviewee_name']?.toString(),
+      createdAt: (json['created_at'] ?? '').toString(),
+    );
+  }
+}
+
 class ApplicationRecord {
   final int id;
   final String appUid;
@@ -164,6 +208,7 @@ class ApplicationRecord {
   final String customerMobile;
   final String? customerEmail;
   final String status;
+  final String? sessionAction;
   final int? queuePosition;
   final int priority;
   final String verificationStatus;
@@ -171,6 +216,12 @@ class ApplicationRecord {
   final String? providerRef;
   final double commissionSnapshot;
   final String? managerName;
+  final String? completedAt;
+  final String? agentCompletedAt;
+  final String? reviewUrl;
+  final bool canAgentMarkComplete;
+  final bool hasMyReview;
+  final ApplicationReview? myReview;
   final String createdAt;
   final Map<String, dynamic> formData;
   final List<ApplicationDocument> documents;
@@ -189,6 +240,7 @@ class ApplicationRecord {
     required this.customerMobile,
     this.customerEmail,
     required this.status,
+    this.sessionAction,
     this.queuePosition,
     this.priority = 1,
     required this.verificationStatus,
@@ -196,6 +248,12 @@ class ApplicationRecord {
     this.providerRef,
     required this.commissionSnapshot,
     this.managerName,
+    this.completedAt,
+    this.agentCompletedAt,
+    this.reviewUrl,
+    this.canAgentMarkComplete = false,
+    this.hasMyReview = false,
+    this.myReview,
     required this.createdAt,
     this.formData = const {},
     this.documents = const [],
@@ -207,6 +265,13 @@ class ApplicationRecord {
   });
 
   bool get requiresDocuments => status == 'Documents Required';
+
+  bool get isSessionCompleted =>
+      (agentCompletedAt != null && agentCompletedAt!.isNotEmpty) ||
+      (completedAt != null && completedAt!.isNotEmpty);
+
+  bool get canShowMarkCompletedButton =>
+      canAgentMarkComplete && !isSessionCompleted;
 
   bool get hasManagerStarted => !const [
     'Draft',
@@ -254,6 +319,7 @@ class ApplicationRecord {
       customerMobile: (json['customer_mobile'] ?? '').toString(),
       customerEmail: json['customer_email']?.toString(),
       status: (json['status'] ?? 'New').toString(),
+      sessionAction: json['session_action']?.toString(),
       queuePosition: parseIntOrNull(json['queue_position']),
       priority: parseInt(json['priority'], 1),
       verificationStatus: (json['verification_status'] ?? 'none').toString(),
@@ -261,6 +327,16 @@ class ApplicationRecord {
       providerRef: json['provider_ref']?.toString(),
       commissionSnapshot: parseDouble(json['commission_snapshot']),
       managerName: json['manager_name']?.toString(),
+      completedAt: json['completed_at']?.toString(),
+      agentCompletedAt: json['agent_completed_at']?.toString(),
+      reviewUrl: json['review_url']?.toString(),
+      canAgentMarkComplete: parseBool(json['can_agent_mark_complete']),
+      hasMyReview: parseBool(json['has_my_review']),
+      myReview: json['my_review'] is Map
+          ? ApplicationReview.fromJson(
+              (json['my_review'] as Map).cast<String, dynamic>(),
+            )
+          : null,
       createdAt: (json['created_at'] ?? '').toString(),
       formData: json['form_data'] is Map
           ? (json['form_data'] as Map).cast<String, dynamic>()

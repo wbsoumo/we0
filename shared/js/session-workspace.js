@@ -117,7 +117,7 @@ $(function () {
         // Role / permission visibility on actions
         if (currentUser && currentUser.role === 'backend_manager' && a.manager_permissions) {
             const p = a.manager_permissions;
-            $('.sess-final-act').each(function () {
+            $('.sess-final-act, .sess-status-act').each(function () {
                 const req = $(this).data('perm');
                 $(this).toggleClass('d-none', req ? !p[req] : false);
             });
@@ -126,16 +126,38 @@ $(function () {
             $('#sessChatInput, #sessChatAttachBtn, #sessChatSendBtn').prop('disabled', !p.can_chat);
         }
 
+        const isCompleted = Boolean(a.completed_at || a.agent_completed_at || a.is_session_completed);
+        $('#sessQuickActionsBar').toggleClass('d-none', isCompleted).toggleClass('d-flex', !isCompleted);
+        if (a.session_action && !isCompleted) {
+            $('#sessChosenActionPill')
+                .removeClass('d-none')
+                .html(`<i class="fas fa-check text-success mr-1"></i>Action: ${PF.esc(a.session_action.replace(/_/g, ' '))} &bull; Agent can Mark Completed`);
+        } else {
+            $('#sessChosenActionPill').addClass('d-none');
+        }
+        if (isCompleted) {
+            const reviewHref = a.review_url || `${PF.baseUrl || ''}/review.php?app_id=${a.id}`;
+            $('#sessCompletedBanner').removeClass('d-none').addClass('d-flex');
+            $('#sessReviewHyperlink').attr('href', reviewHref);
+            $('#sessCompletedText').text(a.has_my_review ? 'Session Completed • Review Submitted ✓' : 'Session Completed • Ready for Review');
+        } else {
+            $('#sessCompletedBanner').addClass('d-none').removeClass('d-flex');
+        }
+
         // Chat Rendering (WhatsApp left-right: Field Agent LEFT, Admin/Manager RIGHT)
         const publicChat = (a.notes || []).filter(n => Number(n.is_internal) === 0).slice().reverse();
         const chatEl = document.getElementById('sessChatCanvas');
         const wasAtBottom = chatEl ? (chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 90) : true;
+        const linkifyReviewUrls = (rawText) => {
+            const escaped = PF.esc(rawText || '');
+            return escaped.replace(/(https?:\/\/[^\s<"]+\/review\.php\?token=[a-zA-Z0-9]+)/g, '<a href="$1" target="_blank" class="font-weight-bold text-primary text-underline">$1</a>');
+        };
 
         $('#sessChatCanvas').html(publicChat.length
             ? publicChat.map(n => {
                 const timeStr = (n.created_at || '').slice(11, 16) || n.created_at;
                 if (n.message_type === 'system' || n.message_type === 'otp_event') {
-                    return `<div class="wa-system-pill ${n.message_type === 'otp_event' ? 'otp' : ''}">${PF.esc(n.note)} <span class="text-muted ml-1">${PF.esc(timeStr)}</span></div>`;
+                    return `<div class="wa-system-pill ${n.message_type === 'otp_event' ? 'otp' : ''}">${linkifyReviewUrls(n.note)} <span class="text-muted ml-1">${PF.esc(timeStr)}</span></div>`;
                 }
                 const isMine = n.author_role !== 'field_agent';
                 const tick = isMine

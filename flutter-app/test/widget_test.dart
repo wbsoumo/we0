@@ -13,6 +13,7 @@ import 'package:pulseflow_agent/data/models/campaign.dart';
 import 'package:pulseflow_agent/data/models/wallet_models.dart';
 import 'package:pulseflow_agent/data/repositories/agent_repository.dart';
 import 'package:pulseflow_agent/features/queue/application_chat_screen.dart';
+import 'package:pulseflow_agent/features/queue/review_feedback_screen.dart';
 import 'package:pulseflow_agent/state/agent_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -300,6 +301,98 @@ class _TestAgentRepository extends AgentRepository {
       commissionSnapshot: cur.commissionSnapshot,
       managerName: cur.managerName,
       createdAt: cur.createdAt,
+    );
+    _apps[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<ApplicationRecord> markSessionCompleted(int appId) async {
+    final idx = _apps.indexWhere((a) => a.id == appId);
+    final cur = _apps[idx];
+    final updated = ApplicationRecord(
+      id: cur.id,
+      appUid: cur.appUid,
+      campaignId: cur.campaignId,
+      campaignTitle: cur.campaignTitle,
+      customerName: cur.customerName,
+      customerMobile: cur.customerMobile,
+      status: cur.status,
+      sessionAction: cur.sessionAction ?? 'push_admin_review',
+      verificationStatus: cur.verificationStatus,
+      providerOtpEnabled: cur.providerOtpEnabled,
+      commissionSnapshot: cur.commissionSnapshot,
+      managerName: cur.managerName,
+      completedAt: '2026-12-30 14:30:00',
+      agentCompletedAt: '2026-12-30 14:30:00',
+      reviewUrl: 'https://we0.site/review.php?token=testtoken123456',
+      canAgentMarkComplete: false,
+      hasMyReview: false,
+      createdAt: cur.createdAt,
+      notes: [
+        ApplicationChatNote(
+          id: ++_seq,
+          userId: _agent.id,
+          authorName: _agent.fullName,
+          authorRole: 'field_agent',
+          note:
+              'Session marked as completed. Submit your review here: https://we0.site/review.php?token=testtoken123456',
+          messageType: 'system',
+          createdAt: '2026-12-30 14:30:00',
+        ),
+        ...cur.notes,
+      ],
+    );
+    _apps[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<ApplicationRecord> submitApplicationReview({
+    required int appId,
+    required int overallRating,
+    required int qBehavior,
+    required int qProfessionalism,
+    required int qCommunication,
+    required int qSpeed,
+    String adminMessage = '',
+  }) async {
+    final idx = _apps.indexWhere((a) => a.id == appId);
+    final cur = _apps[idx];
+    final rev = ApplicationReview(
+      id: ++_seq,
+      applicationId: appId,
+      overallRating: overallRating,
+      qBehavior: qBehavior,
+      qProfessionalism: qProfessionalism,
+      qCommunication: qCommunication,
+      qSpeed: qSpeed,
+      adminMessage: adminMessage,
+      reviewerName: _agent.fullName,
+      revieweeName: cur.managerName,
+      createdAt: '2026-12-30 14:31:00',
+    );
+    final updated = ApplicationRecord(
+      id: cur.id,
+      appUid: cur.appUid,
+      campaignId: cur.campaignId,
+      campaignTitle: cur.campaignTitle,
+      customerName: cur.customerName,
+      customerMobile: cur.customerMobile,
+      status: cur.status,
+      sessionAction: cur.sessionAction,
+      verificationStatus: cur.verificationStatus,
+      providerOtpEnabled: cur.providerOtpEnabled,
+      commissionSnapshot: cur.commissionSnapshot,
+      managerName: cur.managerName,
+      completedAt: cur.completedAt,
+      agentCompletedAt: cur.agentCompletedAt,
+      reviewUrl: cur.reviewUrl,
+      canAgentMarkComplete: false,
+      hasMyReview: true,
+      myReview: rev,
+      createdAt: cur.createdAt,
+      notes: cur.notes,
     );
     _apps[idx] = updated;
     return updated;
@@ -981,6 +1074,7 @@ void main() {
         tokenStoreOverride: tokenStore,
       );
       await store.bootstrap();
+      await store.refreshAll();
 
       await tester.pumpWidget(
         PulseFlowAgentApp(storeOverride: store, skipSplash: true),
@@ -1008,6 +1102,104 @@ void main() {
       await TestWidgetsFlutterBinding.instance.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.text('Press back again to exit PulseFlow'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+
+      store.dispose();
+    },
+  );
+
+  testWidgets(
+    'Session action unlocks Mark Completed -> clickable Review hyperlink opens survey & saves 1-5 ratings',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'onboarding_seen': true,
+        'user_id': 101,
+      });
+      final tokenStore = SecureTokenStore(usePlatformStorage: false);
+      await tokenStore.writeToken('test_token_ok');
+      final repo = _TestAgentRepository();
+      repo._apps
+        ..clear()
+        ..addAll(const [
+          ApplicationRecord(
+            id: 710,
+            appUid: 'APPR710',
+            campaignId: 3,
+            campaignTitle: 'Smart Broadband Fiber Lead',
+            customerName: 'Vikram Roy',
+            customerMobile: '9831112233',
+            status: 'Pending Admin Review',
+            sessionAction: 'push_admin_review',
+            verificationStatus: 'none',
+            providerOtpEnabled: false,
+            commissionSnapshot: 220.0,
+            managerName: 'Priya Nair',
+            canAgentMarkComplete: true,
+            createdAt: '2026-12-30 14:20:00',
+          ),
+        ]);
+
+      final store = AgentStore(
+        repositoryOverride: repo,
+        tokenStoreOverride: tokenStore,
+      );
+      await store.bootstrap();
+      await store.refreshAll();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ApplicationChatScreen(
+            store: store,
+            application: store.applications.first,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Mark as Completed button visible once manager picked session action
+      expect(find.text('Mark as Completed'), findsOneWidget);
+      await tester.tap(find.text('Mark as Completed'));
+      await tester.pumpAndSettle();
+
+      // Review hyperlink appears inside completion card & system chat pill
+      expect(find.text('Tap here to Review & Rate Agent →'), findsOneWidget);
+      await tester.tap(find.text('Tap here to Review & Rate Agent →'));
+      await tester.pumpAndSettle();
+
+      // Dedicated Review page opens with 1-5 overall rating, 4 questions & admin message
+      expect(find.byType(ReviewFeedbackScreen), findsOneWidget);
+      expect(find.text('Overall Rating (1 to 5)'), findsOneWidget);
+      expect(
+        find.text('1. How was the behavior & politeness?'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('2. How professional was the handling?'),
+        findsOneWidget,
+      );
+
+      // Select 4 stars for overall & scroll to Additional Message for Admin + Submit
+      await tester.tap(find.byKey(const ValueKey('overall_4')));
+      await tester.pump();
+      await tester.scrollUntilVisible(
+        find.text('Submit Review'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(TextFormField),
+        'Very polite and smooth verification.',
+      );
+      await tester.tap(find.text('Submit Review'));
+      await tester.pumpAndSettle();
+
+      expect(store.applications.first.hasMyReview, isTrue);
+      expect(store.applications.first.myReview?.overallRating, 4);
+      expect(
+        store.applications.first.myReview?.adminMessage,
+        'Very polite and smooth verification.',
+      );
       await tester.pump(const Duration(seconds: 4));
 
       store.dispose();

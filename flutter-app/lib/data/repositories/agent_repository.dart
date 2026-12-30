@@ -471,4 +471,33 @@ class AgentRepository {
     if (notifId <= 0) return;
     await apiClient.post('notifications/$notifId/read');
   }
+
+  Future<ApplicationRecord> markSessionCompleted(int appId) async {
+    final res = await apiClient.post('applications/$appId/agent-complete');
+    return ApplicationRecord.fromJson(
+      (res['application'] as Map).cast<String, dynamic>(),
+    );
+  }
+
+  Future<ApplicationRecord> submitApplicationReview({
+    required int appId,
+    required int overallRating,
+    required int qBehavior,
+    required int qProfessionalism,
+    required int qCommunication,
+    required int qSpeed,
+    String adminMessage = '',
+  }) async {
+    final res = await apiClient.post('applications/$appId/review', {
+      'overall_rating': overallRating,
+      'q_behavior': qBehavior,
+      'q_professionalism': qProfessionalism,
+      'q_communication': qCommunication,
+      'q_speed': qSpeed,
+      'admin_message': adminMessage,
+    });
+    return ApplicationRecord.fromJson(
+      (res['application'] as Map).cast<String, dynamic>(),
+    );
+  }
 }

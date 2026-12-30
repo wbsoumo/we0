@@ -174,6 +174,9 @@ CREATE TABLE IF NOT EXISTS `applications` (
     `customer_email` VARCHAR(160) DEFAULT NULL,
     `form_data_json` JSON NOT NULL,
     `status` VARCHAR(40) NOT NULL DEFAULT 'New',
+    `session_action` VARCHAR(40) DEFAULT NULL,
+    `session_action_by` BIGINT UNSIGNED DEFAULT NULL,
+    `session_action_at` DATETIME DEFAULT NULL,
     `queue_number` INT UNSIGNED DEFAULT NULL,
     `priority` TINYINT UNSIGNED NOT NULL DEFAULT 1,
     `lock_version` INT UNSIGNED NOT NULL DEFAULT 1,
@@ -184,11 +187,14 @@ CREATE TABLE IF NOT EXISTS `applications` (
     `commission_snapshot` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
     `submitted_at` DATETIME DEFAULT NULL,
     `completed_at` DATETIME DEFAULT NULL,
+    `agent_completed_at` DATETIME DEFAULT NULL,
+    `review_token` VARCHAR(64) DEFAULT NULL,
     `approved_at` DATETIME DEFAULT NULL,
     `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_app_uid` (`app_uid`),
+    UNIQUE KEY `uk_app_review_token` (`review_token`),
     KEY `idx_app_campaign_queue` (`campaign_id`, `status`, `queue_number`),
     KEY `idx_app_priority_fifo` (`status`, `priority`, `queue_number`, `id`),
     KEY `idx_app_manager_status` (`assigned_manager_id`, `status`, `lock_expires_at`),
@@ -512,6 +518,31 @@ CREATE TABLE IF NOT EXISTS `schema_migrations` (
     `version` VARCHAR(80) NOT NULL,
     `applied_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (`version`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `application_reviews` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `application_id` BIGINT UNSIGNED NOT NULL,
+    `campaign_id` BIGINT UNSIGNED NOT NULL,
+    `reviewer_id` BIGINT UNSIGNED NOT NULL,
+    `reviewer_role` VARCHAR(32) NOT NULL DEFAULT 'field_agent',
+    `reviewee_id` BIGINT UNSIGNED DEFAULT NULL,
+    `overall_rating` TINYINT UNSIGNED NOT NULL,
+    `q_behavior` TINYINT UNSIGNED NOT NULL,
+    `q_professionalism` TINYINT UNSIGNED NOT NULL,
+    `q_communication` TINYINT UNSIGNED NOT NULL,
+    `q_speed` TINYINT UNSIGNED NOT NULL,
+    `admin_message` TEXT DEFAULT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_review_app_reviewer` (`application_id`, `reviewer_id`),
+    KEY `idx_reviews_reviewee` (`reviewee_id`, `overall_rating`),
+    KEY `idx_reviews_campaign` (`campaign_id`, `created_at`),
+    CONSTRAINT `fk_reviews_app` FOREIGN KEY (`application_id`) REFERENCES `applications` (`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_reviews_camp` FOREIGN KEY (`campaign_id`) REFERENCES `campaigns` (`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_reviews_reviewer` FOREIGN KEY (`reviewer_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+    CONSTRAINT `fk_reviews_reviewee` FOREIGN KEY (`reviewee_id`) REFERENCES `users` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 INSERT IGNORE INTO `roles` (`id`, `slug`, `name`, `permissions_json`) VALUES

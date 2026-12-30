@@ -100,6 +100,43 @@ if ($basePath === '.' || $basePath === '/') {
                 <span class="badge badge-status pf-pill-indigo"><i class="fas fa-check-double mr-1"></i>Read Receipts On</span>
             </div>
 
+            <!-- Inline Quick Actions Bar while Chat is Ongoing & Not Completed -->
+            <div id="sessQuickActionsBar" class="px-3 py-2 border-bottom d-flex flex-wrap align-items-center justify-content-between gap-2" style="background:#ffffff;">
+                <div class="d-flex flex-wrap align-items-center gap-1">
+                    <span class="small font-weight-bold text-secondary mr-1"><i class="fas fa-bolt text-warning mr-1"></i>Session Actions:</span>
+                    <button type="button" class="btn btn-xs btn-outline-primary sess-final-act" data-action="push_admin_review" data-perm="can_push_admin_review">
+                        <i class="fas fa-paper-plane mr-1"></i>Push to Admin
+                    </button>
+                    <button type="button" class="btn btn-xs btn-outline-success sess-final-act" data-action="approve_with_credit" data-perm="can_approve_with_credit">
+                        <i class="fas fa-coins mr-1"></i>Approve + Credit
+                    </button>
+                    <button type="button" class="btn btn-xs btn-outline-success sess-final-act" data-action="direct_approve" data-perm="can_direct_approve">
+                        <i class="fas fa-check mr-1"></i>Direct Approve
+                    </button>
+                    <button type="button" class="btn btn-xs btn-outline-warning sess-status-act" data-status="Documents Required" data-perm="can_update_status">
+                        <i class="fas fa-file-upload mr-1"></i>Docs Req
+                    </button>
+                    <button type="button" class="btn btn-xs btn-outline-secondary sess-final-act" data-action="hold" data-perm="can_hold">
+                        <i class="fas fa-pause-circle mr-1"></i>Hold
+                    </button>
+                    <button type="button" class="btn btn-xs btn-outline-danger sess-final-act" data-action="reject" data-perm="can_reject">
+                        <i class="fas fa-times-circle mr-1"></i>Reject
+                    </button>
+                </div>
+                <span class="badge badge-light border text-muted d-none" id="sessChosenActionPill"></span>
+            </div>
+
+            <!-- Completed & Review Hyperlink Banner -->
+            <div id="sessCompletedBanner" class="px-3 py-2 border-bottom d-none justify-content-between align-items-center flex-wrap gap-2" style="background:#ecfdf5;">
+                <div class="d-flex align-items-center gap-2 small">
+                    <i class="fas fa-check-circle text-success"></i>
+                    <span class="font-weight-bold text-success" id="sessCompletedText">Session Completed</span>
+                </div>
+                <a href="#" target="_blank" id="sessReviewHyperlink" class="btn btn-xs btn-primary font-weight-bold">
+                    <i class="fas fa-star text-warning mr-1"></i><span>Open Review Page &amp; Rate Agent &rarr;</span>
+                </a>
+            </div>
+
             <div class="wa-chat-canvas" id="sessChatCanvas"></div>
 
             <div class="p-2 px-3 border-top" style="background:#f8faff;">

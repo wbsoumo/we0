@@ -144,9 +144,9 @@ class ProcessingEngine
 
         $sql = 'SELECT a.id, a.app_uid, a.campaign_id, a.agent_id, a.assigned_manager_id,
                        a.customer_name, a.customer_mobile, a.customer_email, a.form_data_json, a.status,
-                       a.queue_number, a.priority, a.lock_version, a.assigned_at,
+                       a.session_action, a.session_action_at, a.queue_number, a.priority, a.lock_version, a.assigned_at,
                        a.lock_expires_at, a.provider_ref, a.verification_status,
-                       a.commission_snapshot, a.submitted_at, a.completed_at, a.approved_at, a.created_at,
+                       a.commission_snapshot, a.submitted_at, a.completed_at, a.agent_completed_at, a.review_token, a.approved_at, a.created_at,
                        c.title AS campaign_title, c.provider_otp_enabled, c.requires_admin_approval,
                        ag.full_name AS agent_name, ag.mobile AS agent_mobile,
                        mg.full_name AS manager_name,
@@ -163,6 +163,7 @@ class ProcessingEngine
 
         $docsByApp = [];
         $permCache = [];
+        $myReviewedAppIds = [];
         if ($rows !== []) {
             $appIds = array_map(static fn($r): int => (int) $r['id'], $rows);
             $ph = implode(',', array_fill(0, count($appIds), '?'));
@@ -177,6 +178,13 @@ class ProcessingEngine
                 $doc['application_id'] = $aid;
                 $doc['file_size'] = (int) $doc['file_size'];
                 $docsByApp[$aid][] = $doc;
+            }
+            $rStmt = $pdo->prepare(
+                "SELECT application_id FROM application_reviews WHERE reviewer_id = ? AND application_id IN ({$ph})"
+            );
+            $rStmt->execute(array_merge([(int) $user['id']], $appIds));
+            foreach ($rStmt->fetchAll() as $rvRow) {
+                $myReviewedAppIds[(int) $rvRow['application_id']] = true;
             }
         }
 
@@ -194,6 +202,9 @@ class ProcessingEngine
             $r['commission_snapshot'] = (float) ($r['commission_snapshot'] ?? 0);
             $r['provider_otp_enabled'] = !empty($r['provider_otp_enabled']);
             $r['requires_admin_approval'] = !empty($r['requires_admin_approval']);
+            $r['review_url'] = !empty($r['review_token']) ? self::buildReviewUrl((string) $r['review_token']) : null;
+            $r['has_my_review'] = !empty($myReviewedAppIds[$aid]);
+            $r['can_agent_mark_complete'] = self::canAgentMarkCompleteRow($r);
             $r['form_data'] = json_decode((string) ($r['form_data_json'] ?? '{}'), true) ?: [];
             $r['documents'] = $docsByApp[$aid] ?? [];
             if ($user['role_slug'] === 'backend_manager') {
@@ -348,7 +359,50 @@ class ProcessingEngine
         $otpReqs = self::fetchOtpRequestsForApplication($pdo, $appId, $user, $perms);
         $app['otp_requests'] = $otpReqs;
         $otpSync = array_map(static fn(array $o): string => $o['id'] . ':' . $o['status'], $otpReqs);
-        $app['chat_sync_token'] = sha1(implode('|', $syncParts) . '#' . $app['status'] . '#' . implode(',', $otpSync));
+
+        $revStmt = $pdo->prepare(
+            'SELECT rv.*, u1.full_name AS reviewer_name, u2.full_name AS reviewee_name
+             FROM application_reviews rv
+             INNER JOIN users u1 ON u1.id = rv.reviewer_id
+             LEFT JOIN users u2 ON u2.id = rv.reviewee_id
+             WHERE rv.application_id = ?
+             ORDER BY rv.id DESC'
+        );
+        $revStmt->execute([$appId]);
+        $reviews = $revStmt->fetchAll();
+        $myReview = null;
+        foreach ($reviews as &$rv) {
+            $rv['id'] = (int) $rv['id'];
+            $rv['application_id'] = (int) $rv['application_id'];
+            $rv['campaign_id'] = (int) $rv['campaign_id'];
+            $rv['reviewer_id'] = (int) $rv['reviewer_id'];
+            $rv['reviewee_id'] = $rv['reviewee_id'] !== null ? (int) $rv['reviewee_id'] : null;
+            $rv['overall_rating'] = (int) $rv['overall_rating'];
+            $rv['q_behavior'] = (int) $rv['q_behavior'];
+            $rv['q_professionalism'] = (int) $rv['q_professionalism'];
+            $rv['q_communication'] = (int) $rv['q_communication'];
+            $rv['q_speed'] = (int) $rv['q_speed'];
+            if ($rv['reviewer_id'] === (int) $user['id']) {
+                $myReview = $rv;
+            }
+        }
+        unset($rv);
+        $app['reviews'] = $reviews;
+        $app['my_review'] = $myReview;
+        $app['has_my_review'] = $myReview !== null;
+        $app['review_url'] = !empty($app['review_token']) ? self::buildReviewUrl((string) $app['review_token']) : null;
+        $app['can_agent_mark_complete'] = self::canAgentMarkCompleteRow($app);
+        $app['is_session_completed'] = !empty($app['completed_at']) || !empty($app['agent_completed_at']);
+
+        $app['chat_sync_token'] = sha1(
+            implode('|', $syncParts)
+            . '#' . $app['status']
+            . '#' . (string) ($app['session_action'] ?? '')
+            . '#' . (string) ($app['completed_at'] ?? '')
+            . '#' . (string) ($app['agent_completed_at'] ?? '')
+            . '#' . count($reviews)
+            . '#' . implode(',', $otpSync)
+        );
 
         $pvStmt = $pdo->prepare('SELECT id, provider_code, provider_session_id, status, response_code, response_message, verified_at, expires_at, created_at FROM provider_verifications WHERE application_id = ? ORDER BY id DESC LIMIT 10');
         $pvStmt->execute([$appId]);
@@ -550,12 +604,21 @@ class ProcessingEngine
             } else {
                 $isCompleted = in_array($toStatus, ['Processing Completed', 'Completed'], true);
                 $isActiveLock = in_array($toStatus, ['Processing', 'OTP Required', 'Documents Required', 'Verification Pending'], true);
-                $completedExpr = $isCompleted ? ', completed_at = NOW()' : '';
+                $completedExpr = $isCompleted ? ', completed_at = COALESCE(completed_at, NOW())' : '';
+                $actionExpr = in_array($toStatus, ['Documents Required', 'Processing Completed', 'Completed', 'Pending Admin Review', 'On Hold', 'Rejected'], true)
+                    ? ', session_action = ?, session_action_by = ?, session_action_at = NOW()'
+                    : '';
                 $lockExpr = $isActiveLock
                     ? ", lock_expires_at = DATE_ADD(NOW(), INTERVAL {$ttl} SECOND)"
                     : ', lock_expires_at = NULL';
-                $pdo->prepare("UPDATE applications SET status = ?, lock_version = lock_version + 1{$completedExpr}{$lockExpr} WHERE id = ?")
-                    ->execute([$toStatus, $appId]);
+                $updateParams = [$toStatus];
+                if ($actionExpr !== '') {
+                    $actionSlug = strtolower(str_replace(' ', '_', $toStatus));
+                    array_push($updateParams, $actionSlug, (int) $manager['id']);
+                }
+                $updateParams[] = $appId;
+                $pdo->prepare("UPDATE applications SET status = ?, lock_version = lock_version + 1{$completedExpr}{$actionExpr}{$lockExpr} WHERE id = ?")
+                    ->execute($updateParams);
                 $freedCapacity = !$isActiveLock;
             }
 
@@ -637,20 +700,25 @@ class ProcessingEngine
             }
 
             $uid = (int) $actor['id'];
-            $deepLink = 'pulseflow://application/' . $appId . '/chat';
+            $reviewToken = self::ensureReviewToken($pdo, $app);
+            $reviewUrl = self::buildReviewUrl($reviewToken);
+            $deepLink = 'pulseflow://application/' . $appId . '/review';
 
             if ($outcome === 'credited') {
                 $targetStatus = 'Approved';
                 $pdo->prepare(
                     'UPDATE applications
                      SET status = "Approved",
+                         session_action = COALESCE(session_action, "approve_with_credit"),
+                         session_action_by = COALESCE(session_action_by, ?),
+                         session_action_at = COALESCE(session_action_at, NOW()),
                          verification_status = "successful",
                          completed_at = COALESCE(completed_at, NOW()),
                          approved_at = COALESCE(approved_at, NOW()),
                          lock_expires_at = NULL,
                          lock_version = lock_version + 1
                      WHERE id = ?'
-                )->execute([$appId]);
+                )->execute([$uid, $appId]);
 
                 WalletEngine::creditCommissionForApplication($pdo, $app, $uid);
 
@@ -659,12 +727,12 @@ class ProcessingEngine
                     ->execute([$appId, $fromStatus, $targetStatus, $uid, $histNote]);
 
                 $amtText = number_format((float) $app['commission_snapshot'], 2);
-                self::addSystemChatNote($pdo, $appId, $uid, "Application marked Credited! Commission ({$amtText}) added to wallet.");
+                self::addSystemChatNote($pdo, $appId, $uid, "Application marked Completed & Credited! Commission ({$amtText}) added to wallet. Submit Review: {$reviewUrl}");
                 NotificationEngine::notifyUser(
                     (int) $app['agent_id'],
                     'commission_credited',
                     'Commission Credited: ' . $app['app_uid'],
-                    "Completed & credited {$amtText} to your wallet.",
+                    "Completed & credited {$amtText} to your wallet. Tap to rate your session.",
                     'application',
                     $appId,
                     $deepLink
@@ -675,23 +743,26 @@ class ProcessingEngine
                 $pdo->prepare(
                     'UPDATE applications
                      SET status = "Verification Successful",
+                         session_action = COALESCE(session_action, "verified"),
+                         session_action_by = COALESCE(session_action_by, ?),
+                         session_action_at = COALESCE(session_action_at, NOW()),
                          verification_status = "successful",
                          completed_at = COALESCE(completed_at, NOW()),
                          lock_expires_at = NULL,
                          lock_version = lock_version + 1
                      WHERE id = ?'
-                )->execute([$appId]);
+                )->execute([$uid, $appId]);
 
                 $histNote = $cleanNote !== '' ? $cleanNote : 'Completed & Verified (commission credit pending)';
                 $pdo->prepare('INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note) VALUES (?, ?, ?, ?, ?)')
                     ->execute([$appId, $fromStatus, $targetStatus, $uid, $histNote]);
 
-                self::addSystemChatNote($pdo, $appId, $uid, 'Application marked Verified (pending commission credit).');
+                self::addSystemChatNote($pdo, $appId, $uid, "Application marked Completed & Verified. Submit Review: {$reviewUrl}");
                 NotificationEngine::notifyUser(
                     (int) $app['agent_id'],
                     'application_verified',
                     'Campaign Verified: ' . $app['app_uid'],
-                    'Your lead is Verified and completed.',
+                    'Your lead is Verified and completed. Tap to rate your session.',
                     'application',
                     $appId,
                     $deepLink
@@ -750,10 +821,18 @@ class ProcessingEngine
                 Response::error("Lead is already finalized ({$fromStatus}) and cannot accept final action '{$action}'.", 409);
             }
             $targetStatus = $cfg['status'];
-            $approvedSql = $targetStatus === 'Approved' ? ', approved_at = NOW()' : '';
+            $approvedSql = $targetStatus === 'Approved' ? ', approved_at = COALESCE(approved_at, NOW())' : '';
 
-            $pdo->prepare("UPDATE applications SET status = ?, lock_expires_at = NULL, lock_version = lock_version + 1{$approvedSql} WHERE id = ?")
-                ->execute([$targetStatus, $appId]);
+            $pdo->prepare(
+                "UPDATE applications
+                 SET status = ?,
+                     session_action = ?,
+                     session_action_by = ?,
+                     session_action_at = NOW(),
+                     lock_expires_at = NULL,
+                     lock_version = lock_version + 1{$approvedSql}
+                 WHERE id = ?"
+            )->execute([$targetStatus, $action, (int) $manager['id'], $appId]);
 
             if ($cfg['credit']) {
                 WalletEngine::creditCommissionForApplication($pdo, $app, (int) $manager['id']);
@@ -765,13 +844,19 @@ class ProcessingEngine
                  VALUES (?, ?, ?, ?, ?)'
             )->execute([$appId, $fromStatus, $targetStatus, (int) $manager['id'], $histNote]);
 
+            $actionHuman = match ($action) {
+                'push_admin_review'   => 'Pushed for Admin Review',
+                'direct_approve'      => 'Direct Approved',
+                'approve_with_credit' => 'Approved & Agent Balance Credited',
+                'reject'              => 'Rejected' . ($cleanNote !== '' ? ': ' . $cleanNote : ''),
+                'hold'                => 'Put On Hold' . ($cleanNote !== '' ? ': ' . $cleanNote : ''),
+                default               => $targetStatus,
+            };
             self::addSystemChatNote(
                 $pdo,
                 $appId,
                 (int) $manager['id'],
-                $targetStatus === 'Approved'
-                    ? ($cfg['credit'] ? 'Lead Approved & Agent Balance Credited.' : 'Lead Approved by Manager.')
-                    : ($targetStatus . ($cleanNote !== '' ? (': ' . $cleanNote) : '.'))
+                "Session action taken ({$actionHuman}). Agent can now tap Mark as Completed."
             );
 
             $deepLink = 'pulseflow://application/' . $appId . '/chat';
@@ -1960,5 +2045,315 @@ class ProcessingEngine
         }
 
         Response::error('Official provider API (PROVIDER_API_BASE_URL) is not configured.', 503);
+    }
+
+    public static function buildReviewUrl(string $token): string
+    {
+        $configured = rtrim((string) env('APP_URL', ''), '/');
+        if ($configured === '') {
+            $host = trim((string) ($_SERVER['HTTP_HOST'] ?? ''));
+            if ($host !== '') {
+                $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+                $scriptDir = rtrim(str_replace('\\', '/', dirname((string) ($_SERVER['SCRIPT_NAME'] ?? ''))), '/');
+                $base = preg_replace('#/backend/api/v1$#', '', $scriptDir) ?: '';
+                $configured = $scheme . '://' . $host . rtrim((string) $base, '/');
+            } else {
+                $configured = 'https://we0.site';
+            }
+        }
+        return $configured . '/review.php?token=' . rawurlencode($token);
+    }
+
+    public static function ensureReviewToken(PDO $pdo, array $app): string
+    {
+        $existing = trim((string) ($app['review_token'] ?? ''));
+        if ($existing !== '') {
+            return $existing;
+        }
+        $token = bin2hex(random_bytes(16));
+        $pdo->prepare('UPDATE applications SET review_token = ? WHERE id = ? AND review_token IS NULL')
+            ->execute([$token, (int) $app['id']]);
+        $check = $pdo->prepare('SELECT review_token FROM applications WHERE id = ? LIMIT 1');
+        $check->execute([(int) $app['id']]);
+        return (string) ($check->fetchColumn() ?: $token);
+    }
+
+    public static function canAgentMarkCompleteRow(array $app): bool
+    {
+        if (!empty($app['agent_completed_at'])) {
+            return false;
+        }
+        if (!empty($app['session_action'])) {
+            return true;
+        }
+        return in_array((string) ($app['status'] ?? ''), [
+            'Pending Admin Review',
+            'Processing Completed',
+            'Verification Successful',
+            'Approved',
+            'Rejected',
+            'On Hold',
+            'Completed',
+        ], true);
+    }
+
+    public static function agentMarkCompleted(int $appId, array $actor): array
+    {
+        $uid = (int) $actor['id'];
+        Database::transaction(function (PDO $pdo) use ($appId, $actor, $uid): void {
+            $stmt = $pdo->prepare('SELECT * FROM applications WHERE id = ? LIMIT 1 FOR UPDATE');
+            $stmt->execute([$appId]);
+            $app = $stmt->fetch();
+            if (!$app) {
+                Response::error('Application not found.', 404);
+            }
+            if ($actor['role_slug'] === 'field_agent' && (int) $app['agent_id'] !== $uid) {
+                Response::error('Access denied.', 403);
+            }
+            if (!self::canAgentMarkCompleteRow($app) && empty($app['completed_at']) && empty($app['agent_completed_at'])) {
+                Response::error('Session action must be chosen by manager/admin before marking completed.', 409);
+            }
+
+            $token = self::ensureReviewToken($pdo, $app);
+            $reviewUrl = self::buildReviewUrl($token);
+            $wasAlreadyDone = !empty($app['agent_completed_at']);
+
+            if (!$wasAlreadyDone) {
+                $pdo->prepare(
+                    'UPDATE applications
+                     SET agent_completed_at = NOW(),
+                         completed_at = COALESCE(completed_at, NOW()),
+                         lock_version = lock_version + 1
+                     WHERE id = ?'
+                )->execute([$appId]);
+
+                $pdo->prepare(
+                    'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
+                     VALUES (?, ?, ?, ?, ?)'
+                )->execute([$appId, (string) $app['status'], (string) $app['status'], $uid, 'Agent marked session as completed']);
+
+                self::addSystemChatNote(
+                    $pdo,
+                    $appId,
+                    $uid,
+                    "Session marked as completed. Submit your review here: {$reviewUrl}"
+                );
+
+                if (!empty($app['assigned_manager_id'])) {
+                    NotificationEngine::notifyUser(
+                        (int) $app['assigned_manager_id'],
+                        'session_completed',
+                        'Session Completed: ' . $app['app_uid'],
+                        $actor['full_name'] . ' marked the session as completed.',
+                        'application',
+                        $appId,
+                        '/session.php?app_id=' . $appId
+                    );
+                }
+
+                Security::auditLog($uid, 'application.agent_completed', 'application', $appId);
+            }
+        });
+
+        return self::getApplicationDetail($appId, $actor);
+    }
+
+    private static function validateRatingScore(mixed $val, string $label): int
+    {
+        $n = (int) $val;
+        if ($n < 1 || $n > 5) {
+            Response::error("{$label} rating must be between 1 and 5.", 422);
+        }
+        return $n;
+    }
+
+    public static function submitApplicationReview(int $appId, array $user, array $input): array
+    {
+        $overall = self::validateRatingScore($input['overall_rating'] ?? 0, 'Overall');
+        $behavior = self::validateRatingScore($input['q_behavior'] ?? $overall, 'Behavior');
+        $professionalism = self::validateRatingScore($input['q_professionalism'] ?? $overall, 'Professionalism');
+        $communication = self::validateRatingScore($input['q_communication'] ?? $overall, 'Communication');
+        $speed = self::validateRatingScore($input['q_speed'] ?? $overall, 'Response speed');
+        $adminMsg = Validator::cleanString((string) ($input['admin_message'] ?? ''), 1500);
+
+        $uid = (int) $user['id'];
+        $roleSlug = (string) ($user['role_slug'] ?? 'field_agent');
+
+        Database::transaction(function (PDO $pdo) use ($appId, $uid, $roleSlug, $overall, $behavior, $professionalism, $communication, $speed, $adminMsg): void {
+            $stmt = $pdo->prepare('SELECT * FROM applications WHERE id = ? LIMIT 1 FOR UPDATE');
+            $stmt->execute([$appId]);
+            $app = $stmt->fetch();
+            if (!$app) {
+                Response::error('Application not found.', 404);
+            }
+
+            $isAgent = (int) $app['agent_id'] === $uid;
+            $isManager = (int) ($app['assigned_manager_id'] ?? 0) === $uid;
+            if ($roleSlug === 'field_agent' && !$isAgent) {
+                Response::error('Access denied.', 403);
+            }
+            if ($roleSlug === 'backend_manager' && !$isManager) {
+                Response::error('Only the assigned manager can submit a review for this session.', 403);
+            }
+
+            $eligible = !empty($app['completed_at'])
+                || !empty($app['agent_completed_at'])
+                || !empty($app['session_action'])
+                || in_array((string) $app['status'], [
+                    'Pending Admin Review',
+                    'Processing Completed',
+                    'Verification Successful',
+                    'Approved',
+                    'Rejected',
+                    'On Hold',
+                    'Completed',
+                ], true);
+            if (!$eligible) {
+                Response::error('Session must be marked as completed before submitting a review.', 409);
+            }
+
+            self::ensureReviewToken($pdo, $app);
+
+            // Determine who is being reviewed:
+            // Field Agent reviews the assigned Manager (handler), whereas Manager/Admin reviews the Field Agent.
+            $revieweeId = $roleSlug === 'field_agent'
+                ? ($app['assigned_manager_id'] !== null ? (int) $app['assigned_manager_id'] : null)
+                : (int) $app['agent_id'];
+
+            $pdo->prepare(
+                'INSERT INTO application_reviews
+                    (application_id, campaign_id, reviewer_id, reviewer_role, reviewee_id,
+                     overall_rating, q_behavior, q_professionalism, q_communication, q_speed, admin_message)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE
+                    reviewee_id = VALUES(reviewee_id),
+                    overall_rating = VALUES(overall_rating),
+                    q_behavior = VALUES(q_behavior),
+                    q_professionalism = VALUES(q_professionalism),
+                    q_communication = VALUES(q_communication),
+                    q_speed = VALUES(q_speed),
+                    admin_message = VALUES(admin_message),
+                    updated_at = NOW()'
+            )->execute([
+                $appId,
+                (int) $app['campaign_id'],
+                $uid,
+                $roleSlug,
+                $revieweeId,
+                $overall,
+                $behavior,
+                $professionalism,
+                $communication,
+                $speed,
+                $adminMsg !== '' ? $adminMsg : null,
+            ]);
+
+            self::addSystemChatNote(
+                $pdo,
+                $appId,
+                $uid,
+                "Review submitted ({$overall}/5 stars)."
+            );
+
+            NotificationEngine::notifyRole(
+                'super_admin',
+                'session_review_submitted',
+                'New Session Review: ' . $app['app_uid'] . " ({$overall}/5)",
+                $adminMsg !== '' ? $adminMsg : 'Rating and feedback survey submitted.',
+                'application',
+                $appId,
+                '/admin/'
+            );
+
+            Security::auditLog($uid, 'application.review_submitted', 'application', $appId, [
+                'overall_rating' => $overall,
+                'reviewee_id'    => $revieweeId,
+            ]);
+        });
+
+        return self::getApplicationDetail($appId, $user);
+    }
+
+    public static function getReviewFormByToken(string $token): array
+    {
+        $clean = trim($token);
+        if (!preg_match('/^[a-f0-9]{16,64}$/i', $clean)) {
+            Response::error('Invalid review link token.', 422);
+        }
+        $pdo = Database::pdo();
+        $stmt = $pdo->prepare(
+            'SELECT a.id, a.app_uid, a.campaign_id, a.agent_id, a.assigned_manager_id,
+                    a.customer_name, a.status, a.session_action, a.completed_at, a.agent_completed_at,
+                    c.title AS campaign_title, c.category AS campaign_category,
+                    ag.full_name AS agent_name, ag.agent_code,
+                    mg.full_name AS manager_name
+             FROM applications a
+             INNER JOIN campaigns c ON c.id = a.campaign_id
+             INNER JOIN users ag ON ag.id = a.agent_id
+             LEFT JOIN users mg ON mg.id = a.assigned_manager_id
+             WHERE a.review_token = ?
+             LIMIT 1'
+        );
+        $stmt->execute([$clean]);
+        $app = $stmt->fetch();
+        if (!$app) {
+            Response::error('Review link not found or expired.', 404);
+        }
+
+        $rvStmt = $pdo->prepare(
+            'SELECT rv.*, u1.full_name AS reviewer_name, u2.full_name AS reviewee_name
+             FROM application_reviews rv
+             INNER JOIN users u1 ON u1.id = rv.reviewer_id
+             LEFT JOIN users u2 ON u2.id = rv.reviewee_id
+             WHERE rv.application_id = ?
+             ORDER BY rv.id DESC'
+        );
+        $rvStmt->execute([(int) $app['id']]);
+        $reviews = $rvStmt->fetchAll();
+
+        return [
+            'application' => [
+                'id'                 => (int) $app['id'],
+                'app_uid'            => $app['app_uid'],
+                'campaign_title'     => $app['campaign_title'],
+                'campaign_category'  => $app['campaign_category'],
+                'customer_name'      => $app['customer_name'],
+                'status'             => $app['status'],
+                'agent_id'           => (int) $app['agent_id'],
+                'agent_name'         => $app['agent_name'],
+                'agent_code'         => $app['agent_code'],
+                'assigned_manager_id'=> $app['assigned_manager_id'] !== null ? (int) $app['assigned_manager_id'] : null,
+                'manager_name'       => $app['manager_name'],
+            ],
+            'reviews' => $reviews,
+        ];
+    }
+
+    public static function submitReviewByToken(string $token, array $input, ?array $authUser = null): array
+    {
+        $info = self::getReviewFormByToken($token);
+        $app = $info['application'];
+        $appId = (int) $app['id'];
+
+        $pdo = Database::pdo();
+        // If authenticated as Admin/Manager/Agent, record as that logged-in user; otherwise bind to the application's Field Agent token owner
+        if ($authUser !== null) {
+            $actor = $authUser;
+        } else {
+            $uStmt = $pdo->prepare(
+                'SELECT u.*, r.slug AS role_slug
+                 FROM users u
+                 INNER JOIN roles r ON r.id = u.role_id
+                 WHERE u.id = ? LIMIT 1'
+            );
+            $uStmt->execute([(int) $app['agent_id']]);
+            $actor = $uStmt->fetch();
+            if (!$actor) {
+                Response::error('Reviewer account not found.', 404);
+            }
+        }
+
+        self::submitApplicationReview($appId, $actor, $input);
+        return self::getReviewFormByToken($token);
     }
 }

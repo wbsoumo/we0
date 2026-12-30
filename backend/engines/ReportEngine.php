@@ -482,7 +482,13 @@ class ReportEngine
                            COALESCE((SELECT SUM(wt.amount) FROM wallet_transactions wt WHERE wt.user_id = u.id AND wt.tx_type = 'credit' AND wt.category = 'commission'), 0) AS total_earned,
                            COALESCE((SELECT SUM(wt.amount) FROM wallet_transactions wt WHERE wt.user_id = u.id AND wt.tx_type = 'debit'), 0) AS total_debits,
                            COALESCE((SELECT SUM(wr.amount) FROM withdrawal_requests wr WHERE wr.user_id = u.id AND wr.status IN ('pending','approved')), 0) AS pending_withdrawals,
-                           COALESCE((SELECT SUM(wr.amount) FROM withdrawal_requests wr WHERE wr.user_id = u.id AND wr.status = 'paid'), 0) AS paid_withdrawals
+                           COALESCE((SELECT SUM(wr.amount) FROM withdrawal_requests wr WHERE wr.user_id = u.id AND wr.status = 'paid'), 0) AS paid_withdrawals,
+                           COALESCE((SELECT COUNT(*) FROM application_reviews rv WHERE rv.reviewee_id = u.id OR (rv.reviewer_id = u.id AND rv.reviewee_id IS NULL)), 0) AS reviews_count,
+                           COALESCE((SELECT ROUND(AVG(rv.overall_rating), 2) FROM application_reviews rv WHERE rv.reviewee_id = u.id), 0) AS avg_rating,
+                           COALESCE((SELECT ROUND(AVG(rv.q_behavior), 2) FROM application_reviews rv WHERE rv.reviewee_id = u.id), 0) AS avg_behavior,
+                           COALESCE((SELECT ROUND(AVG(rv.q_professionalism), 2) FROM application_reviews rv WHERE rv.reviewee_id = u.id), 0) AS avg_professionalism,
+                           COALESCE((SELECT ROUND(AVG(rv.q_communication), 2) FROM application_reviews rv WHERE rv.reviewee_id = u.id), 0) AS avg_communication,
+                           COALESCE((SELECT ROUND(AVG(rv.q_speed), 2) FROM application_reviews rv WHERE rv.reviewee_id = u.id), 0) AS avg_speed
                     FROM users u
                     INNER JOIN roles r ON r.id = u.role_id AND r.slug = 'field_agent'
                     LEFT JOIN applications a ON a.agent_id = u.id AND {$appFilter['sql']}
@@ -512,6 +518,12 @@ class ReportEngine
                 $r['total_earned'] = round((float) ($r['total_earned'] ?? 0), 2);
                 $r['paid_withdrawals'] = round((float) ($r['paid_withdrawals'] ?? 0), 2);
                 $r['available_balance'] = round(max(0.0, (float) $r['total_earned'] - (float) $r['total_debits'] - (float) $r['pending_withdrawals']), 2);
+                $r['reviews_count'] = (int) ($r['reviews_count'] ?? 0);
+                $r['avg_rating'] = round((float) ($r['avg_rating'] ?? 0), 2);
+                $r['avg_behavior'] = round((float) ($r['avg_behavior'] ?? 0), 2);
+                $r['avg_professionalism'] = round((float) ($r['avg_professionalism'] ?? 0), 2);
+                $r['avg_communication'] = round((float) ($r['avg_communication'] ?? 0), 2);
+                $r['avg_speed'] = round((float) ($r['avg_speed'] ?? 0), 2);
                 $sumTotal += $r['total_done'];
                 $sumApproved += $r['approved_done'];
                 $sumPending += $r['pending_done'];
@@ -563,7 +575,13 @@ class ReportEngine
                            SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count,
                            SUM(CASE WHEN a.status IN ('Processing Completed','Pending Admin Review','Completed','In Review','Approved','Rejected') AND DATE(COALESCE(a.approved_at, a.completed_at, a.updated_at)) = CURDATE() THEN 1 ELSE 0 END) AS today_completed,
                            SUM(CASE WHEN a.status IN ('Processing Completed','Pending Admin Review','Completed','In Review','Approved','Rejected') AND DATE_FORMAT(COALESCE(a.approved_at, a.completed_at, a.updated_at), '%Y-%m') = DATE_FORMAT(NOW(), '%Y-%m') THEN 1 ELSE 0 END) AS month_completed,
-                           (SELECT COUNT(*) FROM application_otp_requests r2 WHERE r2.requested_by = u.id) AS otp_requests_handled
+                           (SELECT COUNT(*) FROM application_otp_requests r2 WHERE r2.requested_by = u.id) AS otp_requests_handled,
+                           COALESCE((SELECT COUNT(*) FROM application_reviews rv WHERE rv.reviewee_id = u.id), 0) AS reviews_count,
+                           COALESCE((SELECT ROUND(AVG(rv.overall_rating), 2) FROM application_reviews rv WHERE rv.reviewee_id = u.id), 0) AS avg_rating,
+                           COALESCE((SELECT ROUND(AVG(rv.q_behavior), 2) FROM application_reviews rv WHERE rv.reviewee_id = u.id), 0) AS avg_behavior,
+                           COALESCE((SELECT ROUND(AVG(rv.q_professionalism), 2) FROM application_reviews rv WHERE rv.reviewee_id = u.id), 0) AS avg_professionalism,
+                           COALESCE((SELECT ROUND(AVG(rv.q_communication), 2) FROM application_reviews rv WHERE rv.reviewee_id = u.id), 0) AS avg_communication,
+                           COALESCE((SELECT ROUND(AVG(rv.q_speed), 2) FROM application_reviews rv WHERE rv.reviewee_id = u.id), 0) AS avg_speed
                     FROM users u
                     INNER JOIN roles r ON r.id = u.role_id AND r.slug = 'backend_manager'
                     LEFT JOIN applications a ON a.assigned_manager_id = u.id AND {$appFilter['sql']}
@@ -594,6 +612,12 @@ class ReportEngine
                 $r['today_completed'] = (int) ($r['today_completed'] ?? 0);
                 $r['month_completed'] = (int) ($r['month_completed'] ?? 0);
                 $r['otp_requests_handled'] = (int) ($r['otp_requests_handled'] ?? 0);
+                $r['reviews_count'] = (int) ($r['reviews_count'] ?? 0);
+                $r['avg_rating'] = round((float) ($r['avg_rating'] ?? 0), 2);
+                $r['avg_behavior'] = round((float) ($r['avg_behavior'] ?? 0), 2);
+                $r['avg_professionalism'] = round((float) ($r['avg_professionalism'] ?? 0), 2);
+                $r['avg_communication'] = round((float) ($r['avg_communication'] ?? 0), 2);
+                $r['avg_speed'] = round((float) ($r['avg_speed'] ?? 0), 2);
                 $r['daily_progress_pct'] = $r['daily_target'] > 0 ? min(100, (int) round(($r['today_completed'] / $r['daily_target']) * 100)) : 100;
                 $r['monthly_progress_pct'] = $r['monthly_target'] > 0 ? min(100, (int) round(($r['month_completed'] / $r['monthly_target']) * 100)) : 100;
                 $r['completion_rate'] = $r['total_handled'] > 0 ? round(($r['completed_done'] / $r['total_handled']) * 100, 1) : 0.0;
@@ -642,7 +666,9 @@ class ReportEngine
                            SUM(CASE WHEN a.status = 'Draft' THEN 1 ELSE 0 END) AS drafts_count,
                            COALESCE(SUM(CASE WHEN a.status IN ('Approved', 'Completed') THEN a.commission_snapshot ELSE 0 END), 0) AS total_payout,
                            (SELECT COUNT(*) FROM campaign_agent_access caa WHERE caa.campaign_id = c.id AND caa.status = 'approved') AS approved_agents,
-                           (SELECT COUNT(*) FROM campaign_agent_access caa WHERE caa.campaign_id = c.id AND caa.status = 'pending') AS pending_access
+                           (SELECT COUNT(*) FROM campaign_agent_access caa WHERE caa.campaign_id = c.id AND caa.status = 'pending') AS pending_access,
+                           (SELECT COUNT(*) FROM application_reviews rv WHERE rv.campaign_id = c.id) AS reviews_count,
+                           COALESCE((SELECT ROUND(AVG(rv.overall_rating), 2) FROM application_reviews rv WHERE rv.campaign_id = c.id), 0) AS avg_rating
                     FROM campaigns c
                     LEFT JOIN applications a ON a.campaign_id = c.id AND {$appFilter['sql']}
                     {$whereCamp}
@@ -669,6 +695,8 @@ class ReportEngine
                 $r['total_payout'] = round((float) ($r['total_payout'] ?? 0), 2);
                 $r['approved_agents'] = (int) ($r['approved_agents'] ?? 0);
                 $r['pending_access'] = (int) ($r['pending_access'] ?? 0);
+                $r['reviews_count'] = (int) ($r['reviews_count'] ?? 0);
+                $r['avg_rating'] = round((float) ($r['avg_rating'] ?? 0), 2);
                 $r['approval_rate'] = $r['total_done'] > 0 ? round(($r['approved_done'] / $r['total_done']) * 100, 1) : 0.0;
                 $sumTotal += $r['total_done'];
                 $sumApproved += $r['approved_done'];
@@ -838,24 +866,28 @@ class ReportEngine
                 'agent_timeline'  => 'Date / Time-wise Activity',
                 'agent_leads'     => 'Lead Submissions Log',
                 'agent_wallet'    => 'Wallet & Payout Summary',
+                'reviews_log'     => 'Ratings & Survey Feedback',
             ],
             'managers' => [
                 'manager_campaigns' => 'Campaign-wise Workload',
                 'manager_targets'   => 'Daily & Monthly Targets',
                 'manager_otp'       => 'OTP Verification Activity',
                 'manager_leads'     => 'Processed Leads Log',
+                'reviews_log'       => 'Ratings & Survey Feedback',
             ],
             'overall' => [
                 'overall_status'    => 'Status Funnel Breakdown',
                 'overall_hourly'    => 'Hourly Time-Slot Traffic',
                 'overall_campaigns' => 'Campaign Performance Summary',
                 'overall_audit'     => 'Platform Audit & Activity Logs',
+                'reviews_log'       => 'Ratings & Survey Feedback',
             ],
             'campaigns' => [
                 'campaign_agents'   => 'Agent-wise Breakdown',
                 'campaign_timeline' => 'Date & Time-wise Trend',
                 'campaign_access'   => 'Access & Offer Requests',
                 'campaign_leads'    => 'Campaign Leads Log',
+                'reviews_log'       => 'Ratings & Survey Feedback',
             ],
         ];
     }
@@ -1351,6 +1383,60 @@ class ReportEngine
                 $stmt->execute($accParams);
                 $rows = $stmt->fetchAll();
                 break;
+
+            case 'reviews_log':
+                $columns = [
+                    ['key' => 'app_uid', 'label' => 'App UID', 'type' => 'text'],
+                    ['key' => 'campaign_title', 'label' => 'Campaign', 'type' => 'text'],
+                    ['key' => 'reviewee_name', 'label' => 'Rated Agent / Manager', 'type' => 'text'],
+                    ['key' => 'reviewer_name', 'label' => 'Submitted By', 'type' => 'text'],
+                    ['key' => 'reviewer_role', 'label' => 'Role', 'type' => 'text'],
+                    ['key' => 'overall_rating', 'label' => 'Overall (1-5)', 'type' => 'int'],
+                    ['key' => 'q_behavior', 'label' => 'Q1 Behavior (1-5)', 'type' => 'int'],
+                    ['key' => 'q_professionalism', 'label' => 'Q2 Professionalism (1-5)', 'type' => 'int'],
+                    ['key' => 'q_communication', 'label' => 'Q3 Communication (1-5)', 'type' => 'int'],
+                    ['key' => 'q_speed', 'label' => 'Q4 Speed / Support (1-5)', 'type' => 'int'],
+                    ['key' => 'admin_message', 'label' => 'Message for Admin', 'type' => 'text'],
+                    ['key' => 'created_at', 'label' => 'Submitted At', 'type' => 'text'],
+                ];
+                $rvWhere = '1=1';
+                $rvParams = [];
+                if (!empty($filters['campaign_id'])) {
+                    $rvWhere .= ' AND rv.campaign_id = ?';
+                    $rvParams[] = (int) $filters['campaign_id'];
+                }
+                if (!empty($filters['date_from'])) {
+                    $rvWhere .= ' AND DATE(rv.created_at) >= ?';
+                    $rvParams[] = (string) $filters['date_from'];
+                }
+                if (!empty($filters['date_to'])) {
+                    $rvWhere .= ' AND DATE(rv.created_at) <= ?';
+                    $rvParams[] = (string) $filters['date_to'];
+                }
+                if ($search !== '') {
+                    $like = '%' . $search . '%';
+                    $rvWhere .= ' AND (a.app_uid LIKE ? OR c.title LIKE ? OR u1.full_name LIKE ? OR COALESCE(u2.full_name, "") LIKE ? OR COALESCE(rv.admin_message, "") LIKE ?)';
+                    array_push($rvParams, $like, $like, $like, $like, $like);
+                }
+                $stmt = $pdo->prepare(
+                    "SELECT a.app_uid, c.title AS campaign_title,
+                            COALESCE(u2.full_name, '-') AS reviewee_name,
+                            u1.full_name AS reviewer_name, rv.reviewer_role,
+                            rv.overall_rating, rv.q_behavior, rv.q_professionalism, rv.q_communication, rv.q_speed,
+                            COALESCE(rv.admin_message, '') AS admin_message,
+                            rv.created_at
+                     FROM application_reviews rv
+                     INNER JOIN applications a ON a.id = rv.application_id
+                     INNER JOIN campaigns c ON c.id = rv.campaign_id
+                     INNER JOIN users u1 ON u1.id = rv.reviewer_id
+                     LEFT JOIN users u2 ON u2.id = rv.reviewee_id
+                     WHERE {$rvWhere}
+                     ORDER BY rv.id DESC
+                     LIMIT 500"
+                );
+                $stmt->execute($rvParams);
+                $rows = $stmt->fetchAll();
+                break;
         }
 
         return [
@@ -1385,6 +1471,12 @@ class ReportEngine
                 'total_earned'        => ['Total Commission', 'money'],
                 'available_balance'   => ['Available Balance', 'money'],
                 'paid_withdrawals'    => ['Withdrawn Paid', 'money'],
+                'reviews_count'       => ['Reviews Count', 'int'],
+                'avg_rating'          => ['Avg Rating (1-5)', 'text'],
+                'avg_behavior'        => ['Behavior Avg', 'text'],
+                'avg_professionalism' => ['Professionalism Avg', 'text'],
+                'avg_communication'   => ['Communication Avg', 'text'],
+                'avg_speed'           => ['Response Speed Avg', 'text'],
                 'last_login_at'       => ['Last Login', 'text'],
                 'created_at'          => ['Joined Date', 'text'],
             ],
@@ -1405,6 +1497,12 @@ class ReportEngine
                 'month_completed'      => ['Monthly Done', 'int'],
                 'completion_rate'      => ['Completion Rate %', 'percent'],
                 'otp_requests_handled' => ['OTP Requests Handled', 'int'],
+                'reviews_count'        => ['Reviews Count', 'int'],
+                'avg_rating'           => ['Avg Rating (1-5)', 'text'],
+                'avg_behavior'         => ['Behavior Avg', 'text'],
+                'avg_professionalism'  => ['Professionalism Avg', 'text'],
+                'avg_communication'    => ['Communication Avg', 'text'],
+                'avg_speed'            => ['Response Speed Avg', 'text'],
                 'last_heartbeat_at'    => ['Last Heartbeat', 'text'],
             ],
             'campaigns' => [
@@ -1417,6 +1515,8 @@ class ReportEngine
                 'pending_done'      => ['Pending Done', 'int'],
                 'queued_count'      => ['Queued', 'int'],
                 'rejected_count'    => ['Rejected', 'int'],
+                'reviews_count'     => ['Reviews Count', 'int'],
+                'avg_rating'        => ['Avg Rating (1-5)', 'text'],
                 'visibility'        => ['Visibility', 'text'],
                 'commission_amount' => ['Commission / Lead', 'money'],
                 'total_payout'      => ['Total Payout', 'money'],

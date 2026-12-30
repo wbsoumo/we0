@@ -18,6 +18,7 @@ import 'features/queue/application_chat_screen.dart';
 import 'features/queue/application_history_screen.dart';
 import 'features/queue/document_resubmit_screen.dart';
 import 'features/queue/live_queue_screen.dart';
+import 'features/queue/review_feedback_screen.dart';
 import 'features/queue/provider_otp_dialog.dart';
 import 'features/wallet/wallet_screen.dart';
 import 'state/agent_store.dart';
@@ -266,6 +267,12 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
               }
               if (sub == 'detail') {
                 return ApplicationDetailScreen(
+                  store: _store,
+                  application: match.first,
+                );
+              }
+              if (sub == 'review') {
+                return ReviewFeedbackScreen(
                   store: _store,
                   application: match.first,
                 );

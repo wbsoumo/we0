@@ -10,6 +10,7 @@ import '../../state/agent_store.dart';
 import 'application_chat_screen.dart';
 import 'document_resubmit_screen.dart';
 import 'provider_otp_dialog.dart';
+import 'review_feedback_screen.dart';
 
 class ApplicationHistoryScreen extends StatefulWidget {
   final AgentStore store;
@@ -402,6 +403,76 @@ class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
                       ),
                     ),
                   ),
+                if (current.canShowMarkCompletedButton) ...[
+                  const SizedBox(height: 10),
+                  GradientButton(
+                    label: 'Mark as Completed',
+                    icon: Icons.check_circle_rounded,
+                    onPressed: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      try {
+                        final updated = await widget.store.markSessionCompleted(
+                          current.id,
+                        );
+                        if (!mounted) return;
+                        setState(() => _detailed = updated);
+                        messenger.showSnackBar(
+                          const SnackBar(
+                            content: Text('Session marked as completed!'),
+                          ),
+                        );
+                      } catch (e) {
+                        if (!mounted) return;
+                        messenger.showSnackBar(
+                          SnackBar(
+                            content: Text(e.toString()),
+                            backgroundColor: AppColors.rose,
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                ],
+                if (current.isSessionCompleted) ...[
+                  const SizedBox(height: 10),
+                  InkWell(
+                    onTap: () async {
+                      final updated = await Navigator.of(context)
+                          .push<ApplicationRecord>(
+                            MaterialPageRoute(
+                              builder: (_) => ReviewFeedbackScreen(
+                                store: widget.store,
+                                application: current,
+                              ),
+                            ),
+                          );
+                      if (updated != null && mounted) {
+                        setState(() => _detailed = updated);
+                      }
+                    },
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.star_rounded,
+                          color: Color(0xFFF59E0B),
+                          size: 18,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          current.hasMyReview
+                              ? 'View / Update Session Review (${current.myReview?.overallRating ?? 5}/5 ★) →'
+                              : 'Submit Session Review & Rate Agent →',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.blue,
+                            decoration: TextDecoration.underline,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

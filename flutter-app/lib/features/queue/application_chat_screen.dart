@@ -12,6 +12,7 @@ import '../../state/agent_store.dart';
 import 'application_history_screen.dart';
 import 'document_resubmit_screen.dart';
 import 'provider_otp_dialog.dart';
+import 'review_feedback_screen.dart';
 
 class ApplicationChatScreen extends StatefulWidget {
   final AgentStore store;
@@ -43,6 +44,40 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
   bool _uploadingAttachment = false;
   double _uploadProgress = 0.0;
   ApplicationDocument? _uploadedDocument;
+  bool _markingCompleted = false;
+
+  Future<void> _openReviewScreen(ApplicationRecord cur) async {
+    AppHaptics.tap();
+    final updated = await Navigator.of(context).push<ApplicationRecord>(
+      MaterialPageRoute(
+        builder: (_) => ReviewFeedbackScreen(
+          store: widget.store,
+          application: cur,
+        ),
+      ),
+    );
+    if (updated != null && mounted) {
+      setState(() => _record = updated);
+    }
+  }
+
+  Future<void> _markCompleted(ApplicationRecord cur) async {
+    if (_markingCompleted) return;
+    setState(() => _markingCompleted = true);
+    AppHaptics.tap();
+    try {
+      final updated = await widget.store.markSessionCompleted(cur.id);
+      if (!mounted) return;
+      AppHaptics.success();
+      setState(() => _record = updated);
+      AppToast.show(context, 'Marked as completed! Tap the review link to rate.');
+    } catch (e) {
+      if (!mounted) return;
+      AppToast.show(context, e.toString(), isError: true);
+    } finally {
+      if (mounted) setState(() => _markingCompleted = false);
+    }
+  }
   String? _uploadError;
   int _uploadGen = 0;
 
@@ -524,6 +559,97 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
                 ),
               ),
             ),
+            if (cur.canShowMarkCompletedButton)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 4,
+                ),
+                child: GlassCard(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  radius: 16,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if ((cur.sessionAction ?? '').isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Text(
+                            'Manager selected action: ${cur.sessionAction!.replaceAll('_', ' ').toUpperCase()}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.emerald,
+                            ),
+                          ),
+                        ),
+                      GradientButton(
+                        label: 'Mark as Completed',
+                        icon: Icons.check_circle_rounded,
+                        loading: _markingCompleted,
+                        onPressed: () => _markCompleted(cur),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (cur.isSessionCompleted)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 4,
+                ),
+                child: GlassCard(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  radius: 16,
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.star_rounded,
+                        color: Color(0xFFF59E0B),
+                        size: 22,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              cur.hasMyReview
+                                  ? 'Session Review Saved (${cur.myReview?.overallRating ?? 5}/5 ★)'
+                                  : 'Session Completed',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            InkWell(
+                              onTap: () => _openReviewScreen(cur),
+                              child: Text(
+                                cur.hasMyReview
+                                    ? 'View or Update Review →'
+                                    : 'Tap here to Review & Rate Agent →',
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.blue,
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             if (cur.pendingOtpRequest != null)
               Padding(
                 padding: const EdgeInsets.symmetric(
@@ -626,34 +752,74 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
                         itemBuilder: (_, i) {
                           final m = messages[i];
                           if (m.isSystem) {
+                            final hasReviewLink =
+                                m.note.contains('review.php?token=') ||
+                                m.note.contains('Submit your review') ||
+                                m.note.contains('Submit Review:');
                             return Center(
                               child: Container(
                                 margin: const EdgeInsets.only(bottom: 10),
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 12,
-                                  vertical: 6,
+                                  vertical: 8,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: m.messageType == 'otp_event'
-                                      ? AppColors.blue.withValues(alpha: 0.12)
-                                      : Colors.white.withValues(alpha: 0.9),
-                                  borderRadius: BorderRadius.circular(999),
+                                  color: hasReviewLink
+                                      ? AppColors.emerald.withValues(alpha: 0.1)
+                                      : (m.messageType == 'otp_event'
+                                            ? AppColors.blue.withValues(
+                                                alpha: 0.12,
+                                              )
+                                            : Colors.white.withValues(
+                                                alpha: 0.9,
+                                              )),
+                                  borderRadius: BorderRadius.circular(16),
                                   border: Border.all(
-                                    color: m.messageType == 'otp_event'
-                                        ? AppColors.blue.withValues(alpha: 0.3)
-                                        : const Color(0xFFE2E8F0),
+                                    color: hasReviewLink
+                                        ? AppColors.emerald.withValues(
+                                            alpha: 0.35,
+                                          )
+                                        : (m.messageType == 'otp_event'
+                                              ? AppColors.blue.withValues(
+                                                  alpha: 0.3,
+                                                )
+                                              : const Color(0xFFE2E8F0)),
                                   ),
                                 ),
-                                child: Text(
-                                  m.note,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: m.messageType == 'otp_event'
-                                        ? AppColors.blue
-                                        : AppColors.textMuted,
-                                  ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      m.note.replaceAll(
+                                        RegExp(r'https?://[^\s]+/review\.php\?token=[^\s]+'),
+                                        '',
+                                      ).trim(),
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: m.messageType == 'otp_event'
+                                            ? AppColors.blue
+                                            : AppColors.textMuted,
+                                      ),
+                                    ),
+                                    if (hasReviewLink) ...[
+                                      const SizedBox(height: 4),
+                                      InkWell(
+                                        onTap: () => _openReviewScreen(cur),
+                                        child: const Text(
+                                          'Open Review Page & Rate Agent →',
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: AppColors.blue,
+                                            decoration:
+                                                TextDecoration.underline,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
                               ),
                             );

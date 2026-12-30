@@ -636,6 +636,52 @@ class AgentStore extends ChangeNotifier {
     return detail;
   }
 
+  Future<ApplicationRecord> markSessionCompleted(int appId) async {
+    final detail = await repository.markSessionCompleted(appId);
+    final idx = applications.indexWhere((a) => a.id == appId);
+    if (idx != -1) {
+      applications = [
+        ...applications.sublist(0, idx),
+        detail,
+        ...applications.sublist(idx + 1),
+      ];
+    }
+    _lastSyncToken = '';
+    notifyListeners();
+    return detail;
+  }
+
+  Future<ApplicationRecord> submitApplicationReview({
+    required int appId,
+    required int overallRating,
+    required int qBehavior,
+    required int qProfessionalism,
+    required int qCommunication,
+    required int qSpeed,
+    String adminMessage = '',
+  }) async {
+    final detail = await repository.submitApplicationReview(
+      appId: appId,
+      overallRating: overallRating,
+      qBehavior: qBehavior,
+      qProfessionalism: qProfessionalism,
+      qCommunication: qCommunication,
+      qSpeed: qSpeed,
+      adminMessage: adminMessage,
+    );
+    final idx = applications.indexWhere((a) => a.id == appId);
+    if (idx != -1) {
+      applications = [
+        ...applications.sublist(0, idx),
+        detail,
+        ...applications.sublist(idx + 1),
+      ];
+    }
+    _lastSyncToken = '';
+    notifyListeners();
+    return detail;
+  }
+
   Future<void> _adaptiveQueueTick() async {
     if (!authenticated) return;
     try {

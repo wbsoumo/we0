@@ -682,6 +682,19 @@ try {
             Response::success(['application' => $app], 'Application completion recorded.');
         }
 
+        if ($method === 'POST' && $idSeg !== null && $subAction === 'agent-complete') {
+            $actor = Security::requireAuth(['field_agent', 'super_admin']);
+            $app = ProcessingEngine::agentMarkCompleted($idSeg, $actor);
+            Response::success(['application' => $app], 'Session marked as completed. Review link generated.');
+        }
+
+        if ($method === 'POST' && $idSeg !== null && $subAction === 'review') {
+            $user = Security::requireAuth(['field_agent', 'backend_manager', 'super_admin']);
+            $in = getRequestInput();
+            $app = ProcessingEngine::submitApplicationReview($idSeg, $user, $in);
+            Response::success(['application' => $app], 'Thank you! Your review has been saved.');
+        }
+
         if ($idSeg !== null && ($segments[2] ?? '') === 'otp-requests') {
             $reqIdSeg = isset($segments[3]) && ctype_digit($segments[3]) ? (int) $segments[3] : null;
             $reqAction = $segments[4] ?? ($segments[3] ?? '');
@@ -1067,6 +1080,22 @@ try {
         if ($method === 'DELETE' && $idSeg !== null) {
             NotificationEngine::deleteGroup($idSeg, (int) $admin['id']);
             Response::success([], 'Custom recipient list deleted.');
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Review Links (Token-authenticated + Logged-in Review Page)
+    // ------------------------------------------------------------------
+    if ($resource === 'reviews' && ($segments[1] ?? '') === 'token') {
+        $token = (string) ($segments[2] ?? '');
+        if ($method === 'GET') {
+            Response::success(ProcessingEngine::getReviewFormByToken($token));
+        }
+        if ($method === 'POST') {
+            $authUser = Security::currentUser();
+            $in = getRequestInput();
+            $data = ProcessingEngine::submitReviewByToken($token, $in, $authUser);
+            Response::success($data, 'Thank you! Your review and survey feedback have been saved.');
         }
     }
 

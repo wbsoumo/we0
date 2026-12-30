@@ -2477,6 +2477,12 @@ $(function () {
             { key: 'total_earned', label: 'Total Commission', def: false, fmt: r => `<strong>${PF.money(r.total_earned)}</strong>`, raw: r => r.total_earned },
             { key: 'available_balance', label: 'Available Balance', def: false, fmt: r => `<span class="text-success font-weight-bold">${PF.money(r.available_balance)}</span>`, raw: r => r.available_balance },
             { key: 'paid_withdrawals', label: 'Withdrawn Paid', def: false, fmt: r => PF.money(r.paid_withdrawals), raw: r => r.paid_withdrawals },
+            { key: 'avg_rating', label: 'Avg Rating', def: true, fmt: r => Number(r.reviews_count || 0) > 0 ? `<span class="badge badge-warning text-dark font-weight-bold"><i class="fas fa-star mr-1"></i>${Number(r.avg_rating || 0).toFixed(1)}</span>` : '<span class="text-muted">-</span>', raw: r => r.avg_rating || 0 },
+            { key: 'reviews_count', label: 'Reviews', def: true, fmt: r => r.reviews_count || 0, raw: r => r.reviews_count || 0 },
+            { key: 'avg_behavior', label: 'Behavior Avg', def: false, fmt: r => Number(r.reviews_count || 0) > 0 ? `${Number(r.avg_behavior || 0).toFixed(1)}/5` : '-', raw: r => r.avg_behavior || 0 },
+            { key: 'avg_professionalism', label: 'Professional Avg', def: false, fmt: r => Number(r.reviews_count || 0) > 0 ? `${Number(r.avg_professionalism || 0).toFixed(1)}/5` : '-', raw: r => r.avg_professionalism || 0 },
+            { key: 'avg_communication', label: 'Comm. Avg', def: false, fmt: r => Number(r.reviews_count || 0) > 0 ? `${Number(r.avg_communication || 0).toFixed(1)}/5` : '-', raw: r => r.avg_communication || 0 },
+            { key: 'avg_speed', label: 'Speed Avg', def: false, fmt: r => Number(r.reviews_count || 0) > 0 ? `${Number(r.avg_speed || 0).toFixed(1)}/5` : '-', raw: r => r.avg_speed || 0 },
             { key: 'last_login_at', label: 'Last Login', def: false, fmt: r => `<small class="text-muted">${PF.esc(r.last_login_at || 'Never')}</small>`, raw: r => r.last_login_at || '' },
             { key: 'created_at', label: 'Joined Date', def: false, fmt: r => `<small class="text-muted">${PF.esc(r.created_at)}</small>`, raw: r => r.created_at }
         ],
@@ -2497,6 +2503,12 @@ $(function () {
             { key: 'month_completed', label: 'Monthly Done / Target', def: false, fmt: r => `${r.month_completed} / ${r.monthly_target} (${r.monthly_progress_pct}%)`, raw: r => `${r.month_completed}/${r.monthly_target}` },
             { key: 'completion_rate', label: 'Completion Rate %', def: false, fmt: r => `${r.completion_rate}%`, raw: r => r.completion_rate + '%' },
             { key: 'otp_requests_handled', label: 'OTP Requests Handled', def: false, fmt: r => r.otp_requests_handled, raw: r => r.otp_requests_handled },
+            { key: 'avg_rating', label: 'Avg Rating', def: true, fmt: r => Number(r.reviews_count || 0) > 0 ? `<span class="badge badge-warning text-dark font-weight-bold"><i class="fas fa-star mr-1"></i>${Number(r.avg_rating || 0).toFixed(1)}</span>` : '<span class="text-muted">-</span>', raw: r => r.avg_rating || 0 },
+            { key: 'reviews_count', label: 'Reviews', def: true, fmt: r => r.reviews_count || 0, raw: r => r.reviews_count || 0 },
+            { key: 'avg_behavior', label: 'Behavior Avg', def: false, fmt: r => Number(r.reviews_count || 0) > 0 ? `${Number(r.avg_behavior || 0).toFixed(1)}/5` : '-', raw: r => r.avg_behavior || 0 },
+            { key: 'avg_professionalism', label: 'Professional Avg', def: false, fmt: r => Number(r.reviews_count || 0) > 0 ? `${Number(r.avg_professionalism || 0).toFixed(1)}/5` : '-', raw: r => r.avg_professionalism || 0 },
+            { key: 'avg_communication', label: 'Comm. Avg', def: false, fmt: r => Number(r.reviews_count || 0) > 0 ? `${Number(r.avg_communication || 0).toFixed(1)}/5` : '-', raw: r => r.avg_communication || 0 },
+            { key: 'avg_speed', label: 'Speed Avg', def: false, fmt: r => Number(r.reviews_count || 0) > 0 ? `${Number(r.avg_speed || 0).toFixed(1)}/5` : '-', raw: r => r.avg_speed || 0 },
             { key: 'last_heartbeat_at', label: 'Last Heartbeat', def: false, fmt: r => `<small class="text-muted">${PF.esc(r.last_heartbeat_at || '-')}</small>`, raw: r => r.last_heartbeat_at || '' }
         ],
         overall: [
@@ -2530,7 +2542,9 @@ $(function () {
             { key: 'hold_count', label: 'On Hold', def: false, fmt: r => r.hold_count, raw: r => r.hold_count },
             { key: 'drafts_count', label: 'Drafts', def: false, fmt: r => r.drafts_count, raw: r => r.drafts_count },
             { key: 'approved_agents', label: 'Approved Agents', def: false, fmt: r => r.approved_agents, raw: r => r.approved_agents },
-            { key: 'pending_access', label: 'Pending Access Req', def: false, fmt: r => r.pending_access, raw: r => r.pending_access }
+            { key: 'pending_access', label: 'Pending Access Req', def: false, fmt: r => r.pending_access, raw: r => r.pending_access },
+            { key: 'avg_rating', label: 'Avg Rating', def: true, fmt: r => Number(r.reviews_count || 0) > 0 ? `<span class="badge badge-warning text-dark font-weight-bold"><i class="fas fa-star mr-1"></i>${Number(r.avg_rating || 0).toFixed(1)}</span>` : '<span class="text-muted">-</span>', raw: r => r.avg_rating || 0 },
+            { key: 'reviews_count', label: 'Reviews', def: true, fmt: r => r.reviews_count || 0, raw: r => r.reviews_count || 0 }
         ]
     };
 
@@ -2584,25 +2598,29 @@ $(function () {
             { key: 'agent_campaigns', label: 'Campaign-wise Breakdown', icon: 'fas fa-bullhorn' },
             { key: 'agent_timeline', label: 'Date / Time-wise Activity', icon: 'fas fa-calendar-alt' },
             { key: 'agent_leads', label: 'Lead Submissions Log', icon: 'fas fa-list-alt' },
-            { key: 'agent_wallet', label: 'Wallet & Payout Summary', icon: 'fas fa-wallet' }
+            { key: 'agent_wallet', label: 'Wallet & Payout Summary', icon: 'fas fa-wallet' },
+            { key: 'reviews_log', label: 'Ratings & Survey Feedback', icon: 'fas fa-star' }
         ],
         managers: [
             { key: 'manager_campaigns', label: 'Campaign-wise Workload', icon: 'fas fa-bullhorn' },
             { key: 'manager_targets', label: 'Daily & Monthly Targets', icon: 'fas fa-bullseye' },
             { key: 'manager_otp', label: 'OTP Verification Activity', icon: 'fas fa-key' },
-            { key: 'manager_leads', label: 'Processed Leads Log', icon: 'fas fa-tasks' }
+            { key: 'manager_leads', label: 'Processed Leads Log', icon: 'fas fa-tasks' },
+            { key: 'reviews_log', label: 'Ratings & Survey Feedback', icon: 'fas fa-star' }
         ],
         overall: [
             { key: 'overall_status', label: 'Status Funnel Breakdown', icon: 'fas fa-filter' },
             { key: 'overall_hourly', label: 'Hourly Time-Slot Traffic', icon: 'fas fa-clock' },
             { key: 'overall_campaigns', label: 'Campaign Performance Summary', icon: 'fas fa-chart-line' },
-            { key: 'overall_audit', label: 'Platform Audit & Activity Logs', icon: 'fas fa-history' }
+            { key: 'overall_audit', label: 'Platform Audit & Activity Logs', icon: 'fas fa-history' },
+            { key: 'reviews_log', label: 'Ratings & Survey Feedback', icon: 'fas fa-star' }
         ],
         campaigns: [
             { key: 'campaign_agents', label: 'Agent-wise Breakdown', icon: 'fas fa-users' },
             { key: 'campaign_timeline', label: 'Date & Time-wise Trend', icon: 'fas fa-calendar-alt' },
             { key: 'campaign_access', label: 'Access & Offer Requests', icon: 'fas fa-user-check' },
-            { key: 'campaign_leads', label: 'Campaign Leads Log', icon: 'fas fa-list-alt' }
+            { key: 'campaign_leads', label: 'Campaign Leads Log', icon: 'fas fa-list-alt' },
+            { key: 'reviews_log', label: 'Ratings & Survey Feedback', icon: 'fas fa-star' }
         ]
     };
 
@@ -2702,8 +2720,14 @@ $(function () {
         if (col.key === 'agent_code' || col.key === 'app_uid' || col.key === 'request_uid') {
             return `<span class="mono font-weight-bold text-primary">${PF.esc(val || '-')}</span>`;
         }
-        if (col.key === 'details_json') {
-            return `<span class="text-muted text-truncate d-inline-block" style="max-width:280px;">${PF.esc(val || '')}</span>`;
+        if (col.key === 'details_json' || col.key === 'admin_message') {
+            return `<span class="text-muted d-inline-block" style="max-width:280px;white-space:normal;">${PF.esc(val || '-')}</span>`;
+        }
+        if (['overall_rating', 'q_behavior', 'q_professionalism', 'q_communication', 'q_speed'].includes(col.key)) {
+            const n = Number(val || 0);
+            return n > 0
+                ? `<span class="badge badge-warning text-dark font-weight-bold"><i class="fas fa-star mr-1"></i>${n}/5</span>`
+                : '<span class="text-muted">-</span>';
         }
         return PF.esc(val == null || val === '' ? '-' : val);
     }

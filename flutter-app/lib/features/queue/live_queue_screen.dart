@@ -11,6 +11,7 @@ import 'application_chat_screen.dart';
 import 'application_history_screen.dart';
 import 'document_resubmit_screen.dart';
 import 'provider_otp_dialog.dart';
+import 'review_feedback_screen.dart';
 
 class LiveQueueScreen extends StatefulWidget {
   final AgentStore store;
@@ -921,6 +922,61 @@ class _QueueCard extends StatelessWidget {
                     ),
                   );
                 },
+              ),
+            ),
+          ],
+          if (app.canShowMarkCompletedButton) ...[
+            const SizedBox(height: 10),
+            Builder(
+              builder: (ctx) => GradientButton(
+                label: 'Mark as Completed',
+                icon: Icons.check_circle_rounded,
+                onPressed: () async {
+                  try {
+                    final updated = await store.markSessionCompleted(app.id);
+                    if (!ctx.mounted) return;
+                    AppToast.show(ctx, 'Session marked completed!');
+                    Navigator.of(ctx).push(
+                      MaterialPageRoute(
+                        builder: (_) => ReviewFeedbackScreen(
+                          store: store,
+                          application: updated,
+                        ),
+                      ),
+                    );
+                  } catch (e) {
+                    if (ctx.mounted) {
+                      AppToast.show(ctx, e.toString(), isError: true);
+                    }
+                  }
+                },
+              ),
+            ),
+          ] else if (app.isSessionCompleted) ...[
+            const SizedBox(height: 10),
+            Builder(
+              builder: (ctx) => InkWell(
+                onTap: () {
+                  Navigator.of(ctx).push(
+                    MaterialPageRoute(
+                      builder: (_) => ReviewFeedbackScreen(
+                        store: store,
+                        application: app,
+                      ),
+                    ),
+                  );
+                },
+                child: Text(
+                  app.hasMyReview
+                      ? 'Review Submitted ✓ (Tap to update)'
+                      : 'Submit Session Review & Rate Agent →',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.blue,
+                    decoration: TextDecoration.underline,
+                  ),
+                ),
               ),
             ),
           ],
