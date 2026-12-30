@@ -407,6 +407,7 @@ class _TestAgentRepository extends AgentRepository {
     required Map<String, String> formData,
     bool saveAsDraft = false,
     Map<String, String> filePaths = const {},
+    Map<String, String> stagedTokens = const {},
   }) async {
     _seq++;
     final rec = ApplicationRecord(

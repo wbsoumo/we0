@@ -251,6 +251,43 @@ class AgentRepository {
     );
   }
 
+  Future<String> stageDocument({
+    required String fieldKey,
+    required String filePath,
+    String? fileName,
+    void Function(double progress)? onProgress,
+  }) async {
+    final file = File(filePath);
+    if (!await file.exists()) {
+      throw ApiException('Selected photo file is no longer accessible.', 422);
+    }
+    final bytes = await file.readAsBytes();
+    if (bytes.isEmpty) {
+      throw ApiException('Selected photo is empty (0 bytes).', 422);
+    }
+    final resolvedName = (fileName != null && fileName.trim().isNotEmpty)
+        ? fileName.trim()
+        : file.uri.pathSegments.last;
+    final mime = _inferMimeType(resolvedName);
+    final res = await apiClient.uploadFileWithProgress(
+      'documents/stage',
+      bytes,
+      resolvedName,
+      fieldName: 'file',
+      mimeType: mime,
+      fields: {'field_key': fieldKey},
+      onProgress: onProgress,
+    );
+    final staged = res['staged'];
+    final token = (staged is Map ? staged['staged_token'] : res['staged_token'])
+        ?.toString()
+        .trim();
+    if (token == null || token.isEmpty) {
+      throw ApiException('Server did not return staged upload token.', 500);
+    }
+    return token;
+  }
+
   Future<ApplicationRecord> submitApplication({
     required Campaign campaign,
     required String customerName,
@@ -259,6 +296,7 @@ class AgentRepository {
     required Map<String, String> formData,
     bool saveAsDraft = false,
     Map<String, String> filePaths = const {},
+    Map<String, String> stagedTokens = const {},
   }) async {
     if (filePaths.isNotEmpty) {
       final fields = <String, String>{
@@ -269,6 +307,8 @@ class AgentRepository {
         if (customerEmail != null && customerEmail.isNotEmpty)
           'customer_email': customerEmail,
         'form_data': jsonEncode(formData),
+        if (stagedTokens.isNotEmpty)
+          'staged_documents': jsonEncode(stagedTokens),
       };
       final multipartFiles = <http.MultipartFile>[];
       for (final entry in filePaths.entries) {
@@ -293,6 +333,7 @@ class AgentRepository {
       'customer_email': customerEmail,
       'save_as_draft': saveAsDraft ? 1 : 0,
       'form_data': formData,
+      if (stagedTokens.isNotEmpty) 'staged_documents': stagedTokens,
     });
     return ApplicationRecord.fromJson(
       (res['application'] as Map).cast<String, dynamic>(),
@@ -313,6 +354,7 @@ class AgentRepository {
     String? customerEmail,
     required Map<String, String> formData,
     Map<String, String> filePaths = const {},
+    Map<String, String> stagedTokens = const {},
   }) async {
     if (filePaths.isNotEmpty) {
       final fields = <String, String>{
@@ -321,6 +363,8 @@ class AgentRepository {
         if (customerEmail != null && customerEmail.isNotEmpty)
           'customer_email': customerEmail,
         'form_data': jsonEncode(formData),
+        if (stagedTokens.isNotEmpty)
+          'staged_documents': jsonEncode(stagedTokens),
       };
       final multipartFiles = <http.MultipartFile>[];
       for (final entry in filePaths.entries) {
@@ -343,6 +387,7 @@ class AgentRepository {
       'customer_mobile': customerMobile,
       'customer_email': customerEmail,
       'form_data': formData,
+      if (stagedTokens.isNotEmpty) 'staged_documents': stagedTokens,
     });
     return ApplicationRecord.fromJson(
       (res['application'] as Map).cast<String, dynamic>(),

@@ -714,6 +714,20 @@ class AgentStore extends ChangeNotifier {
     }
   }
 
+  Future<String> stageDocument({
+    required String fieldKey,
+    required String filePath,
+    String? fileName,
+    void Function(double progress)? onProgress,
+  }) {
+    return repository.stageDocument(
+      fieldKey: fieldKey,
+      filePath: filePath,
+      fileName: fileName,
+      onProgress: onProgress,
+    );
+  }
+
   Future<ApplicationRecord> submitApplication({
     required Campaign campaign,
     required String customerName,
@@ -722,6 +736,7 @@ class AgentStore extends ChangeNotifier {
     required Map<String, String> formData,
     bool saveAsDraft = false,
     Map<String, String> filePaths = const {},
+    Map<String, String> stagedTokens = const {},
   }) async {
     final rec = await repository.submitApplication(
       campaign: campaign,
@@ -731,6 +746,7 @@ class AgentStore extends ChangeNotifier {
       formData: formData,
       saveAsDraft: saveAsDraft,
       filePaths: filePaths,
+      stagedTokens: stagedTokens,
     );
     _lastSyncToken = '';
     unawaited(refreshAll(silent: true));
@@ -751,6 +767,7 @@ class AgentStore extends ChangeNotifier {
     String? customerEmail,
     required Map<String, String> formData,
     Map<String, String> filePaths = const {},
+    Map<String, String> stagedTokens = const {},
   }) async {
     final rec = await repository.updateDraftApplication(
       appId: appId,
@@ -759,6 +776,7 @@ class AgentStore extends ChangeNotifier {
       customerEmail: customerEmail,
       formData: formData,
       filePaths: filePaths,
+      stagedTokens: stagedTokens,
     );
     _lastSyncToken = '';
     unawaited(refreshAll(silent: true));

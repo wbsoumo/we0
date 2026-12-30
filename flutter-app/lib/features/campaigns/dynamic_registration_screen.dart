@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -40,6 +41,12 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
   final Map<String, TextEditingController> _controllers = {};
   final Map<String, String?> _dropdownValues = {};
   final Map<String, XFile> _pickedFiles = {};
+  final Map<String, String> _stagedTokens = {};
+  final Map<String, double> _uploadProgress = {};
+  final Map<String, bool> _uploadingFields = {};
+  final Map<String, String> _uploadErrors = {};
+  final Map<String, int> _uploadEpochs = {};
+  final Map<String, Future<void>> _inflightUploads = {};
   final Set<String> _existingDocKeys = {};
   final ImagePicker _picker = ImagePicker();
 
@@ -103,13 +110,75 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
           }
           return;
         }
-        setState(() => _pickedFiles[fieldKey] = picked);
+        setState(() {
+          _pickedFiles[fieldKey] = picked;
+          _stagedTokens.remove(fieldKey);
+          _uploadErrors.remove(fieldKey);
+        });
+        _startBackgroundUpload(fieldKey, picked);
       }
     } catch (e) {
       if (mounted) {
         AppToast.show(context, 'Upload cancelled: $e', isError: true);
       }
     }
+  }
+
+  void _startBackgroundUpload(String fieldKey, XFile picked) {
+    final epoch = (_uploadEpochs[fieldKey] ?? 0) + 1;
+    _uploadEpochs[fieldKey] = epoch;
+    setState(() {
+      _uploadingFields[fieldKey] = true;
+      _uploadProgress[fieldKey] = 0.08;
+      _uploadErrors.remove(fieldKey);
+      _stagedTokens.remove(fieldKey);
+    });
+
+    final future = () async {
+      try {
+        final token = await widget.store.stageDocument(
+          fieldKey: fieldKey,
+          filePath: picked.path,
+          fileName: picked.name,
+          onProgress: (p) {
+            if (!mounted || (_uploadEpochs[fieldKey] ?? 0) != epoch) return;
+            setState(() => _uploadProgress[fieldKey] = p);
+          },
+        );
+        if (!mounted || (_uploadEpochs[fieldKey] ?? 0) != epoch) return;
+        setState(() {
+          _stagedTokens[fieldKey] = token;
+          _uploadingFields[fieldKey] = false;
+          _uploadProgress[fieldKey] = 1.0;
+          _uploadErrors.remove(fieldKey);
+        });
+        AppHaptics.tap();
+      } catch (e) {
+        if (!mounted || (_uploadEpochs[fieldKey] ?? 0) != epoch) return;
+        setState(() {
+          _uploadingFields[fieldKey] = false;
+          _uploadProgress.remove(fieldKey);
+          _uploadErrors[fieldKey] = e.toString().replaceFirst('Exception: ', '');
+        });
+      } finally {
+        if ((_uploadEpochs[fieldKey] ?? 0) == epoch) {
+          _inflightUploads.remove(fieldKey);
+        }
+      }
+    }();
+    _inflightUploads[fieldKey] = future;
+  }
+
+  void _clearPickedFile(String fieldKey) {
+    _uploadEpochs[fieldKey] = (_uploadEpochs[fieldKey] ?? 0) + 1;
+    _inflightUploads.remove(fieldKey);
+    setState(() {
+      _pickedFiles.remove(fieldKey);
+      _stagedTokens.remove(fieldKey);
+      _uploadingFields.remove(fieldKey);
+      _uploadProgress.remove(fieldKey);
+      _uploadErrors.remove(fieldKey);
+    });
   }
 
   Future<void> _pickDate(CampaignField field) async {
@@ -168,9 +237,33 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
         }
       }
 
+      // Wait for any in-progress background photo uploads cleanly first
+      if (_inflightUploads.isNotEmpty) {
+        await Future.wait(_inflightUploads.values.toList());
+      }
+      // Retry any picked file that failed background upload so Submit never hangs
+      for (final entry in _pickedFiles.entries) {
+        final key = entry.key;
+        if (!_stagedTokens.containsKey(key)) {
+          _startBackgroundUpload(key, entry.value);
+          final pending = _inflightUploads[key];
+          if (pending != null) {
+            await pending;
+          }
+          if (!_stagedTokens.containsKey(key)) {
+            throw Exception(
+              _uploadErrors[key] ?? 'Photo "$key" failed to upload. Tap Retry.',
+            );
+          }
+        }
+      }
+
       final filePaths = <String, String>{
-        for (final entry in _pickedFiles.entries) entry.key: entry.value.path,
+        for (final entry in _pickedFiles.entries)
+          if (!_stagedTokens.containsKey(entry.key))
+            entry.key: entry.value.path,
       };
+      final stagedTokens = <String, String>{..._stagedTokens};
 
       final ApplicationRecord record;
       if (widget.editingDraft != null) {
@@ -183,6 +276,7 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
               : _emailCtrl.text.trim(),
           formData: formData,
           filePaths: filePaths,
+          stagedTokens: stagedTokens,
         );
         record = saveAsDraft
             ? updated
@@ -198,6 +292,7 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
           formData: formData,
           saveAsDraft: saveAsDraft,
           filePaths: filePaths,
+          stagedTokens: stagedTokens,
         );
       }
 
@@ -511,63 +606,206 @@ class _DynamicRegistrationScreenState extends State<DynamicRegistrationScreen> {
               ),
               if (picked != null) ...[
                 const SizedBox(height: 8),
-                InkWell(
-                  onTap: () => _previewPickedFile(picked),
-                  borderRadius: BorderRadius.circular(12),
-                  child: Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: AppColors.emerald.withValues(alpha: 0.08),
+                Builder(
+                  builder: (context) {
+                    final isUploading = _uploadingFields[f.fieldKey] == true;
+                    final stagedToken = _stagedTokens[f.fieldKey];
+                    final isUploaded =
+                        stagedToken != null && stagedToken.isNotEmpty;
+                    final uploadErr = _uploadErrors[f.fieldKey];
+                    final progress = (_uploadProgress[f.fieldKey] ?? 0.08)
+                        .clamp(0.0, 1.0);
+                    final pct = (progress * 100).round();
+
+                    final Color cardBg = uploadErr != null
+                        ? AppColors.rose.withValues(alpha: 0.07)
+                        : (isUploaded
+                              ? AppColors.emerald.withValues(alpha: 0.08)
+                              : AppColors.blue.withValues(alpha: 0.06));
+                    final Color cardBorder = uploadErr != null
+                        ? AppColors.rose.withValues(alpha: 0.35)
+                        : (isUploaded
+                              ? AppColors.emerald.withValues(alpha: 0.38)
+                              : AppColors.blue.withValues(alpha: 0.25));
+
+                    return InkWell(
+                      onTap: () => _previewPickedFile(picked),
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: AppColors.emerald.withValues(alpha: 0.3),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Image.file(
-                            File(picked.path),
-                            width: 44,
-                            height: 44,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) =>
-                                const Icon(Icons.insert_drive_file_rounded),
-                          ),
+                      child: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: cardBg,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: cardBorder),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                picked.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Image.file(
+                                    File(picked.path),
+                                    width: 44,
+                                    height: 44,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, _, _) => const Icon(
+                                      Icons.insert_drive_file_rounded,
+                                    ),
+                                  ),
                                 ),
-                              ),
-                              Text(
-                                _formatFileSize(picked.path),
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: AppColors.emerald,
-                                  fontWeight: FontWeight.w600,
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        picked.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      if (isUploading)
+                                        Text(
+                                          'Uploading $pct%...',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: AppColors.blue,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        )
+                                      else if (uploadErr != null)
+                                        Text(
+                                          uploadErr,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: AppColors.rose,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        )
+                                      else if (isUploaded)
+                                        Text(
+                                          'Uploaded • ${_formatFileSize(picked.path)}',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: AppColors.emerald,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        )
+                                      else
+                                        Text(
+                                          _formatFileSize(picked.path),
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: AppColors.textMuted,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                if (isUploading)
+                                  const Padding(
+                                    padding: EdgeInsets.only(right: 6),
+                                    child: SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: AppColors.blue,
+                                      ),
+                                    ),
+                                  )
+                                else if (isUploaded)
+                                  const Padding(
+                                    padding: EdgeInsets.only(right: 4),
+                                    child: Icon(
+                                      Icons.check_circle_rounded,
+                                      color: AppColors.emerald,
+                                      size: 22,
+                                    ),
+                                  )
+                                else if (uploadErr != null)
+                                  IconButton(
+                                    tooltip: 'Retry Upload',
+                                    icon: const Icon(
+                                      Icons.refresh_rounded,
+                                      color: AppColors.rose,
+                                      size: 20,
+                                    ),
+                                    onPressed: () =>
+                                        _startBackgroundUpload(f.fieldKey, picked),
+                                  ),
+                                IconButton(
+                                  icon: const Icon(Icons.close_rounded, size: 18),
+                                  onPressed: () => _clearPickedFile(f.fieldKey),
+                                ),
+                              ],
+                            ),
+                            if (isUploading) ...[
+                              const SizedBox(height: 6),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(999),
+                                child: LinearProgressIndicator(
+                                  value: progress,
+                                  minHeight: 4,
+                                  backgroundColor: AppColors.blue.withValues(
+                                    alpha: 0.14,
+                                  ),
+                                  valueColor:
+                                      const AlwaysStoppedAnimation<Color>(
+                                        AppColors.blue,
+                                      ),
                                 ),
                               ),
                             ],
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ] else if (_existingDocKeys.contains(f.fieldKey)) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.emerald.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: AppColors.emerald.withValues(alpha: 0.32),
+                    ),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(
+                        Icons.check_circle_rounded,
+                        color: AppColors.emerald,
+                        size: 19,
+                      ),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Previously uploaded in draft • Pick above to replace',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: AppColors.emerald,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                        IconButton(
-                          icon: const Icon(Icons.close_rounded, size: 18),
-                          onPressed: () =>
-                              setState(() => _pickedFiles.remove(f.fieldKey)),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ],

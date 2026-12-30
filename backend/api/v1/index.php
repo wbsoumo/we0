@@ -807,8 +807,27 @@ try {
     }
 
     // ------------------------------------------------------------------
-    // Secure Private Document Download
+    // Secure Private Document Download & Background Pre-Upload Staging
     // ------------------------------------------------------------------
+    if ($resource === 'documents' && $method === 'POST' && ($segments[1] ?? '') === 'stage') {
+        $agent = Security::requireAuth(['field_agent', 'super_admin']);
+        Security::requireRolePermission($agent, 'applications.submit');
+        Security::closeSessionIfOpen();
+        $file = $_FILES['file'] ?? $_FILES['document'] ?? $_FILES['attachment'] ?? (reset($_FILES) ?: null);
+        if (!is_array($file)) {
+            Response::error('No file received for upload.', 422);
+        }
+        $fieldKey = Validator::cleanString((string) ($_POST['field_key'] ?? ''), 80);
+        try {
+            $staged = FileStorage::stageUploadedDocument((int) $agent['id'], $fieldKey, $file);
+            Response::success(['staged' => $staged], 'Document uploaded.');
+        } catch (InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        } catch (Throwable $e) {
+            Response::error('Upload failed: ' . $e->getMessage(), 500);
+        }
+    }
+
     if ($resource === 'documents' && $method === 'GET' && $idSeg !== null) {
         $user = Security::requireAuth();
         $pdo = Database::pdo();

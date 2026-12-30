@@ -104,6 +104,100 @@ class FileStorage
         ];
     }
 
+    public static function stageUploadedDocument(int $userId, string $fieldKey, array $file): array
+    {
+        $stored = self::storeUploadedDocument($file);
+        $stageDir = STORAGE_DOCS_DIR . '/.staged';
+        if (!is_dir($stageDir)) {
+            @mkdir($stageDir, 0750, true);
+        }
+
+        // Opportunistic cleanup of abandoned staged files older than 24 hours
+        if (mt_rand(1, 20) === 1 && is_dir($stageDir)) {
+            $cutoff = time() - 86400;
+            foreach (glob($stageDir . '/*.json') ?: [] as $metaPath) {
+                $mtime = @filemtime($metaPath);
+                if ($mtime !== false && $mtime < $cutoff) {
+                    $old = @json_decode((string) @file_get_contents($metaPath), true);
+                    if (is_array($old) && !empty($old['stored_path'])) {
+                        $oldAbs = STORAGE_DOCS_DIR . '/' . ltrim((string) $old['stored_path'], '/');
+                        if (is_file($oldAbs)) {
+                            @unlink($oldAbs);
+                        }
+                    }
+                    @unlink($metaPath);
+                }
+            }
+        }
+
+        $token = bin2hex(random_bytes(24));
+        $cleanKey = Validator::cleanString($fieldKey, 80);
+        $meta = [
+            'user_id'       => $userId,
+            'field_key'     => $cleanKey,
+            'original_name' => $stored['original_name'],
+            'stored_path'   => $stored['stored_path'],
+            'mime_type'     => $stored['mime_type'],
+            'file_size'     => $stored['file_size'],
+            'created_at'    => time(),
+        ];
+        @file_put_contents($stageDir . '/' . $token . '.json', json_encode($meta, JSON_UNESCAPED_UNICODE), LOCK_EX);
+
+        return $stored + [
+            'staged_token' => $token,
+            'field_key'    => $cleanKey,
+        ];
+    }
+
+    public static function resolveStagedDocument(int $userId, string $fieldKey, string $token): ?array
+    {
+        $cleanTok = strtolower(trim($token));
+        if (!preg_match('/^[a-f0-9]{48}$/', $cleanTok)) {
+            return null;
+        }
+        $metaPath = STORAGE_DOCS_DIR . '/.staged/' . $cleanTok . '.json';
+        if (!is_file($metaPath)) {
+            return null;
+        }
+        $meta = json_decode((string) @file_get_contents($metaPath), true);
+        if (!is_array($meta)) {
+            return null;
+        }
+        if ((int) ($meta['user_id'] ?? 0) !== $userId) {
+            return null;
+        }
+        if ((time() - (int) ($meta['created_at'] ?? 0)) > 86400) {
+            return null;
+        }
+        $metaField = (string) ($meta['field_key'] ?? '');
+        if ($metaField !== '' && $metaField !== $fieldKey) {
+            return null;
+        }
+        $rel = ltrim((string) ($meta['stored_path'] ?? ''), '/');
+        if ($rel === '' || str_contains($rel, '..') || !is_file(STORAGE_DOCS_DIR . '/' . $rel)) {
+            return null;
+        }
+        return [
+            'original_name' => (string) ($meta['original_name'] ?? 'document'),
+            'stored_path'   => $rel,
+            'mime_type'     => (string) ($meta['mime_type'] ?? 'application/octet-stream'),
+            'file_size'     => (int) ($meta['file_size'] ?? 0),
+        ];
+    }
+
+    public static function releaseStagedTokens(array $tokens): void
+    {
+        foreach ($tokens as $tok) {
+            $cleanTok = strtolower(trim((string) $tok));
+            if (preg_match('/^[a-f0-9]{48}$/', $cleanTok)) {
+                $metaPath = STORAGE_DOCS_DIR . '/.staged/' . $cleanTok . '.json';
+                if (is_file($metaPath)) {
+                    @unlink($metaPath);
+                }
+            }
+        }
+    }
+
     public static function storeBase64Document(string $base64Data, string $originalName = 'upload.jpg'): array
     {
         if (str_contains($base64Data, ',')) {

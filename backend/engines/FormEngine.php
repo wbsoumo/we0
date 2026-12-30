@@ -30,11 +30,14 @@ class FormEngine
         array $uploadedFiles = [],
         array $base64Docs = [],
         bool $isDraft = false,
-        array $existingDocKeys = []
+        array $existingDocKeys = [],
+        array $stagedDocs = [],
+        ?int $actorUserId = null
     ): array {
         $fields = $campaign['fields'] ?? self::getCampaignFields((int) $campaign['id']);
         $cleanData = [];
         $documentsToStore = [];
+        $usedStagedTokens = [];
 
         foreach ($fields as $field) {
             $key = $field['field_key'];
@@ -56,10 +59,15 @@ class FormEngine
                     $multipartFile = $uploadedFiles['doc_' . $key];
                 }
                 $hasMultipart = $multipartFile !== null;
+                $stagedToken = isset($stagedDocs[$key]) ? trim((string) $stagedDocs[$key]) : '';
+                $resolvedStaged = ($stagedToken !== '' && $actorUserId !== null)
+                    ? FileStorage::resolveStagedDocument($actorUserId, $key, $stagedToken)
+                    : null;
+                $hasStaged = $resolvedStaged !== null;
                 $hasBase64 = !empty($base64Docs[$key]['data']);
                 $hasExisting = in_array($key, $existingDocKeys, true);
 
-                if ($required && !$hasMultipart && !$hasBase64 && !$hasExisting) {
+                if ($required && !$hasMultipart && !$hasStaged && !$hasBase64 && !$hasExisting) {
                     Response::error("Document '{$label}' is required.", 422);
                 }
 
@@ -68,6 +76,11 @@ class FormEngine
                     $stored['field_key'] = $key;
                     $documentsToStore[] = $stored;
                     $cleanData[$key] = $stored['original_name'];
+                } elseif ($hasStaged) {
+                    $resolvedStaged['field_key'] = $key;
+                    $documentsToStore[] = $resolvedStaged;
+                    $cleanData[$key] = $resolvedStaged['original_name'];
+                    $usedStagedTokens[] = $stagedToken;
                 } elseif ($hasBase64) {
                     $stored = FileStorage::storeBase64Document(
                         (string) $base64Docs[$key]['data'],
@@ -167,8 +180,9 @@ class FormEngine
         }
 
         return [
-            'form_data' => $cleanData,
-            'documents' => $documentsToStore,
+            'form_data'     => $cleanData,
+            'documents'     => $documentsToStore,
+            'staged_tokens' => $usedStagedTokens,
         ];
     }
 }

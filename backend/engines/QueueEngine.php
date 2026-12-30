@@ -176,13 +176,20 @@ class QueueEngine
         if (is_string($base64Docs)) {
             $base64Docs = json_decode($base64Docs, true) ?: [];
         }
+        $stagedDocs = $input['staged_documents'] ?? [];
+        if (is_string($stagedDocs)) {
+            $stagedDocs = json_decode($stagedDocs, true) ?: [];
+        }
 
         $validated = FormEngine::validateSubmission(
             $campaign,
             is_array($formValues) ? $formValues : [],
             $files,
             is_array($base64Docs) ? $base64Docs : [],
-            $saveAsDraft
+            $saveAsDraft,
+            [],
+            is_array($stagedDocs) ? $stagedDocs : [],
+            (int) $agent['id']
         );
         $priority = max(1, min(10, (int) ($input['priority'] ?? $campaign['priority_weight'] ?? 1)));
 
@@ -303,6 +310,7 @@ class QueueEngine
         if (!$saveAsDraft) {
             self::autoAssignQueuedApplications($campaignId);
         }
+        FileStorage::releaseStagedTokens($validated['staged_tokens'] ?? []);
 
         return ProcessingEngine::getApplicationDetail($created, $agent);
     }
@@ -464,7 +472,21 @@ class QueueEngine
         $dStmt->execute([$appId]);
         $existingDocKeys = $dStmt->fetchAll(PDO::FETCH_COLUMN);
 
-        $validated = FormEngine::validateSubmission($campaign, $mergedForm, $files, [], true, $existingDocKeys);
+        $stagedDocs = $input['staged_documents'] ?? [];
+        if (is_string($stagedDocs)) {
+            $stagedDocs = json_decode($stagedDocs, true) ?: [];
+        }
+
+        $validated = FormEngine::validateSubmission(
+            $campaign,
+            $mergedForm,
+            $files,
+            [],
+            true,
+            $existingDocKeys,
+            is_array($stagedDocs) ? $stagedDocs : [],
+            (int) $agent['id']
+        );
 
         Database::transaction(function (PDO $pdo) use ($appId, $agent, $customerName, $customerMobile, $customerEmail, $validated): void {
             $pdo->prepare(
@@ -500,6 +522,7 @@ class QueueEngine
             }
             Security::auditLog((int) $agent['id'], 'application.draft_updated', 'application', $appId);
         });
+        FileStorage::releaseStagedTokens($validated['staged_tokens'] ?? []);
 
         return ProcessingEngine::getApplicationDetail($appId, $agent);
     }

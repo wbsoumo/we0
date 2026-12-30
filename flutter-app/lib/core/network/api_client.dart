@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 
 class ApiException implements Exception {
   final String message;
@@ -129,9 +130,12 @@ class ApiClient {
     Map<String, String> fields,
     List<http.MultipartFile> files,
   ) async {
-    // Dedicated fresh HTTP client + Connection: close prevents stale keep-alive sockets
-    // on mobile networks / LiteSpeed from stalling large multipart lead uploads.
-    final uploadClient = http.Client();
+    // Dedicated fresh HTTP client + explicit socket/idle timeouts prevents stale keep-alive
+    // or mobile carrier sockets from stalling indefinitely during multipart uploads.
+    final ioHttp = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 20)
+      ..idleTimeout = const Duration(seconds: 8);
+    final uploadClient = IOClient(ioHttp);
     try {
       final req = http.MultipartRequest('POST', _uri(path));
       req.headers['Accept'] = 'application/json';
@@ -146,11 +150,11 @@ class ApiClient {
       final resp = await () async {
         final streamed = await uploadClient.send(req);
         return http.Response.fromStream(streamed);
-      }().timeout(const Duration(seconds: 120));
+      }().timeout(const Duration(seconds: 60));
       return _parse(resp);
     } on TimeoutException {
       throw ApiException(
-        'Upload timed out after 120s. Please try smaller photos or a stronger signal.',
+        'Upload timed out after 60s. Please retry.',
         408,
       );
     } on SocketException {
@@ -168,13 +172,29 @@ class ApiClient {
     String fileName, {
     String fieldName = 'attachment',
     String mimeType = 'application/octet-stream',
+    Map<String, String>? fields,
     void Function(double progress)? onProgress,
   }) async {
     final ioClient = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 25);
+      ..connectionTimeout = const Duration(seconds: 20)
+      ..idleTimeout = const Duration(seconds: 8);
     try {
       final boundary =
           '----PulseFlowBoundary${DateTime.now().microsecondsSinceEpoch}';
+      final fieldBuf = BytesBuilder(copy: false);
+      if (fields != null && fields.isNotEmpty) {
+        for (final entry in fields.entries) {
+          final safeKey = entry.key.replaceAll(RegExp(r'["\r\n\\]'), '_');
+          fieldBuf.add(
+            utf8.encode(
+              '--$boundary\r\n'
+              'Content-Disposition: form-data; name="$safeKey"\r\n\r\n'
+              '${entry.value}\r\n',
+            ),
+          );
+        }
+      }
+      final fieldsBytes = fieldBuf.takeBytes();
       final safeName = fileName.replaceAll(RegExp(r'["\r\n\\]'), '_');
       final headerBytes = utf8.encode(
         '--$boundary\r\n'
@@ -182,9 +202,12 @@ class ApiClient {
         'Content-Type: $mimeType\r\n\r\n',
       );
       final footerBytes = utf8.encode('\r\n--$boundary--\r\n');
-      final totalLen = headerBytes.length + bytes.length + footerBytes.length;
+      final totalLen =
+          fieldsBytes.length + headerBytes.length + bytes.length + footerBytes.length;
 
-      final req = await ioClient.postUrl(_uri(path));
+      final req = await ioClient
+          .postUrl(_uri(path))
+          .timeout(const Duration(seconds: 20));
       req.headers.set(HttpHeaders.acceptHeader, 'application/json');
       req.headers.set(HttpHeaders.connectionHeader, 'close');
       req.headers.set(
@@ -197,26 +220,31 @@ class ApiClient {
       }
       req.contentLength = totalLen;
 
+      if (fieldsBytes.isNotEmpty) {
+        req.add(fieldsBytes);
+      }
       req.add(headerBytes);
-      var sent = headerBytes.length;
+      var sent = fieldsBytes.length + headerBytes.length;
       const chunkSize = 32 * 1024;
       for (var offset = 0; offset < bytes.length; offset += chunkSize) {
         final end = (offset + chunkSize) > bytes.length
             ? bytes.length
             : (offset + chunkSize);
         req.add(bytes.sublist(offset, end));
-        await req.flush();
+        await req.flush().timeout(const Duration(seconds: 25));
         sent += (end - offset);
-        onProgress?.call((sent / totalLen).clamp(0.05, 0.95));
+        onProgress?.call((sent / totalLen).clamp(0.05, 0.92));
       }
       req.add(footerBytes);
 
-      final httpResp = await req.close().timeout(const Duration(seconds: 90));
-      final respBody = await utf8.decodeStream(httpResp);
+      final httpResp = await req.close().timeout(const Duration(seconds: 45));
+      final respBody = await utf8
+          .decodeStream(httpResp)
+          .timeout(const Duration(seconds: 25));
       onProgress?.call(1.0);
       return _parse(http.Response(respBody, httpResp.statusCode));
     } on TimeoutException {
-      throw ApiException('Upload timed out. Please retry.', 408);
+      throw ApiException('Upload timed out. Please tap retry.', 408);
     } on SocketException {
       throw ApiException('No internet connection during upload.', 503);
     } on HttpException catch (e) {
