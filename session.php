@@ -125,10 +125,11 @@ if ($basePath === '.' || $basePath === '/') {
                         <button type="button" class="btn btn-xs btn-outline-primary sess-otp-preset" data-label="Customer Verification OTP">Customer OTP</button>
                         <button type="button" class="btn btn-xs btn-outline-info sess-otp-preset" data-label="Aadhaar eKYC OTP">Aadhaar OTP</button>
                         <button type="button" class="btn btn-xs btn-outline-secondary sess-otp-preset" data-label="Bank Login / Mandate OTP">Bank OTP</button>
+                        <button type="button" class="btn btn-xs btn-outline-dark sess-otp-preset" data-label="eSign / Consent OTP">eSign OTP</button>
                     </div>
                     <div class="form-group mb-2">
-                        <label class="small font-weight-bold text-secondary mb-1" for="sessOtpPurposeInput">OTP Request Purpose</label>
-                        <input type="text" class="form-control form-control-sm" id="sessOtpPurposeInput" value="Customer Verification OTP" placeholder="OTP request label...">
+                        <label class="small font-weight-bold text-secondary mb-1" for="sessOtpPurposeInput">OTP Header (shown to Agent)</label>
+                        <input type="text" class="form-control form-control-sm" id="sessOtpPurposeInput" value="Customer Verification OTP" placeholder="e.g. Bank OTP, Aadhaar OTP...">
                     </div>
                     <button type="button" class="btn btn-sm btn-gradient-primary btn-block mb-3" id="sessRequestOtpBtn"><i class="fas fa-key"></i><span>Request OTP</span></button>
                     <div id="sessOtpRequestsList" class="vstack gap-2 small"></div>
@@ -272,6 +273,61 @@ if ($basePath === '.' || $basePath === '/') {
                     </button>
                 </div>
             </form>
+        </div>
+    </div>
+</div>
+
+<!-- Multiple OTP Action Choice Modal (New OTP vs Incorrect OTP Retry) -->
+<div class="modal fade" id="sessOtpChoiceModal" tabindex="-1" role="dialog">
+    <div class="modal-dialog modal-dialog-centered" role="document">
+        <div class="modal-content">
+            <div class="modal-header py-2" style="background:linear-gradient(135deg,#4f46e5,#2563eb);color:#ffffff;">
+                <h5 class="modal-title font-weight-bold mb-0"><i class="fas fa-key mr-2"></i>Next OTP Action</h5>
+                <button type="button" class="close text-white" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <div class="modal-body">
+                <div class="pf-inset-card p-2 small mb-3">
+                    <div class="text-muted">Previous OTP Collected:</div>
+                    <div class="font-weight-bold text-dark" id="sessOtpChoicePrevMeta">-</div>
+                </div>
+
+                <div class="vstack gap-2 mb-3">
+                    <label class="pf-inset-card p-2 d-flex align-items-start gap-2 mb-0" style="cursor:pointer;">
+                        <input type="radio" name="sessOtpActionMode" value="new" id="sessOtpModeNew" checked class="mt-1">
+                        <div class="flex-fill min-width-0">
+                            <div class="small font-weight-bold text-primary">Request New OTP (2nd / Next Step OTP)</div>
+                            <div class="text-muted mb-2" style="font-size:0.74rem;">Sends a brand-new OTP request message to the Agent with the chosen OTP header.</div>
+                            <div id="sessOtpNewFieldsWrap">
+                                <div class="d-flex flex-wrap gap-1 mb-2">
+                                    <button type="button" class="btn btn-xs btn-outline-info sess-otp-modal-preset" data-label="Bank Login / Mandate OTP">Bank OTP</button>
+                                    <button type="button" class="btn btn-xs btn-outline-primary sess-otp-modal-preset" data-label="Aadhaar eKYC OTP">Aadhaar OTP</button>
+                                    <button type="button" class="btn btn-xs btn-outline-dark sess-otp-modal-preset" data-label="eSign / Consent OTP">eSign OTP</button>
+                                    <button type="button" class="btn btn-xs btn-outline-secondary sess-otp-modal-preset" data-label="Card / Payment OTP">Card OTP</button>
+                                </div>
+                                <input type="text" class="form-control form-control-sm" id="sessOtpNewHeaderInput" placeholder="Enter OTP Header (e.g. Bank OTP)...">
+                            </div>
+                        </div>
+                    </label>
+
+                    <label class="pf-inset-card p-2 d-flex align-items-start gap-2 mb-0" style="cursor:pointer;">
+                        <input type="radio" name="sessOtpActionMode" value="wrong" id="sessOtpModeWrong" class="mt-1">
+                        <div class="flex-fill min-width-0">
+                            <div class="small font-weight-bold text-danger">Incorrect OTP — Re-enter Same OTP</div>
+                            <div class="text-muted mb-2" style="font-size:0.74rem;">Flags the collected OTP as wrong and asks the Agent to re-enter the exact same OTP header.</div>
+                            <div id="sessOtpWrongFieldsWrap" class="d-none">
+                                <select class="custom-select custom-select-sm mb-2" id="sessOtpWrongTargetSelect"></select>
+                                <input type="text" class="form-control form-control-sm" id="sessOtpWrongReasonInput" value="Incorrect OTP" placeholder="Reason (optional)...">
+                            </div>
+                        </div>
+                    </label>
+                </div>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-sm btn-gradient-primary font-weight-bold" id="sessOtpChoiceSubmitBtn">
+                    <i class="fas fa-paper-plane mr-1"></i><span>Send New OTP Request</span>
+                </button>
+            </div>
         </div>
     </div>
 </div>

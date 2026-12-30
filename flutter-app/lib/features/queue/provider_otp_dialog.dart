@@ -204,8 +204,10 @@ class _CustomerOtpRequestDialogState extends State<CustomerOtpRequestDialog> {
           Expanded(
             child: Text(
               widget.isWrongRetry
-                  ? 'Wrong OTP — Re-enter OTP'
-                  : 'OTP Requested',
+                  ? 'Incorrect OTP — Re-enter OTP'
+                  : (widget.request.sequenceNo > 1
+                        ? 'New OTP #${widget.request.sequenceNo} Required'
+                        : 'OTP Requested'),
               style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
             ),
           ),
@@ -216,29 +218,48 @@ class _CustomerOtpRequestDialogState extends State<CustomerOtpRequestDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (widget.isWrongRetry)
-              Container(
-                width: double.infinity,
-                margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: AppColors.rose.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: AppColors.rose.withValues(alpha: 0.35),
-                  ),
-                ),
-                child: Text(
-                  'Manager reported the previous OTP was incorrect'
-                  '${widget.wrongReason != null && widget.wrongReason!.isNotEmpty ? ': ${widget.wrongReason}' : '.'} '
-                  'Ask the customer for a fresh OTP and submit below.',
-                  style: const TextStyle(
-                    color: AppColors.rose,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: (widget.isWrongRetry ? AppColors.rose : AppColors.blue)
+                    .withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: (widget.isWrongRetry ? AppColors.rose : AppColors.blue)
+                      .withValues(alpha: 0.35),
                 ),
               ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.request.purposeLabel,
+                    style: TextStyle(
+                      color: widget.isWrongRetry
+                          ? AppColors.rose
+                          : AppColors.blue,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    widget.isWrongRetry
+                        ? 'Previous OTP was incorrect${widget.wrongReason != null && widget.wrongReason!.isNotEmpty ? ': ${widget.wrongReason}' : '.'} Re-enter the same OTP type below.'
+                        : 'Request #${widget.request.sequenceNo} (${widget.request.requestUid})',
+                    style: TextStyle(
+                      color: widget.isWrongRetry
+                          ? AppColors.rose
+                          : AppColors.textSecondary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(12),
@@ -273,15 +294,6 @@ class _CustomerOtpRequestDialogState extends State<CustomerOtpRequestDialog> {
                       fontSize: 12,
                     ),
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    'Request: #${widget.request.sequenceNo} (${widget.request.requestUid}) • ${widget.request.purposeLabel}',
-                    style: const TextStyle(
-                      color: AppColors.blue,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
                 ],
               ),
             ),
@@ -290,9 +302,11 @@ class _CustomerOtpRequestDialogState extends State<CustomerOtpRequestDialog> {
               controller: _otpCtrl,
               keyboardType: TextInputType.number,
               autofocus: true,
-              decoration: const InputDecoration(
-                labelText: 'Enter Customer OTP',
-                prefixIcon: Icon(Icons.lock_clock_rounded),
+              decoration: InputDecoration(
+                labelText: widget.isWrongRetry
+                    ? 'Re-enter ${widget.request.purposeLabel}'
+                    : 'Enter ${widget.request.purposeLabel}',
+                prefixIcon: const Icon(Icons.lock_clock_rounded),
               ),
             ),
             if (_error != null) ...[

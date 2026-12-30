@@ -880,8 +880,8 @@ class _QueueCard extends StatelessWidget {
                 final wrong = app.latestWrongOtpRequest;
                 return GradientButton(
                   label: wrong != null
-                      ? 'Wrong OTP — Enter Fresh OTP'
-                      : 'Enter Requested OTP',
+                      ? 'Re-enter ${req.purposeLabel} (Wrong OTP)'
+                      : 'Enter ${req.purposeLabel}',
                   icon: Icons.pin_rounded,
                   onPressed: () {
                     showDialog<ApplicationRecord>(

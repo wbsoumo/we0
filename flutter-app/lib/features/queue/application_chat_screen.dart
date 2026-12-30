@@ -658,8 +658,8 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
                 ),
                 child: GradientButton(
                   label: cur.latestWrongOtpRequest != null
-                      ? 'Wrong OTP — Enter Fresh OTP'
-                      : 'Enter Requested OTP',
+                      ? 'Re-enter ${cur.pendingOtpRequest!.purposeLabel} (Wrong OTP)'
+                      : 'Enter ${cur.pendingOtpRequest!.purposeLabel}',
                   icon: Icons.pin_rounded,
                   onPressed: () async {
                     final req = cur.pendingOtpRequest!;

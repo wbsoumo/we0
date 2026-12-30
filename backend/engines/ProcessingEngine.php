@@ -1267,20 +1267,29 @@ class ProcessingEngine
                  VALUES (?, ?, "OTP Required", ?, ?)'
             )->execute([$appId, $fromStatus, (int) $manager['id'], "OTP Request #{$seq} ({$reqUid}): {$purpose}"]);
 
+            $chatNote = $seq > 1
+                ? "New OTP Request #{$seq} ({$purpose}) sent ({$reqUid})."
+                : "OTP Request #{$seq} ({$purpose}) sent ({$reqUid}).";
             self::addSystemChatNote(
                 $pdo,
                 $appId,
                 (int) $manager['id'],
-                "OTP Request #{$seq} ({$reqUid}) sent for {$purpose}.",
+                $chatNote,
                 'otp_event'
             );
 
             $custName = !empty($perms['can_view_customer']) ? (string) $app['customer_name'] : 'Customer';
+            $pushTitle = $seq > 1
+                ? "New OTP #{$seq} Required: {$purpose}"
+                : "OTP Required: {$purpose}";
+            $pushBody = $seq > 1
+                ? "Manager {$manager['full_name']} sent a NEW {$purpose} request for {$custName} ({$reqUid})."
+                : "Manager {$manager['full_name']} requested {$purpose} for {$custName} ({$reqUid}).";
             NotificationEngine::notifyUser(
                 (int) $app['agent_id'],
                 'otp_requested',
-                'OTP Required: ' . $app['campaign_title'],
-                "Manager {$manager['full_name']} requested {$purpose} for {$custName} ({$reqUid}).",
+                $pushTitle,
+                $pushBody,
                 'application',
                 $appId,
                 'pulseflow://application/' . $appId . '/otp/' . $reqId
@@ -1444,19 +1453,20 @@ class ProcessingEngine
                  VALUES (?, ?, "OTP Required", ?, ?)'
             )->execute([$appId, $fromStatus, (int) $manager['id'], "Wrong OTP flagged on {$req['request_uid']}: {$cleanReason}"]);
 
+            $purpose = (string) ($req['purpose_label'] ?? 'Customer OTP');
             self::addSystemChatNote(
                 $pdo,
                 $appId,
                 (int) $manager['id'],
-                "Wrong OTP reported ({$req['request_uid']}): {$cleanReason}. Please submit a fresh OTP ({$newReqUid}).",
+                "Incorrect OTP reported for {$purpose} ({$req['request_uid']}): {$cleanReason}. Please re-enter the same {$purpose} ({$newReqUid}).",
                 'otp_event'
             );
 
             NotificationEngine::notifyUser(
                 (int) $app['agent_id'],
                 'otp_wrong',
-                'Wrong OTP Warning: ' . $app['campaign_title'],
-                "Previous OTP ({$req['request_uid']}) was incorrect ({$cleanReason}). Submit fresh OTP for {$app['customer_name']}.",
+                "Incorrect OTP — Re-enter {$purpose}",
+                "Previous {$purpose} ({$req['request_uid']}) was incorrect ({$cleanReason}). Re-enter {$purpose} for {$app['customer_name']}.",
                 'application',
                 $appId,
                 'pulseflow://application/' . $appId . '/otp/' . $newReqId

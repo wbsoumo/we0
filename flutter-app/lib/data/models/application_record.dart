@@ -307,8 +307,17 @@ class ApplicationRecord {
   }
 
   OtpRequestItem? get latestWrongOtpRequest {
+    final pending = pendingOtpRequest;
+    if (pending == null) return null;
     for (final r in otpRequests) {
-      if (r.isWrong) return r;
+      if (r.id == pending.id) continue;
+      if (r.isWrong &&
+          r.sequenceNo == pending.sequenceNo - 1 &&
+          r.purposeLabel.trim().toLowerCase() ==
+              pending.purposeLabel.trim().toLowerCase()) {
+        return r;
+      }
+      if (r.sequenceNo < pending.sequenceNo) break;
     }
     return null;
   }

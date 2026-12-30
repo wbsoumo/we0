@@ -244,10 +244,10 @@ $(function () {
             ? otpReqs.map(o => `
                 <div class="pf-inset-card p-2">
                     <div class="d-flex justify-content-between align-items-center mb-1">
-                        <span class="mono font-weight-bold">#${o.sequence_no} ${PF.esc(o.request_uid)}</span>
+                        <span class="font-weight-bold text-primary">#${o.sequence_no} ${PF.esc(o.purpose_label)}</span>
                         ${PF.statusBadge(o.status)}
                     </div>
-                    <div class="text-muted mb-1">${PF.esc(o.purpose_label)}</div>
+                    <div class="text-muted mono mb-1" style="font-size:0.72rem;">${PF.esc(o.request_uid)}</div>
                     ${o.otp_value ? `
                         <div class="p-2 rounded border border-success d-flex justify-content-between align-items-center mb-2" style="background:#dcfce7;">
                             <span class="font-weight-bold text-success">Submitted OTP:</span>
@@ -261,7 +261,11 @@ $(function () {
                     ${o.status === 'submitted' ? `
                         <div class="d-flex gap-1">
                             <button type="button" class="btn btn-xs btn-success flex-fill btn-sess-otp-verify" data-req-id="${o.id}">Mark Verified</button>
-                            ${canWrongOtp ? `<button type="button" class="btn btn-xs btn-outline-danger flex-fill btn-sess-otp-wrong" data-req-id="${o.id}">Wrong OTP</button>` : ''}
+                            ${canWrongOtp ? `<button type="button" class="btn btn-xs btn-outline-danger flex-fill btn-sess-otp-wrong" data-req-id="${o.id}" data-purpose="${PF.esc(o.purpose_label)}" data-seq="${o.sequence_no}">Wrong OTP</button>` : ''}
+                        </div>` : ''}
+                    ${o.status === 'verified' && canWrongOtp ? `
+                        <div class="d-flex justify-content-end">
+                            <button type="button" class="btn btn-xs btn-outline-danger btn-sess-otp-wrong" data-req-id="${o.id}" data-purpose="${PF.esc(o.purpose_label)}" data-seq="${o.sequence_no}">Flag Wrong &amp; Re-enter Same</button>
                         </div>` : ''}
                 </div>`).join('')
             : '<div class="text-muted">No OTP requests sent yet.</div>');
@@ -507,15 +511,76 @@ $(function () {
         $('#sessOtpPurposeInput').val($(this).data('label'));
     });
 
-    $('#sessRequestOtpBtn').on('click', function () {
-        if (!appId) return;
-        const purpose = $('#sessOtpPurposeInput').val().trim() || 'Customer Verification OTP';
+    function sendNewOtpRequest(headerLabel) {
+        const purpose = String(headerLabel || '').trim() || 'Customer Verification OTP';
         PF.api('POST', `applications/${appId}/otp-requests`, { purpose_label: purpose })
             .done(res => {
-                PF.toast('OTP request pushed to Agent App.', 'success', 'OTP Requested');
+                $('#sessOtpChoiceModal').modal('hide');
+                PF.toast(`OTP request (${purpose}) pushed to Agent App.`, 'success', 'OTP Requested');
                 if (res.application) renderSession(res.application);
             })
             .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to request OTP.', 'error'));
+    }
+
+    function sendWrongOtpRetry(reqId, reasonText) {
+        PF.api('POST', `applications/${appId}/otp-requests/${reqId}/wrong`, {
+            reason: reasonText || 'Incorrect OTP',
+            auto_reissue: true
+        }).done(res => {
+            $('#sessOtpChoiceModal').modal('hide');
+            PF.toast('Incorrect OTP flagged — agent asked to re-enter same OTP.', 'warning', 'OTP Retry');
+            if (res.application) renderSession(res.application);
+        }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
+    }
+
+    $(document).on('click', '.sess-otp-modal-preset', function () {
+        $('#sessOtpNewHeaderInput').val($(this).data('label'));
+    });
+
+    $(document).on('change', 'input[name="sessOtpActionMode"]', function () {
+        const isWrong = $(this).val() === 'wrong';
+        $('#sessOtpNewFieldsWrap').toggleClass('d-none', isWrong);
+        $('#sessOtpWrongFieldsWrap').toggleClass('d-none', !isWrong);
+        $('#sessOtpChoiceSubmitBtn')
+            .toggleClass('btn-gradient-primary', !isWrong)
+            .toggleClass('btn-danger', isWrong)
+            .find('span').text(isWrong ? 'Flag Wrong & Re-enter Same OTP' : 'Send New OTP Request');
+    });
+
+    $('#sessRequestOtpBtn').on('click', function () {
+        if (!appId) return;
+        const collected = (currentApp?.otp_requests || []).filter(o => o.status === 'submitted' || o.status === 'verified');
+        const canWrong = !currentUser || currentUser.role === 'super_admin' || !currentApp?.manager_permissions || currentApp.manager_permissions.can_mark_wrong_otp;
+
+        if (!collected.length || !canWrong) {
+            sendNewOtpRequest($('#sessOtpPurposeInput').val());
+            return;
+        }
+
+        const latest = collected[0];
+        $('#sessOtpChoicePrevMeta').text(`#${latest.sequence_no} ${latest.purpose_label} (${latest.request_uid})${latest.otp_value ? ' • Code: ' + latest.otp_value : ''}`);
+        const $sel = $('#sessOtpWrongTargetSelect').empty();
+        collected.forEach(o => {
+            $sel.append(`<option value="${o.id}">#${o.sequence_no} ${PF.esc(o.purpose_label)} (${PF.esc(o.request_uid)})</option>`);
+        });
+        const curHeader = $('#sessOtpPurposeInput').val().trim();
+        $('#sessOtpNewHeaderInput').val(
+            curHeader && curHeader !== latest.purpose_label ? curHeader : 'Bank Login / Mandate OTP'
+        );
+        $('#sessOtpWrongReasonInput').val('Incorrect OTP');
+        $('#sessOtpModeNew').prop('checked', true).trigger('change');
+        $('#sessOtpChoiceModal').modal('show');
+    });
+
+    $('#sessOtpChoiceSubmitBtn').on('click', function () {
+        const mode = $('input[name="sessOtpActionMode"]:checked').val() || 'new';
+        if (mode === 'wrong') {
+            const reqId = Number($('#sessOtpWrongTargetSelect').val() || 0);
+            if (!reqId) return;
+            sendWrongOtpRetry(reqId, $('#sessOtpWrongReasonInput').val().trim());
+        } else {
+            sendNewOtpRequest($('#sessOtpNewHeaderInput').val());
+        }
     });
 
     $(document).on('click', '.btn-sess-otp-verify', function () {
@@ -530,22 +595,17 @@ $(function () {
 
     $(document).on('click', '.btn-sess-otp-wrong', function () {
         const reqId = Number($(this).data('req-id'));
+        const purpose = $(this).data('purpose') || 'Customer OTP';
+        const seq = $(this).data('seq') || '';
         PF.confirmDialog({
-            title: 'Mark OTP Incorrect',
-            message: 'Notify the agent and automatically issue a retry OTP request?',
+            title: 'Incorrect OTP — Re-enter Same OTP',
+            message: `Flag OTP #${seq} (${purpose}) as incorrect and ask the agent to re-enter the same "${purpose}"?`,
             tone: 'danger',
             showInput: true,
             defaultValue: 'Incorrect OTP',
             inputLabel: 'Reason',
-            confirmText: 'Flag & Reissue'
-        }).done(val => {
-            PF.api('POST', `applications/${appId}/otp-requests/${reqId}/wrong`, { reason: val || 'Incorrect OTP', auto_reissue: true })
-                .done(res => {
-                    PF.toast('Wrong OTP flagged & retry sent to Agent.', 'warning', 'OTP Retry');
-                    if (res.application) renderSession(res.application);
-                })
-                .fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
-        });
+            confirmText: 'Flag Wrong & Re-enter Same'
+        }).done(val => sendWrongOtpRetry(reqId, val));
     });
 
     $(document).on('click', '.btn-sess-otp-cancel', function () {
