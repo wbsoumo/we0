@@ -28,7 +28,7 @@ messaging.onBackgroundMessage((payload) => {
     body,
     icon,
     badge: origin + '/assets/img/logo-pulseflow.png',
-    tag: data.event_type ? ('pf_' + data.event_type + '_' + (data.entity_id || '0')) : ('pf_' + Date.now()),
+    tag: data.notification_id ? ('pf_notif_' + data.notification_id) : (data.event_type ? ('pf_' + data.event_type + '_' + (data.entity_id || '0')) : ('pf_' + Date.now())),
     renotify: true,
     requireInteraction: true,
     data: {
@@ -52,8 +52,14 @@ self.addEventListener('notificationclick', (event) => {
 
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+      const wantsSession = targetUrl.includes('/session.php');
       for (const client of windowClients) {
-        if (client.url && (client.url.includes('/manager/') || client.url.includes('/admin/') || client.url.includes('/session.php'))) {
+        if (wantsSession && client.url && client.url === targetUrl && 'focus' in client) {
+          return client.focus();
+        }
+      }
+      for (const client of windowClients) {
+        if (client.url && (client.url.includes('/session.php') || client.url.includes('/manager/') || client.url.includes('/admin/'))) {
           if ('focus' in client) return client.focus();
         }
       }

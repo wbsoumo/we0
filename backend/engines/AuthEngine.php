@@ -424,14 +424,40 @@ class AuthEngine
             unset($al);
         }
 
+        // Flush any queued push notifications reliably while managers are active
+        if ($user['role_slug'] === 'backend_manager') {
+            NotificationEngine::flushIfPending(10);
+        }
+
+        $latestNotif = null;
+        if ($user['role_slug'] === 'backend_manager') {
+            $nStmt = $pdo->prepare(
+                'SELECT n.id, n.event_type, n.title, n.body, n.entity_type, n.entity_id, n.icon_url, n.created_at
+                 FROM notifications n
+                 LEFT JOIN notification_reads nr ON nr.notification_id = n.id AND nr.user_id = ?
+                 WHERE (n.user_id = ? AND n.is_read = 0)
+                    OR (n.role_target = "backend_manager" AND nr.id IS NULL)
+                 ORDER BY n.id DESC
+                 LIMIT 1'
+            );
+            $nStmt->execute([$userId, $userId]);
+            $nRow = $nStmt->fetch();
+            if ($nRow) {
+                $nRow['id'] = (int) $nRow['id'];
+                $nRow['entity_id'] = $nRow['entity_id'] !== null ? (int) $nRow['entity_id'] : null;
+                $latestNotif = $nRow;
+            }
+        }
+
         return [
-            'availability_status' => (string) ($row['availability_status'] ?? 'offline'),
-            'last_heartbeat_at'   => $row['last_heartbeat_at'] ?? null,
-            'renewed_locks'       => $renewedLocks,
-            'released_locks'      => $releasedLocks,
-            'auto_assigned'       => $autoAssigned,
-            'today_attendance'    => self::formatAttendancePayload($freshAtt),
-            'assigned_leads'      => $assignedLeads,
+            'availability_status'        => (string) ($row['availability_status'] ?? 'offline'),
+            'last_heartbeat_at'          => $row['last_heartbeat_at'] ?? null,
+            'renewed_locks'              => $renewedLocks,
+            'released_locks'             => $releasedLocks,
+            'auto_assigned'              => $autoAssigned,
+            'today_attendance'           => self::formatAttendancePayload($freshAtt),
+            'assigned_leads'             => $assignedLeads,
+            'latest_unread_notification' => $latestNotif,
         ];
     }
 

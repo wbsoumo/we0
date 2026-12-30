@@ -6,6 +6,9 @@ $(function () {
     let currentUser = null;
     let currentApp = null;
     let lastChatSignature = '';
+    let hasInitializedSessionNotes = false;
+    let lastSeenAgentNoteId = 0;
+    let hiddenPollTicks = 0;
     let pollTimer = null;
     let timerInterval = null;
     let heartbeatInterval = null;
@@ -38,11 +41,24 @@ $(function () {
     function startSyncPolling() {
         if (pollTimer) clearInterval(pollTimer);
         pollTimer = setInterval(() => {
-            if (!document.hidden && appId > 0) {
+            if (appId <= 0) return;
+            if (!document.hidden) {
+                hiddenPollTicks = 0;
                 fetchSessionState(true);
+            } else {
+                hiddenPollTicks++;
+                if (hiddenPollTicks % 3 === 0) {
+                    fetchSessionState(true);
+                }
             }
         }, 2000);
     }
+
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && appId > 0) {
+            fetchSessionState(true);
+        }
+    });
 
     function initAuth() {
         if (!appId) {
@@ -57,6 +73,7 @@ $(function () {
             }
             currentUser = u;
             PF.setCsrf(res.csrf_token);
+            if (window.PulseFlowPush) window.PulseFlowPush.init();
             $('#sessionGate').addClass('d-none');
             $('#sessionShell').removeClass('d-none').addClass('d-flex');
             startSessionTimer();
@@ -145,6 +162,37 @@ $(function () {
 
         // Chat Rendering (left-right: Field Agent LEFT, Manager RIGHT)
         const publicChat = (a.notes || []).filter(n => Number(n.is_internal) === 0).slice().reverse();
+        const agentMsgs = publicChat.filter(n => n.author_role === 'field_agent');
+        const maxAgentMsgId = agentMsgs.reduce((mx, n) => Math.max(mx, Number(n.id || 0)), 0);
+        if (!hasInitializedSessionNotes) {
+            hasInitializedSessionNotes = true;
+            lastSeenAgentNoteId = maxAgentMsgId;
+        } else if (maxAgentMsgId > lastSeenAgentNoteId) {
+            const newMsgs = agentMsgs.filter(n => Number(n.id || 0) > lastSeenAgentNoteId);
+            lastSeenAgentNoteId = maxAgentMsgId;
+            const latestMsg = newMsgs[newMsgs.length - 1];
+            if (latestMsg) {
+                const pushJustFired = window.__pfLastPushAt && (Date.now() - window.__pfLastPushAt) < 4000;
+                if (!pushJustFired) {
+                    if (window.PulseFlowPush && typeof window.PulseFlowPush.playChime === 'function') {
+                        window.PulseFlowPush.playChime();
+                    }
+                    const alertTitle = `Agent Message: ${a.app_uid || ('#' + appId)}`;
+                    const alertBody = `${latestMsg.author_name || 'Agent'}: ${latestMsg.note || latestMsg.attachment_name || 'Sent an attachment'}`;
+                    PF.toast(alertBody, 'info', alertTitle);
+                    if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+                        try {
+                            const n = new Notification(alertTitle, {
+                                body: alertBody,
+                                icon: (PF.baseUrl || '') + '/assets/img/logo-pulseflow.png',
+                                tag: `pf_sess_msg_${latestMsg.id}`
+                            });
+                            n.onclick = () => { window.focus(); n.close(); };
+                        } catch (_) {}
+                    }
+                }
+            }
+        }
         const chatEl = document.getElementById('sessChatCanvas');
         const wasAtBottom = chatEl ? (chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 90) : true;
         const linkifyReviewUrls = (rawText) => {
@@ -738,6 +786,10 @@ $(function () {
                 if (res.application) renderSession(res.application);
             }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Action failed.', 'error'));
         });
+    });
+
+    window.addEventListener('pf:webpush', () => {
+        if (appId > 0) fetchSessionState(true);
     });
 
     initAuth();

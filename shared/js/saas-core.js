@@ -508,6 +508,8 @@ window.PulseFlow = (function ($) {
         statusBadge,
         money,
         renderDynamicFormValues,
+        basePath,
+        baseUrl: basePath,
         apiBase
     };
 })(jQuery);

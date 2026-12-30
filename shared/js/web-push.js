@@ -43,6 +43,28 @@
         }
     }
 
+    function playNotificationChime() {
+        try {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return;
+            const ctx = new Ctx();
+            const beep = (freq, startOffset, dur) => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.value = freq;
+                gain.gain.setValueAtTime(0.14, ctx.currentTime + startOffset);
+                gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + startOffset + dur);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(ctx.currentTime + startOffset);
+                osc.stop(ctx.currentTime + startOffset + dur);
+            };
+            beep(880, 0, 0.16);
+            beep(1174.66, 0.18, 0.24);
+        } catch (_) {}
+    }
+
     async function ensureFirebaseMessaging() {
         if (messagingInstance) return messagingInstance;
         if (typeof firebase === 'undefined' || !firebase.messaging) return null;
@@ -64,18 +86,26 @@
             const body = data.body || notif.body || '';
             const icon = data.icon_url || notif.icon || ((PF.baseUrl || '') + '/assets/img/logo-pulseflow.png');
 
+            window.__pfLastPushAt = Date.now();
             if (window.PulseFlow && typeof window.PulseFlow.toast === 'function') {
                 window.PulseFlow.toast(body || title, 'info', title);
             }
+            playNotificationChime();
             if ('Notification' in window && Notification.permission === 'granted') {
                 try {
+                    const tag = data.notification_id
+                        ? ('pf_notif_' + data.notification_id)
+                        : (data.event_type ? ('pf_fg_' + data.event_type + '_' + (data.entity_id || '0')) : undefined);
                     const n = new Notification(title, {
                         body,
                         icon,
-                        tag: data.event_type ? ('pf_fg_' + data.event_type + '_' + (data.entity_id || '0')) : undefined
+                        tag
                     });
                     n.onclick = () => {
                         window.focus();
+                        if (data.web_url && data.web_url.includes('/session.php') && !window.location.pathname.endsWith('/session.php')) {
+                            window.open(data.web_url, '_blank');
+                        }
                         n.close();
                     };
                 } catch (_) {}
@@ -147,6 +177,7 @@
     window.PulseFlowPush = {
         init: initWebPush,
         requestAndSync: (interactive = true) => syncWebPushToken(interactive),
+        playChime: playNotificationChime,
         getDeviceUuid
     };
 })(jQuery);

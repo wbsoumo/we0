@@ -40,6 +40,9 @@ $(function () {
     let todayAttendance = null;
     let checkInPromptShown = false;
     const acknowledgedLeadIds = new Set();
+    let hbNotifInitialized = false;
+    let lastHbNotifId = 0;
+    const seenNotifIds = new Set();
     let incomingLeadObj = null;
     let claimWaitTimer = null;
     let claimWaitIntervalSec = null;
@@ -251,6 +254,48 @@ $(function () {
         PF.toast('Manager workspace refreshed.', 'info', 'Synced');
     });
 
+    function handleHeartbeatNotification(n) {
+        if (!n || !n.id) {
+            hbNotifInitialized = true;
+            return;
+        }
+        const nid = Number(n.id);
+        if (!hbNotifInitialized) {
+            hbNotifInitialized = true;
+            lastHbNotifId = nid;
+            seenNotifIds.add(nid);
+            return;
+        }
+        if (nid <= lastHbNotifId || seenNotifIds.has(nid)) {
+            return;
+        }
+        lastHbNotifId = nid;
+        seenNotifIds.add(nid);
+        playLeadAlertChime();
+        PF.toast(n.body || n.title, 'info', n.title || 'New Notification');
+        if ('Notification' in window && Notification.permission === 'granted') {
+            try {
+                const icon = n.icon_url || ((PF.baseUrl || '') + '/assets/img/logo-pulseflow.png');
+                const bn = new Notification(n.title || 'PulseFlow Alert', {
+                    body: n.body || '',
+                    icon,
+                    tag: 'pf_notif_' + nid
+                });
+                bn.onclick = () => {
+                    window.focus();
+                    if (n.event_type === 'application_chat' && n.entity_type === 'application' && n.entity_id) {
+                        window.open((PF.baseUrl || '') + '/session.php?app_id=' + n.entity_id, '_blank');
+                    } else {
+                        switchManagerTab('notifications');
+                    }
+                    bn.close();
+                };
+            } catch (_) {}
+        }
+        loadDashboard();
+        if (currentTab === 'notifications') loadNotifications();
+    }
+
     function sendHeartbeat(explicitAvailability) {
         const status = explicitAvailability || $('#managerAvailabilitySelect').val() || 'offline';
         PF.api('POST', 'manager/heartbeat', { availability_status: status }).done(res => {
@@ -258,6 +303,7 @@ $(function () {
             if (Array.isArray(res.assigned_leads) && res.assigned_leads.length) {
                 handleIncomingAssignedLeads(res.assigned_leads);
             }
+            handleHeartbeatNotification(res.latest_unread_notification);
         });
     }
 
@@ -1195,7 +1241,12 @@ $(function () {
         loadDashboard();
     }));
 
-    window.addEventListener('pf:webpush', () => {
+    window.addEventListener('pf:webpush', (e) => {
+        const nid = Number(e?.detail?.data?.notification_id || 0);
+        if (nid > 0) {
+            seenNotifIds.add(nid);
+            if (nid > lastHbNotifId) lastHbNotifId = nid;
+        }
         if ($('#portalShell').is(':visible')) {
             sendHeartbeat();
             loadAll();

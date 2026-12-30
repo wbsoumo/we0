@@ -461,6 +461,8 @@ class NotificationEngine
         }
         self::$shutdownRegistered = true;
         register_shutdown_function(static function (): void {
+            @ignore_user_abort(true);
+            @set_time_limit(20);
             while (ob_get_level() > 0) {
                 @ob_end_flush();
             }
@@ -469,15 +471,30 @@ class NotificationEngine
                 @fastcgi_finish_request();
             } elseif (function_exists('litespeed_finish_request')) {
                 @litespeed_finish_request();
-            } else {
-                return;
             }
             try {
-                self::processOutbox(10);
+                self::processOutbox(15);
             } catch (Throwable $e) {
                 error_log('[PulseFlow] Shutdown outbox flush error: ' . $e->getMessage());
             }
         });
+    }
+
+    public static function flushIfPending(int $batchLimit = 15): void
+    {
+        try {
+            $pdo = Database::pdo();
+            $hasPending = $pdo->query(
+                'SELECT 1 FROM notification_outbox
+                 WHERE status = "pending" AND next_retry_at <= NOW() AND attempts < max_attempts
+                 LIMIT 1'
+            )->fetchColumn();
+            if ($hasPending) {
+                self::processOutbox($batchLimit);
+            }
+        } catch (Throwable $e) {
+            error_log('[PulseFlow] Outbox flushIfPending error: ' . $e->getMessage());
+        }
     }
 
     public static function markReadById(array $user, int $notifId): void
@@ -687,11 +704,15 @@ class NotificationEngine
         $values = [];
         foreach ($tokens as $t) {
             $plat = (string) ($t['platform'] ?? 'android');
-            $webUrl = rtrim((string) env('APP_URL', 'https://we0.site'), '/') . '/manager/';
+            $baseAppUrl = rtrim((string) env('APP_URL', 'https://we0.site'), '/');
+            $webUrl = $baseAppUrl . '/manager/';
             if (is_string($deepLink) && (str_starts_with($deepLink, '/admin') || str_starts_with($deepLink, '/session.php') || str_starts_with($deepLink, '/manager'))) {
-                $webUrl = rtrim((string) env('APP_URL', 'https://we0.site'), '/') . $deepLink;
+                $webUrl = $baseAppUrl . $deepLink;
+            } elseif ($plat === 'web' && $entityType === 'application' && $entityId !== null && $eventType === 'application_chat') {
+                $webUrl = $baseAppUrl . '/session.php?app_id=' . $entityId;
             }
             $rowData = array_filter([
+                'notification_id' => (string) $notifId,
                 'event_type'      => $eventType,
                 'entity_type'     => $entityType,
                 'entity_id'       => $entityId !== null ? (string) $entityId : null,

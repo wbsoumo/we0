@@ -1107,6 +1107,15 @@ class ProcessingEngine
                         $appId,
                         $chatLink
                     );
+                    NotificationEngine::notifyRole(
+                        'super_admin',
+                        'application_chat',
+                        'Agent Message: ' . $app['app_uid'],
+                        $user['full_name'] . ': ' . $preview,
+                        'application',
+                        $appId,
+                        $chatLink
+                    );
                 }
             } else {
                 NotificationEngine::notifyUser(

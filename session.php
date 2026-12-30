@@ -64,6 +64,9 @@ if ($basePath === '.' || $basePath === '/') {
                 <span class="mono" id="sessElapsedTimer">00:00:00</span>
             </div>
             <span class="badge badge-light border mono px-2 py-1 d-none d-md-inline-flex" id="sessLockBadge">-</span>
+            <button type="button" class="btn btn-sm btn-warning font-weight-bold" id="mgrEnablePushBtn" title="Enable real-time browser alerts">
+                <i class="fas fa-bell mr-1"></i><span>Enable Alerts</span>
+            </button>
             <span class="pf-live-pill d-none d-sm-inline-flex"><span class="pf-live-dot"></span><span>Live Sync</span></span>
         </div>
     </header>
@@ -297,7 +300,10 @@ if ($basePath === '.' || $basePath === '/') {
 
 <script src="https://code.jquery.com/jquery-3.7.1.min.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
 <script src="<?= Security::e($basePath) ?>/shared/js/saas-core.js?v=<?= (int) @filemtime(__DIR__ . '/shared/js/saas-core.js') ?>"></script>
+<script src="<?= Security::e($basePath) ?>/shared/js/web-push.js?v=<?= (int) @filemtime(__DIR__ . '/shared/js/web-push.js') ?>"></script>
 <script src="<?= Security::e($basePath) ?>/shared/js/session-workspace.js?v=<?= (int) @filemtime(__DIR__ . '/shared/js/session-workspace.js') ?>"></script>
 </body>
 </html>
