@@ -400,8 +400,7 @@ class _ApplicationChatScreenState extends State<ApplicationChatScreen>
                           SizedBox(height: 36),
                           EmptyStateView(
                             icon: Icons.chat_rounded,
-                            title:
-                                'No messages yet. Message the processing manager here.',
+                            title: 'Start conversation',
                           ),
                         ],
                       )

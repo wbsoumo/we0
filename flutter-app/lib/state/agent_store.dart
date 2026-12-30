@@ -42,7 +42,9 @@ class AgentStore extends ChangeNotifier {
   void Function(ApplicationRecord application)? onAutoOpenChatRequested;
   Map<String, dynamic>? activeLiveBanner;
   Map<String, dynamic>? activeOtpPrompt;
+  Map<String, dynamic>? activeOutcomePrompt;
   final Set<int> _seenBannerNotifIds = {};
+  final Set<int> _seenOutcomeNotifIds = {};
   final Set<int> _promptedOtpReqIds = {};
   final Map<int, String> _prevAppStatuses = {};
   final Set<int> _autoOpenedAssignedAppIds = {};
@@ -112,6 +114,11 @@ class AgentStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  void dismissOutcomePrompt() {
+    activeOutcomePrompt = null;
+    notifyListeners();
+  }
+
   void _inspectApplicationsForRealtimeEvents(List<ApplicationRecord> appsList) {
     final hadBaseline = _prevAppStatuses.isNotEmpty;
     for (final app in appsList) {
@@ -131,6 +138,21 @@ class AgentStore extends ChangeNotifier {
           !_autoOpenedAssignedAppIds.contains(app.id)) {
         _autoOpenedAssignedAppIds.add(app.id);
         onAutoOpenChatRequested?.call(app);
+      }
+
+      // Real-time Verified / Credited completion popup
+      if (hadBaseline && prevStatus != null && prevStatus != app.status) {
+        if (app.status == 'Verification Successful' || app.status == 'Approved') {
+          final isCredited = app.status == 'Approved';
+          activeOutcomePrompt = {
+            'type': isCredited ? 'credited' : 'verified',
+            'application': app,
+            'title': isCredited ? 'Commission Credited' : 'Campaign Verified',
+            'body': isCredited
+                ? '${app.campaignTitle} • +INR ${app.commissionSnapshot.toStringAsFixed(0)} added'
+                : '${app.campaignTitle} • Lead verified cleanly',
+          };
+        }
       }
 
       // Prompt 4.2 & 4.10: Immediate OTP Request / Wrong OTP warning popup
@@ -341,6 +363,19 @@ class AgentStore extends ChangeNotifier {
             FcmService.instance.playAlertBell();
           }
           break;
+        }
+        if (!n.isRead &&
+            (n.eventType == 'application_verified' ||
+                n.eventType == 'commission_credited') &&
+            !_seenOutcomeNotifIds.contains(n.id)) {
+          _seenOutcomeNotifIds.add(n.id);
+          final isCredited = n.eventType == 'commission_credited';
+          activeOutcomePrompt ??= {
+            'type': isCredited ? 'credited' : 'verified',
+            'title': n.title,
+            'body': n.body,
+            'deep_link': n.deepLink ?? '',
+          };
         }
       }
     }

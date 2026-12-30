@@ -89,6 +89,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
         ),
         const SizedBox(height: 12),
         GlassCard(
+          accentColor: AppColors.blue,
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -374,7 +375,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
               ),
               const SizedBox(height: 6),
               const Text(
-                'Allows Uber-style bottom campaign pop-ups above the navbar even when app is closed.',
+                'Show live campaign alerts above other apps.',
                 style: TextStyle(color: AppColors.textMuted, fontSize: 12),
               ),
               const SizedBox(height: 12),
@@ -397,14 +398,15 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                   width: double.infinity,
                   child: OutlinedButton.icon(
                     onPressed: () {
+                      AppHaptics.success();
                       AppToast.show(
                         context,
-                        'Haptic & push alerts are active and working!',
+                        'Live push & haptic alerts active',
                         isSuccess: true,
                       );
                     },
-                    icon: const Icon(Icons.vibration_rounded, size: 18),
-                    label: const Text('Test Haptic Alert'),
+                    icon: const Icon(Icons.notifications_active_rounded, size: 18),
+                    label: const Text('Alert Status: Active'),
                   ),
                 ),
             ],
@@ -451,6 +453,7 @@ class _ProfileStatCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GlassCard(
+      accentColor: color,
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -458,13 +461,20 @@ class _ProfileStatCard extends StatelessWidget {
           Row(
             children: [
               Container(
-                width: 30,
-                height: 30,
+                width: 32,
+                height: 32,
                 decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.12),
+                  color: color,
                   borderRadius: BorderRadius.circular(9),
+                  boxShadow: [
+                    BoxShadow(
+                      color: color.withValues(alpha: 0.28),
+                      blurRadius: 7,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
                 ),
-                child: Icon(icon, size: 16, color: color),
+                child: Icon(icon, size: 16, color: Colors.white),
               ),
               const SizedBox(width: 8),
               Expanded(

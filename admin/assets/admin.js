@@ -630,6 +630,7 @@ $(function () {
         $('#campId').val(0);
         $('#campStatus').val('published');
         $('#campVisibility').val('public');
+        $('#campCompletionMode').val('verify_and_credit');
         $('#campAllowDirectPublic').prop('checked', false);
         $('#campReqApproval').prop('checked', true);
         $('#campEnforceName').prop('checked', true);
@@ -674,6 +675,7 @@ $(function () {
             $('#campProviderCode').val(c.provider_code || '');
             $('#campReqApproval').prop('checked', Boolean(c.requires_admin_approval));
             $('#campProviderOtp').prop('checked', Boolean(c.provider_otp_enabled));
+            $('#campCompletionMode').val(c.completion_payout_mode || s.completion_payout_mode || 'verify_and_credit');
 
             $('#campBrandBadge').val(s.branding_badge || '');
             $('#campBrandSubtitle').val(s.branding_subtitle || '');
@@ -753,6 +755,7 @@ $(function () {
             manager_assignments: managerAssignments,
             approved_agent_ids: ($('#campAgentsSelect').val() || []).map(Number),
             settings: {
+                completion_payout_mode: $('#campCompletionMode').val() || 'verify_and_credit',
                 branding_badge: $('#campBrandBadge').val().trim(),
                 branding_subtitle: $('#campBrandSubtitle').val().trim(),
                 submit_button_label: $('#campSubmitLabel').val().trim() || 'Submit to Queue',
@@ -961,11 +964,13 @@ $(function () {
             </li>`).join('') || '<li class="list-group-item px-0 text-muted">No internal remarks.</li>');
     }
 
+    let lastAdminAppDetail = null;
     function refreshAdminAppWorkspace(fromPoll = false) {
         if (!activeAppId) return;
         PF.api('GET', 'applications/' + activeAppId, { mark_read: 1, _t: Date.now() }).done(res => {
             const a = res.application;
             if (!a) return;
+            lastAdminAppDetail = a;
             if (fromPoll && a.chat_sync_token && a.chat_sync_token === lastAdminChatSyncToken) {
                 return;
             }
@@ -990,6 +995,30 @@ $(function () {
         PF.startApplicationSessionFlow(activeAppId, $('#admWsTitle').text(), () => {
             refreshAdminAppWorkspace(false);
             loadApplications();
+        });
+    });
+
+    $('#admWsCompleteOutcomeBtn').on('click', function () {
+        if (!activeAppId) return;
+        const a = lastAdminAppDetail || {};
+        PF.openCompletionOutcomeDialog({
+            appId: activeAppId,
+            appUid: a.app_uid || `#${activeAppId}`,
+            campaignTitle: a.campaign_title || '',
+            customerName: a.customer_name || '',
+            commission: a.commission_snapshot || 0,
+            completionMode: a.completion_payout_mode || 'verify_and_credit',
+            lockVersion: Number(a.lock_version || 1),
+            canVerified: true,
+            canCredited: true,
+            onDone: (updated) => {
+                if (updated) {
+                    lastAdminAppDetail = updated;
+                    renderAdminAppWorkspace(updated);
+                }
+                loadDashboard(true);
+                loadApplications();
+            }
         });
     });
 

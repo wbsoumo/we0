@@ -88,6 +88,11 @@ class Campaign {
       (visibility == 'public' && allowDirectPublic) ||
       agentAccessStatus == 'approved';
 
+  String get completionPayoutMode =>
+      (settings['completion_payout_mode'] ?? 'verify_and_credit').toString();
+
+  bool get allowsDirectCredit => completionPayoutMode == 'verify_and_credit';
+
   String get brandingBadge {
     final s = (settings['branding_badge'] ?? '').toString().trim();
     return s.isNotEmpty ? s : '$category KYC';

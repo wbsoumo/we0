@@ -161,7 +161,7 @@ class _ApplicationHistoryScreenState extends State<ApplicationHistoryScreen> {
   }
 }
 
-class ApplicationDetailScreen extends StatelessWidget {
+class ApplicationDetailScreen extends StatefulWidget {
   final AgentStore store;
   final ApplicationRecord application;
 
@@ -171,9 +171,33 @@ class ApplicationDetailScreen extends StatelessWidget {
     required this.application,
   });
 
+  @override
+  State<ApplicationDetailScreen> createState() =>
+      _ApplicationDetailScreenState();
+}
+
+class _ApplicationDetailScreenState extends State<ApplicationDetailScreen> {
+  ApplicationRecord? _detailed;
+
+  @override
+  void initState() {
+    super.initState();
+    _detailed = widget.application;
+    _loadFull();
+  }
+
+  Future<void> _loadFull() async {
+    try {
+      final fresh = await widget.store.fetchApplicationDetail(
+        widget.application.id,
+      );
+      if (mounted) setState(() => _detailed = fresh);
+    } catch (_) {}
+  }
+
   void _previewDoc(BuildContext context, ApplicationDocument doc) {
     final docUrl = '${ApiClient.baseUrl}/documents/${doc.id}';
-    final token = store.apiClient.bearerToken;
+    final token = widget.store.apiClient.bearerToken;
     final isImg = doc.mimeType.startsWith('image/');
 
     AppHaptics.tap();
@@ -267,10 +291,11 @@ class ApplicationDetailScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final current = store.applications.firstWhere(
-      (a) => a.id == application.id,
-      orElse: () => application,
-    );
+    final current = _detailed ??
+        widget.store.applications.firstWhere(
+          (a) => a.id == widget.application.id,
+          orElse: () => widget.application,
+        );
 
     return GlassScaffold(
       appBar: AppBar(title: Text(current.appUid)),
@@ -329,7 +354,7 @@ class ApplicationDetailScreen extends StatelessWidget {
                       Navigator.of(context).push(
                         MaterialPageRoute(
                           builder: (_) => ApplicationChatScreen(
-                            store: store,
+                            store: widget.store,
                             application: current,
                           ),
                         ),
@@ -351,7 +376,7 @@ class ApplicationDetailScreen extends StatelessWidget {
               onPressed: () => showDialog(
                 context: context,
                 builder: (_) =>
-                    ProviderOtpDialog(store: store, application: current),
+                    ProviderOtpDialog(store: widget.store, application: current),
               ),
             ),
           ],

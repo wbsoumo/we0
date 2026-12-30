@@ -394,6 +394,11 @@ class _CampaignDetailsScreenState extends State<CampaignDetailsScreen> {
                           ? 'Provider OTP'
                           : 'Standard Review',
                     ),
+                    _TagChip(
+                      campaign.allowsDirectCredit
+                          ? 'Verify / Credit'
+                          : 'Verify Only',
+                    ),
                     _TagChip('${campaign.fields.length} Fields'),
                   ],
                 ),

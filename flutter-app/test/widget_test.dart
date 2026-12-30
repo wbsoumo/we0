@@ -383,7 +383,10 @@ void main() {
       );
       await tester.tap(find.text('Verify OTP'));
       await tester.pumpAndSettle();
-      expect(find.text('Verification Successful'), findsWidgets);
+      expect(find.text('Campaign Verified'), findsOneWidget);
+      await tester.tap(find.text('Dismiss'));
+      await tester.pumpAndSettle();
+      expect(find.text('Verified'), findsWidgets);
 
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();

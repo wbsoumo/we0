@@ -448,26 +448,25 @@ $(function () {
         PF.toast(`Downloaded ${a.app_uid}-details.csv`, 'success', 'Export Complete');
     });
 
-    // Mark as Completed + Final Actions
+    // Mark as Completed (Two-Option: Verified / Credited) + Final Actions
     function markCompleted() {
         if (!appId) return;
-        PF.confirmDialog({
-            title: 'Mark as Completed',
-            message: `Mark ${currentApp?.app_uid || 'this lead'} as Processing Completed?`,
-            tone: 'emerald',
-            showInput: true,
-            inputLabel: 'Completion Note (optional)',
-            placeholder: 'e.g. All KYC & OTP checks finished',
-            confirmText: 'Mark Completed'
-        }).done(note => {
-            PF.api('POST', `applications/${appId}/status`, {
-                status: 'Processing Completed',
-                note: note || 'Marked as Processing Completed from session workspace',
-                lock_version: Number(currentApp?.lock_version || 1)
-            }).done(res => {
-                PF.toast('Application marked as Processing Completed!', 'success', 'Completed');
-                if (res.application) renderSession(res.application);
-            }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Unable to mark completed.', 'error'));
+        const a = currentApp || {};
+        const perms = a.manager_permissions || {};
+        const isAdmin = currentUser && currentUser.role === 'super_admin';
+        PF.openCompletionOutcomeDialog({
+            appId,
+            appUid: a.app_uid || `#${appId}`,
+            campaignTitle: a.campaign_title || '',
+            customerName: a.customer_name || '',
+            commission: a.commission_snapshot || 0,
+            completionMode: a.completion_payout_mode || 'verify_and_credit',
+            lockVersion: Number(a.lock_version || 1),
+            canVerified: isAdmin || !a.manager_permissions || Boolean(perms.can_complete),
+            canCredited: isAdmin || !a.manager_permissions || Boolean(perms.can_approve_with_credit),
+            onDone: (updated) => {
+                if (updated) renderSession(updated);
+            }
         });
     }
 

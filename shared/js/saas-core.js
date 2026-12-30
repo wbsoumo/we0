@@ -384,6 +384,104 @@ window.PulseFlow = (function ($) {
         return `${d}d ${h % 24}h`;
     }
 
+    function openCompletionOutcomeDialog(opts) {
+        const cfg = opts || {};
+        const id = Number(cfg.appId || 0);
+        if (!id) return;
+        if (!$('#pfCompletionOutcomeModal').length) {
+            $('body').append(`
+                <div class="modal fade" id="pfCompletionOutcomeModal" tabindex="-1" role="dialog">
+                    <div class="modal-dialog modal-dialog-centered" role="document">
+                        <div class="modal-content">
+                            <div class="modal-header py-2">
+                                <div class="d-flex align-items-center" style="gap:0.6rem;">
+                                    <span class="pf-toast-icon" style="width:32px;height:32px;font-size:0.88rem;background:#4f46e5;"><i class="fas fa-check-double"></i></span>
+                                    <div>
+                                        <h6 class="modal-title font-weight-bold mb-0">Complete Application</h6>
+                                        <small class="text-muted" id="pfCompSubtitle">-</small>
+                                    </div>
+                                </div>
+                                <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+                            </div>
+                            <div class="modal-body">
+                                <div class="form-group mb-3">
+                                    <label class="small font-weight-bold text-secondary mb-1" for="pfCompNoteInput">Completion Remark (optional)</label>
+                                    <input type="text" class="form-control form-control-sm" id="pfCompNoteInput" placeholder="e.g. Verified documents & OTP">
+                                </div>
+                                <div class="row">
+                                    <div class="col-sm-6 mb-2 mb-sm-0">
+                                        <button type="button" class="btn btn-primary btn-block flex-column py-3 h-100" id="pfCompVerifiedBtn">
+                                            <div class="d-flex align-items-center gap-2">
+                                                <i class="fas fa-shield-alt"></i>
+                                                <span class="font-weight-bold">Verified</span>
+                                                <span class="badge badge-light text-primary d-none" id="pfCompDefVerified">Campaign Default</span>
+                                            </div>
+                                            <small class="text-white-50 font-weight-normal mt-1">Verify lead without wallet credit</small>
+                                        </button>
+                                    </div>
+                                    <div class="col-sm-6">
+                                        <button type="button" class="btn btn-gradient-emerald btn-block flex-column py-3 h-100" id="pfCompCreditedBtn">
+                                            <div class="d-flex align-items-center gap-2">
+                                                <i class="fas fa-coins"></i>
+                                                <span class="font-weight-bold">Credited</span>
+                                                <span class="badge badge-light text-success d-none" id="pfCompDefCredited">Campaign Default</span>
+                                            </div>
+                                            <small class="text-white-50 font-weight-normal mt-1" id="pfCompCreditSub">Verify &amp; credit commission</small>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="modal-footer py-2">
+                                <button type="button" class="btn btn-sm btn-outline-secondary" data-dismiss="modal">Cancel</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `);
+        }
+
+        const mode = cfg.completionMode === 'verify_only' ? 'verify_only' : 'verify_and_credit';
+        $('#pfCompSubtitle').text(`${cfg.appUid || ('#' + id)} • ${cfg.campaignTitle || ''} (${cfg.customerName || ''})`);
+        $('#pfCompNoteInput').val('');
+        $('#pfCompDefVerified').toggleClass('d-none', mode !== 'verify_only');
+        $('#pfCompDefCredited').toggleClass('d-none', mode !== 'verify_and_credit');
+        $('#pfCompCreditSub').text(
+            cfg.canCredited === false
+                ? 'Requires Appr+Credit permission'
+                : `Verify & credit ${money(cfg.commission || 0)}`
+        );
+        $('#pfCompVerifiedBtn').prop('disabled', cfg.canVerified === false);
+        $('#pfCompCreditedBtn').prop('disabled', cfg.canCredited === false);
+
+        const submitOutcome = (outcome) => {
+            const note = ($('#pfCompNoteInput').val() || '').trim();
+            $('#pfCompVerifiedBtn, #pfCompCreditedBtn').prop('disabled', true);
+            api('POST', `applications/${id}/complete-outcome`, {
+                outcome,
+                note,
+                lock_version: Number(cfg.lockVersion || 1)
+            }).done(res => {
+                $('#pfCompletionOutcomeModal').modal('hide');
+                toast(
+                    outcome === 'credited'
+                        ? 'Marked Credited! Commission credited to agent wallet.'
+                        : 'Marked Verified! Agent notified.',
+                    'success',
+                    outcome === 'credited' ? 'Credited' : 'Verified'
+                );
+                if (typeof cfg.onDone === 'function') cfg.onDone(res.application);
+            }).fail(xhr => {
+                $('#pfCompVerifiedBtn').prop('disabled', cfg.canVerified === false);
+                $('#pfCompCreditedBtn').prop('disabled', cfg.canCredited === false);
+                toast(xhr.responseJSON?.message || 'Unable to complete application.', 'error');
+            });
+        };
+
+        $('#pfCompVerifiedBtn').off('click').on('click', () => submitOutcome('verified'));
+        $('#pfCompCreditedBtn').off('click').on('click', () => submitOutcome('credited'));
+        $('#pfCompletionOutcomeModal').modal('show');
+    }
+
     return {
         esc,
         setCsrf,
@@ -392,6 +490,7 @@ window.PulseFlow = (function ($) {
         toast,
         confirmDialog,
         startApplicationSessionFlow,
+        openCompletionOutcomeDialog,
         formatDuration,
         avatar,
         statusBadge,

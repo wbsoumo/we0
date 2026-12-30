@@ -108,6 +108,9 @@ class CampaignEngine
             $row['lock_ttl_seconds'] = (int) $row['lock_ttl_seconds'];
             $row['stages'] = json_decode((string) $row['stages_json'], true) ?: [];
             $row['settings'] = json_decode((string) ($row['settings_json'] ?? '{}'), true) ?: [];
+            $row['completion_payout_mode'] = in_array(($row['settings']['completion_payout_mode'] ?? ''), ['verify_only', 'verify_and_credit'], true)
+                ? (string) $row['settings']['completion_payout_mode']
+                : 'verify_and_credit';
             $row['fields'] = $fieldsByCamp[$cid] ?? [];
             $row['assigned_managers'] = $mgrsByCamp[$cid] ?? [];
             $startsOk = empty($row['starts_at']) || strtotime((string) $row['starts_at']) <= $nowTs;
@@ -143,6 +146,9 @@ class CampaignEngine
         $row['lock_ttl_seconds'] = (int) $row['lock_ttl_seconds'];
         $row['stages'] = json_decode((string) $row['stages_json'], true) ?: [];
         $row['settings'] = json_decode((string) ($row['settings_json'] ?? '{}'), true) ?: [];
+        $row['completion_payout_mode'] = in_array(($row['settings']['completion_payout_mode'] ?? ''), ['verify_only', 'verify_and_credit'], true)
+            ? (string) $row['settings']['completion_payout_mode']
+            : 'verify_and_credit';
         $row['fields'] = FormEngine::getCampaignFields($campaignId);
         $row['assigned_managers'] = self::getCampaignManagers($campaignId);
         $row['approved_agents'] = self::getCampaignApprovedAgents($campaignId);
@@ -242,6 +248,8 @@ class CampaignEngine
             $stages = ['Submitted', 'Queued', 'Assigned', 'Processing', 'In Review', 'Approved'];
         }
         $settings = is_array($input['settings'] ?? null) ? $input['settings'] : [];
+        $rawCpm = (string) ($input['completion_payout_mode'] ?? ($settings['completion_payout_mode'] ?? 'verify_and_credit'));
+        $settings['completion_payout_mode'] = in_array($rawCpm, ['verify_only', 'verify_and_credit'], true) ? $rawCpm : 'verify_and_credit';
         $fields = $input['fields'] ?? [];
         if (!is_array($fields)) {
             $fields = [];

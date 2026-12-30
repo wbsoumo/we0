@@ -223,7 +223,7 @@ class ProcessingEngine
         $pdo = Database::pdo();
         $stmt = $pdo->prepare(
             'SELECT a.*, c.title AS campaign_title, c.category AS campaign_category,
-                    c.provider_otp_enabled, c.provider_code, c.requires_admin_approval, c.stages_json,
+                    c.provider_otp_enabled, c.provider_code, c.requires_admin_approval, c.stages_json, c.settings_json AS campaign_settings_json,
                     ag.full_name AS agent_name, ag.mobile AS agent_mobile,
                     mg.full_name AS manager_name,
                     CASE WHEN a.lock_expires_at IS NOT NULL THEN TIMESTAMPDIFF(SECOND, NOW(), a.lock_expires_at) ELSE NULL END AS lock_remaining_sec
@@ -265,6 +265,11 @@ class ProcessingEngine
         $app['requires_admin_approval'] = (bool) $app['requires_admin_approval'];
         $app['form_data'] = json_decode((string) $app['form_data_json'], true) ?: [];
         $app['stages'] = json_decode((string) $app['stages_json'], true) ?: [];
+        $campSettings = json_decode((string) ($app['campaign_settings_json'] ?? '{}'), true) ?: [];
+        $app['completion_payout_mode'] = in_array(($campSettings['completion_payout_mode'] ?? ''), ['verify_only', 'verify_and_credit'], true)
+            ? (string) $campSettings['completion_payout_mode']
+            : 'verify_and_credit';
+        unset($app['campaign_settings_json']);
         $app['fields'] = FormEngine::getCampaignFields((int) $app['campaign_id']);
         $app['manager_permissions'] = $user['role_slug'] === 'field_agent' ? null : $perms;
 
@@ -598,6 +603,110 @@ class ProcessingEngine
         }
 
         return self::getApplicationDetail($appId, $manager);
+    }
+
+    public static function completeWithOutcome(int $appId, array $actor, string $outcome, string $note = '', ?int $expectedLockVersion = null): array
+    {
+        $outcome = strtolower(trim($outcome));
+        if (!in_array($outcome, ['verified', 'credited'], true)) {
+            Response::error('Completion outcome must be either verified or credited.', 422);
+        }
+        $cleanNote = Validator::cleanString($note, 500);
+
+        $cid = Database::transaction(function (PDO $pdo) use ($appId, $actor, $outcome, $cleanNote, $expectedLockVersion): int {
+            $stmt = $pdo->prepare('SELECT * FROM applications WHERE id = ? LIMIT 1 FOR UPDATE');
+            $stmt->execute([$appId]);
+            $app = $stmt->fetch();
+            if (!$app) {
+                Response::error('Application not found.', 404);
+            }
+            if ((int) ($app['assigned_manager_id'] ?? 0) !== (int) $actor['id'] && $actor['role_slug'] !== 'super_admin') {
+                Response::error('Application is not currently assigned to you.', 403);
+            }
+            if ($expectedLockVersion !== null && $expectedLockVersion > 0 && (int) ($app['lock_version'] ?? 1) !== $expectedLockVersion) {
+                Response::error('Application was modified concurrently (lock version mismatch).', 409);
+            }
+
+            $campId = (int) $app['campaign_id'];
+            self::requireManagerPermission($pdo, $campId, $actor, $outcome === 'credited' ? 'can_approve_with_credit' : 'can_complete');
+
+            $fromStatus = (string) $app['status'];
+            if (in_array($fromStatus, ['Rejected', 'Draft'], true) && $actor['role_slug'] !== 'super_admin') {
+                Response::error("Lead status ({$fromStatus}) cannot be completed.", 409);
+            }
+
+            $uid = (int) $actor['id'];
+            $deepLink = 'pulseflow://application/' . $appId . '/chat';
+
+            if ($outcome === 'credited') {
+                $targetStatus = 'Approved';
+                $pdo->prepare(
+                    'UPDATE applications
+                     SET status = "Approved",
+                         verification_status = "successful",
+                         completed_at = COALESCE(completed_at, NOW()),
+                         approved_at = COALESCE(approved_at, NOW()),
+                         lock_expires_at = NULL,
+                         lock_version = lock_version + 1
+                     WHERE id = ?'
+                )->execute([$appId]);
+
+                WalletEngine::creditCommissionForApplication($pdo, $app, $uid);
+
+                $histNote = $cleanNote !== '' ? $cleanNote : 'Completed & Credited commission to agent wallet';
+                $pdo->prepare('INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note) VALUES (?, ?, ?, ?, ?)')
+                    ->execute([$appId, $fromStatus, $targetStatus, $uid, $histNote]);
+
+                $amtText = number_format((float) $app['commission_snapshot'], 2);
+                self::addSystemChatNote($pdo, $appId, $uid, "Application marked Credited! Commission ({$amtText}) added to wallet.");
+                NotificationEngine::notifyUser(
+                    (int) $app['agent_id'],
+                    'commission_credited',
+                    'Commission Credited: ' . $app['app_uid'],
+                    "Completed & credited {$amtText} to your wallet.",
+                    'application',
+                    $appId,
+                    $deepLink
+                );
+                Security::auditLog($uid, 'application.marked_credited', 'application', $appId, ['note' => $cleanNote]);
+            } else {
+                $targetStatus = 'Verification Successful';
+                $pdo->prepare(
+                    'UPDATE applications
+                     SET status = "Verification Successful",
+                         verification_status = "successful",
+                         completed_at = COALESCE(completed_at, NOW()),
+                         lock_expires_at = NULL,
+                         lock_version = lock_version + 1
+                     WHERE id = ?'
+                )->execute([$appId]);
+
+                $histNote = $cleanNote !== '' ? $cleanNote : 'Completed & Verified (commission credit pending)';
+                $pdo->prepare('INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note) VALUES (?, ?, ?, ?, ?)')
+                    ->execute([$appId, $fromStatus, $targetStatus, $uid, $histNote]);
+
+                self::addSystemChatNote($pdo, $appId, $uid, 'Application marked Verified (pending commission credit).');
+                NotificationEngine::notifyUser(
+                    (int) $app['agent_id'],
+                    'application_verified',
+                    'Campaign Verified: ' . $app['app_uid'],
+                    'Your lead is Verified and completed.',
+                    'application',
+                    $appId,
+                    $deepLink
+                );
+                Security::auditLog($uid, 'application.marked_verified', 'application', $appId, ['note' => $cleanNote]);
+            }
+
+            if ($actor['role_slug'] === 'backend_manager') {
+                $pdo->prepare('UPDATE users SET last_heartbeat_at = NOW() WHERE id = ?')->execute([$uid]);
+            }
+
+            return $campId;
+        });
+
+        QueueEngine::autoAssignQueuedApplications($cid);
+        return self::getApplicationDetail($appId, $actor);
     }
 
     public static function managerFinalAction(int $appId, array $manager, string $action, string $note = '', ?int $expectedLockVersion = null): array

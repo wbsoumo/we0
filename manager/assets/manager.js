@@ -15,6 +15,7 @@ $(function () {
     let lastTrendChartSig = '';
     let activeAppId = 0;
     let activeLockVersion = 0;
+    let activeAppDetail = null;
     let mgrTrendChart = null;
 
     window.addEventListener('pf:unauthorized', () => {
@@ -459,6 +460,7 @@ $(function () {
 
     function renderWorkspace(a) {
         activeAppId = a.id;
+        activeAppDetail = a;
         activeLockVersion = Number(a.lock_version || 1);
         lastChatSyncToken = a.chat_sync_token || '';
         $('#mgrWorkspaceNavItem').removeClass('d-none');
@@ -827,6 +829,27 @@ $(function () {
     $(document).on('click', '.btn-proc-status', function () {
         if (!activeAppId) return;
         const status = $(this).data('status');
+        if (status === 'Processing Completed') {
+            const a = activeAppDetail || {};
+            const perms = a.manager_permissions || {};
+            const isAdmin = currentUser && currentUser.role === 'super_admin';
+            PF.openCompletionOutcomeDialog({
+                appId: activeAppId,
+                appUid: a.app_uid || `#${activeAppId}`,
+                campaignTitle: a.campaign_title || '',
+                customerName: a.customer_name || '',
+                commission: a.commission_snapshot || 0,
+                completionMode: a.completion_payout_mode || 'verify_and_credit',
+                lockVersion: activeLockVersion,
+                canVerified: isAdmin || !a.manager_permissions || Boolean(perms.can_complete),
+                canCredited: isAdmin || !a.manager_permissions || Boolean(perms.can_approve_with_credit),
+                onDone: (updated) => {
+                    if (updated) renderWorkspace(updated);
+                    loadDashboard(true);
+                }
+            });
+            return;
+        }
         PF.api('POST', `applications/${activeAppId}/status`, {
             status,
             note: $('#wsInternalNoteInput').val().trim(),

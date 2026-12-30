@@ -306,8 +306,8 @@ class _LiveQueueScreenState extends State<LiveQueueScreen> {
                       ),
                       Text(
                         drafts.isEmpty
-                            ? 'Save leads on approved campaigns for one-tap launch'
-                            : '${drafts.length} saved lead(s) ready — tap to choose & inspect',
+                            ? 'No saved drafts yet'
+                            : '${drafts.length} saved lead(s) ready',
                         style: const TextStyle(
                           color: AppColors.textMuted,
                           fontSize: 12,

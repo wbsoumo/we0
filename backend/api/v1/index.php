@@ -648,6 +648,21 @@ try {
             Response::success(['application' => $app], 'Final action completed.');
         }
 
+        if ($method === 'POST' && $idSeg !== null && $subAction === 'complete-outcome') {
+            $actor = Security::requireAuth(['backend_manager', 'super_admin']);
+            Security::requireRolePermission($actor, 'applications.process');
+            $in = getRequestInput();
+            $expectedVer = !empty($in['lock_version']) ? (int) $in['lock_version'] : null;
+            $app = ProcessingEngine::completeWithOutcome(
+                $idSeg,
+                $actor,
+                (string) ($in['outcome'] ?? ''),
+                (string) ($in['note'] ?? ''),
+                $expectedVer
+            );
+            Response::success(['application' => $app], 'Application completion recorded.');
+        }
+
         if ($idSeg !== null && ($segments[2] ?? '') === 'otp-requests') {
             $reqIdSeg = isset($segments[3]) && ctype_digit($segments[3]) ? (int) $segments[3] : null;
             $reqAction = $segments[4] ?? ($segments[3] ?? '');

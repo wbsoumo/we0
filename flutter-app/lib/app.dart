@@ -40,6 +40,7 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
   late bool _splashDone;
   int _tabIndex = 0;
   bool _otpDialogOpen = false;
+  bool _outcomeDialogOpen = false;
 
   @override
   void initState() {
@@ -104,6 +105,48 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
         }
         _otpDialogOpen = false;
         _store.dismissOtpPrompt();
+      });
+    }
+    if (_store.authenticated &&
+        _store.activeOutcomePrompt != null &&
+        !_outcomeDialogOpen &&
+        !_otpDialogOpen) {
+      final prompt = _store.activeOutcomePrompt!;
+      _outcomeDialogOpen = true;
+      FcmService.instance.playAlertBell();
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        final ctx = _navigatorKey.currentContext;
+        if (ctx != null && ctx.mounted) {
+          final isCredited = prompt['type'] == 'credited';
+          final appRec = prompt['application'] as ApplicationRecord?;
+          await showDialog<void>(
+            context: ctx,
+            builder: (dCtx) => _CampaignOutcomeDialog(
+              isCredited: isCredited,
+              title: (prompt['title'] ?? (isCredited ? 'Commission Credited' : 'Campaign Verified')).toString(),
+              subtitle: (prompt['body'] ?? '').toString(),
+              application: appRec,
+              onOpenTarget: () {
+                Navigator.of(dCtx).pop();
+                if (isCredited) {
+                  setState(() => _tabIndex = 3);
+                  _navigatorKey.currentState?.popUntil((r) => r.isFirst);
+                } else if (appRec != null) {
+                  _navigatorKey.currentState?.push(
+                    MaterialPageRoute(
+                      builder: (_) => ApplicationDetailScreen(
+                        store: _store,
+                        application: appRec,
+                      ),
+                    ),
+                  );
+                }
+              },
+            ),
+          );
+        }
+        _outcomeDialogOpen = false;
+        _store.dismissOutcomePrompt();
       });
     }
   }
@@ -608,6 +651,133 @@ class _UberLiveBannerCard extends StatelessWidget {
                       'Accept & Start',
                       style: TextStyle(fontWeight: FontWeight.w800),
                     ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CampaignOutcomeDialog extends StatelessWidget {
+  final bool isCredited;
+  final String title;
+  final String subtitle;
+  final ApplicationRecord? application;
+  final VoidCallback onOpenTarget;
+
+  const _CampaignOutcomeDialog({
+    required this.isCredited,
+    required this.title,
+    required this.subtitle,
+    this.application,
+    required this.onOpenTarget,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = isCredited ? AppColors.emerald : AppColors.blue;
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 22),
+      child: GlassCard(
+        elevated: true,
+        accentColor: accent,
+        padding: const EdgeInsets.all(20),
+        radius: 22,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                gradient: isCredited
+                    ? AppColors.emeraldGradient
+                    : AppColors.primaryGradient,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Icon(
+                isCredited ? Icons.paid_rounded : Icons.verified_rounded,
+                color: Colors.white,
+                size: 30,
+              ),
+            ),
+            const SizedBox(height: 14),
+            StatusBadge(
+              status: isCredited ? 'Approved' : 'Verification Successful',
+            ),
+            const SizedBox(height: 10),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            if (subtitle.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                subtitle,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
+            if (application != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Column(
+                  children: [
+                    Text(
+                      '${application!.appUid} • ${application!.customerName}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Payout: INR ${application!.commissionSnapshot.toStringAsFixed(0)}',
+                      style: TextStyle(
+                        color: accent,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Dismiss'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: onOpenTarget,
+                    style: FilledButton.styleFrom(backgroundColor: accent),
+                    child: Text(isCredited ? 'Open Wallet' : 'View Lead'),
                   ),
                 ),
               ],

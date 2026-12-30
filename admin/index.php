@@ -856,6 +856,13 @@ if ($basePath === '.' || $basePath === '/') {
                                     <div class="col-md-3 form-group mb-2"><label class="small font-weight-bold">Start Date</label><input type="datetime-local" class="form-control form-control-sm" id="campStartsAt"></div>
                                     <div class="col-md-3 form-group mb-2"><label class="small font-weight-bold">End Date</label><input type="datetime-local" class="form-control form-control-sm" id="campEndsAt"></div>
                                     <div class="col-md-3 form-group mb-2"><label class="small font-weight-bold">Provider Code</label><input class="form-control form-control-sm" id="campProviderCode" placeholder="e.g. bank_ekyc"></div>
+                                    <div class="col-md-3 form-group mb-2">
+                                        <label class="small font-weight-bold">Completion &amp; Commission Mode</label>
+                                        <select class="custom-select custom-select-sm" id="campCompletionMode">
+                                            <option value="verify_and_credit">Verified + Credited (Two-Option)</option>
+                                            <option value="verify_only">Verified Only (Manual Payout Later)</option>
+                                        </select>
+                                    </div>
                                     <div class="col-md-3 d-flex flex-column justify-content-end pb-2">
                                         <div class="custom-control custom-switch mb-1"><input class="custom-control-input" type="checkbox" id="campReqApproval" checked><label class="custom-control-label small" for="campReqApproval">Admin Approval</label></div>
                                         <div class="custom-control custom-switch"><input class="custom-control-input" type="checkbox" id="campProviderOtp"><label class="custom-control-label small" for="campProviderOtp">Provider OTP Flow</label></div>
@@ -1054,6 +1061,7 @@ if ($basePath === '.' || $basePath === '/') {
                                     <input type="text" class="form-control form-control-sm" id="admWsDecisionNote" placeholder="Approval / Rejection / Correction reason...">
                                 </div>
                                 <div class="col-lg-8 d-flex flex-wrap justify-content-lg-end gap-2">
+                                    <button type="button" class="btn btn-sm btn-gradient-primary" id="admWsCompleteOutcomeBtn"><i class="fas fa-check-double"></i><span>Complete (Verified / Credited)</span></button>
                                     <button type="button" class="btn btn-sm btn-outline-success btn-adm-ws-decision" data-decision="Approved" data-credit="0">Approve (No Credit)</button>
                                     <button type="button" class="btn btn-sm btn-gradient-emerald btn-adm-ws-decision" data-decision="Approved" data-credit="1"><i class="fas fa-coins"></i><span>Approve + Credit</span></button>
                                     <button type="button" class="btn btn-sm btn-outline-warning btn-adm-ws-decision" data-decision="Documents Required">Return Correction</button>

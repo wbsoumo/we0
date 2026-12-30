@@ -21,14 +21,50 @@ class GlassScaffold extends StatelessWidget {
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: appBar,
-      body: body,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          const DecoratedBox(
+            decoration: BoxDecoration(gradient: AppColors.pageBackdrop),
+          ),
+          Positioned(
+            top: -90,
+            right: -60,
+            child: IgnorePointer(
+              child: Container(
+                width: 240,
+                height: 240,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppColors.blue.withValues(alpha: 0.08),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: -100,
+            left: -70,
+            child: IgnorePointer(
+              child: Container(
+                width: 260,
+                height: 260,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppColors.sky.withValues(alpha: 0.08),
+                ),
+              ),
+            ),
+          ),
+          body,
+        ],
+      ),
       bottomNavigationBar: bottomNavigationBar,
       floatingActionButton: floatingActionButton,
     );
   }
 }
 
-/// Lightweight SaaS card surface without expensive BackdropFilter blur overhead.
+/// Lightweight glassy SaaS card surface without expensive BackdropFilter jank.
 class GlassCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -36,6 +72,7 @@ class GlassCard extends StatelessWidget {
   final Gradient? gradient;
   final double radius;
   final Color? backgroundColor;
+  final Color? accentColor;
   final bool elevated;
 
   const GlassCard({
@@ -46,6 +83,7 @@ class GlassCard extends StatelessWidget {
     this.gradient,
     this.radius = 16,
     this.backgroundColor,
+    this.accentColor,
     this.elevated = false,
   });
 
@@ -53,6 +91,13 @@ class GlassCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final borderRadius = BorderRadius.circular(radius);
     final isHero = gradient != null;
+    final tintBg = accentColor != null
+        ? Color.alphaBlend(
+            accentColor!.withValues(alpha: 0.045),
+            Colors.white.withValues(alpha: 0.94),
+          )
+        : Colors.white.withValues(alpha: 0.93);
+
     return Material(
       color: Colors.transparent,
       borderRadius: borderRadius,
@@ -67,29 +112,31 @@ class GlassCard extends StatelessWidget {
         child: Ink(
           decoration: BoxDecoration(
             gradient: gradient,
-            color: isHero ? null : (backgroundColor ?? AppColors.surface),
+            color: isHero ? null : (backgroundColor ?? tintBg),
             borderRadius: borderRadius,
             border: Border.all(
               color: isHero
-                  ? Colors.white.withValues(alpha: 0.14)
-                  : AppColors.border,
-              width: 1,
+                  ? Colors.white.withValues(alpha: 0.18)
+                  : (accentColor != null
+                        ? accentColor!.withValues(alpha: 0.28)
+                        : AppColors.border),
+              width: 1.1,
             ),
             boxShadow: elevated || isHero
                 ? [
                     BoxShadow(
-                      color: const Color(
-                        0xFF0F172A,
-                      ).withValues(alpha: isHero ? 0.14 : 0.05),
-                      blurRadius: isHero ? 20 : 12,
-                      offset: const Offset(0, 6),
+                      color: AppColors.blueDark.withValues(
+                        alpha: isHero ? 0.20 : 0.08,
+                      ),
+                      blurRadius: isHero ? 22 : 16,
+                      offset: const Offset(0, 8),
                     ),
                   ]
                 : [
                     BoxShadow(
-                      color: const Color(0xFF0F172A).withValues(alpha: 0.025),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
+                      color: AppColors.blue.withValues(alpha: 0.06),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
                     ),
                   ],
           ),
@@ -327,6 +374,16 @@ class StatusBadge extends StatelessWidget {
 
   const StatusBadge({super.key, required this.status});
 
+  String get _displayLabel {
+    return switch (status) {
+      'Verification Successful' => 'Verified',
+      'Approved' => 'Credited',
+      'Processing Completed' => 'Completed',
+      'Pending Admin Review' => 'Admin Review',
+      _ => status,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final (bg, fg, border) = _palette(status);
@@ -347,7 +404,7 @@ class StatusBadge extends StatelessWidget {
           ),
           const SizedBox(width: 5),
           Text(
-            status,
+            _displayLabel,
             style: TextStyle(
               color: fg,
               fontSize: 11,
