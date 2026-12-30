@@ -865,7 +865,8 @@ $(function () {
 
         $('#admWsTitle').text(`${a.app_uid} • ${a.campaign_title}`);
         $('#admWsSub').text(`Submitted: ${a.submitted_at || a.created_at || '-'} • Updated: ${a.updated_at || '-'}`);
-        $('#admWsCommissionBadge').text(`Commission: ${PF.money(a.commission_snapshot)}`);
+        const creditedAmt = Number(a.credited_commission || 0);
+        $('#admWsCommissionBadge').text(`Commission: ${PF.money(a.commission_snapshot)} (${creditedAmt > 0 ? 'Credited' : 'Uncredited'})`);
         $('#admWsStatusBadge').html(PF.statusBadge(a.status));
 
         $('#admWsCustomerName').text(a.customer_name || '-');
@@ -971,9 +972,11 @@ $(function () {
                 <div>${PF.esc(n.note)}</div>
             </li>`).join('') || '<li class="list-group-item px-0 text-muted">No internal remarks.</li>');
 
-        // Only show Admin review approval controls when lead is awaiting Admin Review (not when already Approved/Rejected)
-        const needsAdminDecision = ['Pending Admin Review', 'Processing Completed', 'Verification Successful', 'In Review'].includes(a.status);
+        // Show Admin approval / credit actions for Re-Verify, Pending Review, or Approved leads not yet credited
+        const isUncreditedApproved = a.status === 'Approved' && Number(a.credited_commission || 0) <= 0;
+        const needsAdminDecision = ['Pending Admin Review', 'Processing Completed', 'Verification Successful', 'In Review', 'Re-Verify', 'Processing'].includes(a.status) || isUncreditedApproved;
         $('#admWsPendingActionsFooter').toggleClass('d-none', !needsAdminDecision);
+        $('#admWsPendingActionsFooter .btn-adm-ws-decision[data-decision="Approved"][data-credit="0"]').toggleClass('d-none', a.status === 'Approved');
     }
 
     let lastAdminAppDetail = null;

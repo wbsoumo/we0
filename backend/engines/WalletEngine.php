@@ -57,6 +57,11 @@ class WalletEngine
     public static function creditCommissionForApplication(PDO $pdo, array $app, int $adminId): void
     {
         $amount = (float) ($app['commission_snapshot'] ?? 0);
+        if ($amount <= 0 && !empty($app['campaign_id'])) {
+            $cStmt = $pdo->prepare('SELECT commission_amount FROM campaigns WHERE id = ? LIMIT 1');
+            $cStmt->execute([(int) $app['campaign_id']]);
+            $amount = (float) ($cStmt->fetchColumn() ?: 0);
+        }
         if ($amount <= 0) {
             return;
         }
@@ -68,14 +73,13 @@ class WalletEngine
         // Lock wallet row to prevent race conditions
         $pdo->prepare('SELECT id FROM wallets WHERE id = ? FOR UPDATE')->execute([$walletId]);
 
-        $dup = $pdo->prepare(
-            'SELECT id FROM wallet_transactions
-             WHERE application_id = ? AND tx_type = "credit" AND category = "commission"
-             LIMIT 1'
-        );
-        $dup->execute([$appId]);
-        if ($dup->fetchColumn() !== false) {
-            return; // Prevent duplicate commission credits
+        $alreadyNet = self::getNetApplicationCommission($pdo, $appId);
+        if ($alreadyNet >= $amount) {
+            return; // Net commission already credited and not reversed
+        }
+        $creditAmount = round($amount - max(0.0, $alreadyNet), 2);
+        if ($creditAmount <= 0) {
+            return;
         }
 
         $refId = 'COM_' . strtoupper(bin2hex(random_bytes(6)));
@@ -88,7 +92,7 @@ class WalletEngine
             $walletId,
             $agentId,
             $appId,
-            $amount,
+            $creditAmount,
             $refId,
             'Commission credited for approved application ' . $app['app_uid'],
             $adminId,
@@ -97,7 +101,7 @@ class WalletEngine
         NotificationEngine::notifyUser(
             $agentId,
             'commission_credited',
-            'Commission Credited: ' . number_format($amount, 2),
+            'Commission Credited: ' . number_format($creditAmount, 2),
             'Credited to your wallet for ' . $app['app_uid'],
             'wallet',
             $walletId,

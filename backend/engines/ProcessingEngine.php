@@ -404,12 +404,14 @@ class ProcessingEngine
         $app['review_url'] = !empty($app['review_token']) ? self::buildReviewUrl((string) $app['review_token']) : null;
         $app['can_agent_mark_complete'] = self::canAgentMarkCompleteRow($app);
         $app['is_session_completed'] = !empty($app['completed_at']) || !empty($app['agent_completed_at']);
+        $app['credited_commission'] = WalletEngine::getNetApplicationCommission($pdo, $appId);
 
         $app['chat_sync_token'] = sha1(
             implode('|', $syncParts)
             . '#' . $app['status']
             . '#' . (string) ($app['session_action'] ?? '')
             . '#' . (string) ($app['dispute_status'] ?? 'none')
+            . '#' . (string) $app['credited_commission']
             . '#' . (string) ($app['completed_at'] ?? '')
             . '#' . (string) ($app['agent_completed_at'] ?? '')
             . '#' . count($reviews)
@@ -2475,6 +2477,13 @@ class ProcessingEngine
             }
             $fromStatus = (string) $app['status'];
 
+            $reversedAmt = WalletEngine::reverseCommissionForApplication(
+                $pdo,
+                $app,
+                $uid,
+                $cleanNote !== '' ? $cleanNote : 'Commission reversed during Re-Verify'
+            );
+
             $pdo->prepare(
                 'UPDATE applications
                  SET status = "Re-Verify",
@@ -2490,7 +2499,12 @@ class ProcessingEngine
                  WHERE id = ?'
             )->execute([$appId]);
 
-            $histNote = $cleanNote !== '' ? ('Admin opened Re-Verify: ' . $cleanNote) : 'Admin marked application for Re-Verify (Start Application reopened)';
+            $histNote = $cleanNote !== ''
+                ? ('Admin opened Re-Verify: ' . $cleanNote)
+                : 'Admin marked application for Re-Verify (Start Application reopened)';
+            if ($reversedAmt > 0) {
+                $histNote .= ' • Commission (' . number_format($reversedAmt, 2) . ') reversed pending re-approval';
+            }
             $pdo->prepare(
                 'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
                  VALUES (?, ?, "Re-Verify", ?, ?)'
