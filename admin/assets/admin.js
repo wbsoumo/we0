@@ -1144,7 +1144,7 @@ $(function () {
                     ['Assigned', a.counts.assigned, 'text-primary'],
                     ['Processing', a.counts.processing, 'text-primary'],
                     ['OTP Pending', a.counts.verification_pending, 'text-warning'],
-                    ['Avg Wait', (a.counts.avg_wait_seconds || 0) + 's', 'text-secondary'],
+                    ['Avg Wait', PF.formatDuration(a.counts.avg_wait_seconds || 0), 'text-secondary'],
                     ['Online Managers', liveMgrs, 'text-success']
                 ];
                 $('#adminQueueAnalyticsRow').html(qCards.map(([lbl, val, cls]) => `
@@ -1185,7 +1185,7 @@ $(function () {
             lastQueueRowsSig = rowSig;
             $('#queueTableBody').html(q.map(item => `
                 <tr data-app-id="${item.id}">
-                    <td class="font-weight-bold">#${item.queue_position || '-'}</td>
+                    <td class="font-weight-bold">${item.queue_position ? ('#' + item.queue_position) : '<span class="badge badge-status pf-pill-indigo">Active</span>'}</td>
                     <td><span class="badge badge-light border">P${item.priority || 1}</span></td>
                     <td class="mono font-weight-bold"><a href="#" class="text-decoration-none btn-view-app" data-id="${item.id}">${PF.esc(item.app_uid)}</a></td>
                     <td>${PF.esc(item.campaign_title)}</td>
@@ -1194,7 +1194,7 @@ $(function () {
                     <td>${PF.esc(item.manager_name || 'Unassigned')}${item.manager_availability ? ' ' + PF.statusBadge(item.manager_availability) : ''}</td>
                     <td class="pf-lock-ttl">${item.lock_remaining_sec > 0 ? item.lock_remaining_sec + 's' : '-'}</td>
                     <td>${PF.statusBadge(item.status)}</td>
-                    <td class="text-right"><div class="pf-actions"><button class="btn btn-sm btn-outline-primary btn-open-assign" data-id="${item.id}" data-uid="${PF.esc(item.app_uid)}">${item.assigned_manager_id ? 'Reassign' : 'Assign'}</button></div></td>
+                    <td class="text-right"><div class="pf-actions"><button class="btn btn-sm btn-outline-secondary btn-view-app" data-id="${item.id}">Inspect</button><button class="btn btn-sm btn-outline-primary btn-open-assign" data-id="${item.id}" data-uid="${PF.esc(item.app_uid)}">${item.assigned_manager_id ? 'Reassign' : 'Assign'}</button></div></td>
                 </tr>`).join('') || '<tr><td colspan="10" class="text-center text-muted py-4">Queue is empty.</td></tr>');
         });
     }

@@ -25,7 +25,7 @@ if ($basePath === '.' || $basePath === '/') {
     <link rel="icon" type="image/png" href="<?= Security::e($basePath) ?>/assets/img/logo-pulseflow.png">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/admin-lte@3.2/dist/css/adminlte.min.css" crossorigin="anonymous">
-    <link rel="stylesheet" href="<?= Security::e($basePath) ?>/shared/css/saas.css">
+    <link rel="stylesheet" href="<?= Security::e($basePath) ?>/shared/css/saas.css?v=<?= (int) @filemtime(__DIR__ . '/shared/css/saas.css') ?>">
 </head>
 <body class="pf-session-body saas-bg">
 
@@ -45,7 +45,7 @@ if ($basePath === '.' || $basePath === '/') {
 </div>
 
 <!-- Main Focused Session UI -->
-<div id="sessionShell" class="d-none flex-column h-100" style="display:flex;">
+<div id="sessionShell" class="d-none flex-column h-100 w-100">
     <!-- Top Session Header -->
     <header class="pf-session-topbar">
         <div class="d-flex align-items-center gap-2 min-width-0">
@@ -102,7 +102,7 @@ if ($basePath === '.' || $basePath === '/') {
             <div class="wa-chat-canvas" id="sessChatCanvas"></div>
 
             <div class="p-2 px-3 border-top" style="background:#f8faff;">
-                <div id="sessChatFilePreview" class="d-none small text-primary bg-white border rounded px-2 py-1 mb-2 d-flex justify-content-between align-items-center">
+                <div id="sessChatFilePreview" class="d-none small text-primary bg-white border rounded px-2 py-1 mb-2 justify-content-between align-items-center">
                     <span id="sessChatFileName" class="text-truncate"></span>
                     <button type="button" class="close" id="sessChatFileClear" aria-label="Clear"><span aria-hidden="true">&times;</span></button>
                 </div>
@@ -132,12 +132,11 @@ if ($basePath === '.' || $basePath === '/') {
                         <button type="button" class="btn btn-xs btn-outline-info sess-otp-preset" data-label="Aadhaar eKYC OTP">Aadhaar OTP</button>
                         <button type="button" class="btn btn-xs btn-outline-secondary sess-otp-preset" data-label="Bank Login / Mandate OTP">Bank OTP</button>
                     </div>
-                    <div class="input-group input-group-sm mb-3">
-                        <input type="text" class="form-control" id="sessOtpPurposeInput" value="Customer Verification OTP" placeholder="OTP request label...">
-                        <div class="input-group-append">
-                            <button type="button" class="btn btn-gradient-primary" id="sessRequestOtpBtn"><i class="fas fa-key"></i><span>Request OTP</span></button>
-                        </div>
+                    <div class="form-group mb-2">
+                        <label class="small font-weight-bold text-secondary mb-1" for="sessOtpPurposeInput">OTP Request Purpose</label>
+                        <input type="text" class="form-control form-control-sm" id="sessOtpPurposeInput" value="Customer Verification OTP" placeholder="OTP request label...">
                     </div>
+                    <button type="button" class="btn btn-sm btn-gradient-primary btn-block mb-3" id="sessRequestOtpBtn"><i class="fas fa-key"></i><span>Request OTP</span></button>
                     <div id="sessOtpRequestsList" class="vstack gap-2 small"></div>
                 </div>
             </div>
@@ -157,9 +156,11 @@ if ($basePath === '.' || $basePath === '/') {
         <nav class="pf-session-rail" aria-label="Session tools">
             <button type="button" class="pf-rail-btn" id="btnToggleInfoDrawer" title="Customer Details & Documents (i)">
                 <i class="fas fa-info-circle"></i>
+                <span style="font-size:0.6rem;font-weight:700;line-height:1;">Info</span>
             </button>
             <button type="button" class="pf-rail-btn" id="btnSessManualSync" title="Sync Chat Now">
                 <i class="fas fa-sync-alt"></i>
+                <span style="font-size:0.6rem;font-weight:700;line-height:1;">Sync</span>
             </button>
         </nav>
 
@@ -228,7 +229,7 @@ if ($basePath === '.' || $basePath === '/') {
 
 <script src="https://code.jquery.com/jquery-3.7.1.min.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
-<script src="<?= Security::e($basePath) ?>/shared/js/saas-core.js"></script>
-<script src="<?= Security::e($basePath) ?>/shared/js/session-workspace.js"></script>
+<script src="<?= Security::e($basePath) ?>/shared/js/saas-core.js?v=<?= (int) @filemtime(__DIR__ . '/shared/js/saas-core.js') ?>"></script>
+<script src="<?= Security::e($basePath) ?>/shared/js/session-workspace.js?v=<?= (int) @filemtime(__DIR__ . '/shared/js/session-workspace.js') ?>"></script>
 </body>
 </html>

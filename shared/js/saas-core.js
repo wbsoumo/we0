@@ -207,6 +207,7 @@ window.PulseFlow = (function ($) {
 
     $(document).on('submit', 'form', function () {
         const $form = $(this);
+        if ($form.attr('id') === 'pfConfirmForm' || $form.attr('data-no-busy') === '1') return;
         const $btn = $form.find('button[type="submit"]:visible').first();
         if (!$btn.length || $btn.data('pfBusy')) return;
         const origHtml = $btn.html();
@@ -372,6 +373,17 @@ window.PulseFlow = (function ($) {
         });
     }
 
+    function formatDuration(sec) {
+        const s = Math.max(0, Math.round(Number(sec || 0)));
+        if (s < 60) return `${s}s`;
+        const m = Math.floor(s / 60);
+        if (m < 60) return `${m}m ${s % 60}s`;
+        const h = Math.floor(m / 60);
+        if (h < 24) return `${h}h ${m % 60}m`;
+        const d = Math.floor(h / 24);
+        return `${d}d ${h % 24}h`;
+    }
+
     return {
         esc,
         setCsrf,
@@ -380,6 +392,7 @@ window.PulseFlow = (function ($) {
         toast,
         confirmDialog,
         startApplicationSessionFlow,
+        formatDuration,
         avatar,
         statusBadge,
         money,

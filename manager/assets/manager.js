@@ -385,7 +385,7 @@ $(function () {
                 }
                 return `
                     <tr data-app-id="${q.id}">
-                        <td class="font-weight-bold">#${q.queue_position || '-'}</td>
+                        <td class="font-weight-bold">${q.queue_position ? ('#' + q.queue_position) : '<span class="badge badge-status pf-pill-indigo">Active</span>'}</td>
                         <td><span class="badge badge-light border">P${q.priority || 1}</span></td>
                         <td class="mono font-weight-bold">${PF.esc(q.app_uid)}</td>
                         <td>${PF.esc(q.campaign_title)}</td>
@@ -850,14 +850,14 @@ $(function () {
         const f = this.files && this.files[0];
         if (f) {
             $('#wsChatFileName').text(f.name);
-            $('#wsChatFilePreview').removeClass('d-none');
+            $('#wsChatFilePreview').removeClass('d-none').addClass('d-flex');
         } else {
-            $('#wsChatFilePreview').addClass('d-none');
+            $('#wsChatFilePreview').removeClass('d-flex').addClass('d-none');
         }
     });
     $('#wsChatFileClear').on('click', function () {
         $('#wsChatFileInput').val('');
-        $('#wsChatFilePreview').addClass('d-none');
+        $('#wsChatFilePreview').removeClass('d-flex').addClass('d-none');
     });
 
     $('#procNoteInput').on('input', function () {
@@ -894,7 +894,7 @@ $(function () {
         req.done(res => {
             $('#procNoteInput').val('').css('height', '46px');
             $('#wsChatFileInput').val('');
-            $('#wsChatFilePreview').addClass('d-none');
+            $('#wsChatFilePreview').removeClass('d-flex').addClass('d-none');
             renderWorkspace(res.application);
         }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to send message.', 'error'));
     });

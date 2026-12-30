@@ -16,7 +16,7 @@ $(function () {
     };
 
     function showGate(title, msg) {
-        $('#sessionShell').removeClass('d-flex').addClass('d-none').hide();
+        $('#sessionShell').removeClass('d-flex').addClass('d-none');
         $('#sessionGateTitle').text(title);
         $('#sessionGateMsg').text(msg);
         $('#sessionGate').removeClass('d-none');
@@ -58,7 +58,7 @@ $(function () {
             currentUser = u;
             PF.setCsrf(res.csrf_token);
             $('#sessionGate').addClass('d-none');
-            $('#sessionShell').removeClass('d-none').show();
+            $('#sessionShell').removeClass('d-none').addClass('d-flex');
             startSessionTimer();
             fetchSessionState(false);
             startSyncPolling();
@@ -256,14 +256,14 @@ $(function () {
         const f = this.files && this.files[0];
         if (f) {
             $('#sessChatFileName').text(f.name);
-            $('#sessChatFilePreview').removeClass('d-none');
+            $('#sessChatFilePreview').removeClass('d-none').addClass('d-flex');
         } else {
-            $('#sessChatFilePreview').addClass('d-none');
+            $('#sessChatFilePreview').removeClass('d-flex').addClass('d-none');
         }
     });
     $('#sessChatFileClear').on('click', function () {
         $('#sessChatFileInput').val('');
-        $('#sessChatFilePreview').addClass('d-none');
+        $('#sessChatFilePreview').removeClass('d-flex').addClass('d-none');
     });
 
     $('#sessChatForm').on('submit', function (e) {
@@ -287,7 +287,7 @@ $(function () {
         req.done(res => {
             $('#sessChatInput').val('').css('height', '46px');
             $('#sessChatFileInput').val('');
-            $('#sessChatFilePreview').addClass('d-none');
+            $('#sessChatFilePreview').removeClass('d-flex').addClass('d-none');
             if (res.application) renderSession(res.application);
         }).fail(xhr => PF.toast(xhr.responseJSON?.message || 'Failed to send message.', 'error'));
     });

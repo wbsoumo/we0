@@ -897,11 +897,15 @@ class QueueEngine
                        c.title AS campaign_title,
                        ag.full_name AS agent_name,
                        mg.full_name AS manager_name,
-                       mg.availability_status AS manager_availability,
-                       (SELECT COUNT(*) FROM applications q
-                        WHERE q.campaign_id = a.campaign_id AND q.status = "Queued"
-                          AND (q.priority > a.priority OR (q.priority = a.priority AND (q.queue_number < a.queue_number OR (q.queue_number = a.queue_number AND q.id <= a.id))))
-                       ) AS queue_position
+                       CASE WHEN mg.availability_status != "offline" AND mg.last_heartbeat_at IS NOT NULL AND mg.last_heartbeat_at >= DATE_SUB(NOW(), INTERVAL 90 SECOND) THEN mg.availability_status WHEN mg.id IS NOT NULL THEN "offline" ELSE NULL END AS manager_availability,
+                       CASE
+                           WHEN a.status = "Queued" THEN (
+                               SELECT COUNT(*) FROM applications q
+                               WHERE q.campaign_id = a.campaign_id AND q.status = "Queued"
+                                 AND (q.priority > a.priority OR (q.priority = a.priority AND (q.queue_number < a.queue_number OR (q.queue_number = a.queue_number AND q.id <= a.id))))
+                           )
+                           ELSE NULL
+                       END AS queue_position
                 FROM applications a
                 INNER JOIN campaigns c ON c.id = a.campaign_id
                 INNER JOIN users ag ON ag.id = a.agent_id
@@ -974,6 +978,13 @@ class QueueEngine
         );
         $mStmt->execute([$hbTtl]);
         $managers = $mStmt->fetchAll();
+        foreach ($managers as &$mgrRow) {
+            $mgrRow['is_live'] = (int) ($mgrRow['is_live'] ?? 0);
+            if ($mgrRow['is_live'] !== 1) {
+                $mgrRow['availability_status'] = 'offline';
+            }
+        }
+        unset($mgrRow);
 
         $counts = [
             'queued'               => (int) ($countsRow['queued_count'] ?? 0),

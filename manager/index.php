@@ -25,7 +25,7 @@ if ($basePath === '.' || $basePath === '/') {
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/admin-lte@3.2/dist/css/adminlte.min.css" crossorigin="anonymous">
-    <link rel="stylesheet" href="<?= Security::e($basePath) ?>/shared/css/saas.css">
+    <link rel="stylesheet" href="<?= Security::e($basePath) ?>/shared/css/saas.css?v=<?= (int) @filemtime(dirname(__DIR__) . '/shared/css/saas.css') ?>">
 </head>
 <body class="hold-transition sidebar-mini layout-fixed saas-bg">
 
@@ -54,12 +54,12 @@ if ($basePath === '.' || $basePath === '/') {
                 </div>
                 <form id="managerLoginForm">
                     <div class="form-group mb-3">
-                        <label class="small font-weight-bold text-secondary">Email or Mobile</label>
-                        <input type="text" class="form-control" id="loginIdentifier" placeholder="manager@pulseflow.in" required>
+                        <label class="small font-weight-bold text-secondary" for="loginIdentifier">Email or Mobile</label>
+                        <input type="text" class="form-control" id="loginIdentifier" autocomplete="username" placeholder="manager@pulseflow.in" required>
                     </div>
                     <div class="form-group mb-4">
-                        <label class="small font-weight-bold text-secondary">Password</label>
-                        <input type="password" class="form-control" id="loginPassword" placeholder="Enter password" required>
+                        <label class="small font-weight-bold text-secondary" for="loginPassword">Password</label>
+                        <input type="password" class="form-control" id="loginPassword" autocomplete="current-password" placeholder="Enter password" required>
                     </div>
                     <button type="submit" class="btn btn-gradient-primary btn-block py-2">Sign In <i class="fas fa-arrow-right ml-1"></i></button>
                 </form>
@@ -107,7 +107,7 @@ if ($basePath === '.' || $basePath === '/') {
         </a>
 
         <div class="sidebar d-flex flex-column" style="height:calc(100vh - 57px);">
-            <nav class="mt-2 flex-fill" style="overflow-y:auto;">
+            <nav class="mt-2 flex-fill" style="min-height:0;overflow-y:auto;overflow-x:hidden;">
                 <ul class="nav nav-pills nav-sidebar flex-column nav-child-indent" id="managerNav" data-widget="treeview" role="menu">
                     <li class="nav-header">Workspace</li>
                     <li class="nav-item">
@@ -467,7 +467,7 @@ if ($basePath === '.' || $basePath === '/') {
                                 <div class="card-body d-flex flex-column">
                                     <div class="wa-chat-canvas flex-fill mb-2" id="wsChatMessages"></div>
 
-                                    <div id="wsChatFilePreview" class="d-none small text-primary bg-light border rounded px-2 py-1 mb-2 d-flex justify-content-between align-items-center">
+                                    <div id="wsChatFilePreview" class="d-none small text-primary bg-light border rounded px-2 py-1 mb-2 justify-content-between align-items-center">
                                         <span id="wsChatFileName" class="text-truncate"></span>
                                         <button type="button" class="close" id="wsChatFileClear" aria-label="Clear"><span aria-hidden="true">&times;</span></button>
                                     </div>
@@ -535,7 +535,7 @@ if ($basePath === '.' || $basePath === '/') {
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/admin-lte@3.2/dist/js/adminlte.min.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" crossorigin="anonymous"></script>
-<script src="<?= Security::e($basePath) ?>/shared/js/saas-core.js"></script>
-<script src="<?= Security::e($scriptDir) ?>/assets/manager.js"></script>
+<script src="<?= Security::e($basePath) ?>/shared/js/saas-core.js?v=<?= (int) @filemtime(dirname(__DIR__) . '/shared/js/saas-core.js') ?>"></script>
+<script src="<?= Security::e($scriptDir) ?>/assets/manager.js?v=<?= (int) @filemtime(__DIR__ . '/assets/manager.js') ?>"></script>
 </body>
 </html>

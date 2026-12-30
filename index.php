@@ -24,7 +24,7 @@ if ($basePath === '.' || $basePath === '/') {
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/admin-lte@3.2/dist/css/adminlte.min.css" crossorigin="anonymous">
-    <link rel="stylesheet" href="<?= Security::e($basePath) ?>/shared/css/saas.css">
+    <link rel="stylesheet" href="<?= Security::e($basePath) ?>/shared/css/saas.css?v=<?= (int) @filemtime(__DIR__ . '/shared/css/saas.css') ?>">
 </head>
 <body class="saas-bg d-flex align-items-center py-5" style="min-height:100vh;">
 <div class="container" style="max-width: 1020px;">
