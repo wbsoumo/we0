@@ -2175,11 +2175,12 @@ class ProcessingEngine
         $communication = self::validateRatingScore($input['q_communication'] ?? $overall, 'Communication');
         $speed = self::validateRatingScore($input['q_speed'] ?? $overall, 'Response speed');
         $adminMsg = Validator::cleanString((string) ($input['admin_message'] ?? ''), 1500);
+        $markCompleted = !empty($input['mark_completed']);
 
         $uid = (int) $user['id'];
         $roleSlug = (string) ($user['role_slug'] ?? 'field_agent');
 
-        Database::transaction(function (PDO $pdo) use ($appId, $uid, $roleSlug, $overall, $behavior, $professionalism, $communication, $speed, $adminMsg): void {
+        Database::transaction(function (PDO $pdo) use ($appId, $uid, $roleSlug, $overall, $behavior, $professionalism, $communication, $speed, $adminMsg, $markCompleted): void {
             $stmt = $pdo->prepare('SELECT * FROM applications WHERE id = ? LIMIT 1 FOR UPDATE');
             $stmt->execute([$appId]);
             $app = $stmt->fetch();
@@ -2213,6 +2214,21 @@ class ProcessingEngine
             }
 
             self::ensureReviewToken($pdo, $app);
+
+            if ($markCompleted && empty($app['completed_at'])) {
+                $pdo->prepare(
+                    'UPDATE applications
+                     SET completed_at = NOW(),
+                         lock_expires_at = NULL,
+                         lock_version = lock_version + 1
+                     WHERE id = ?'
+                )->execute([$appId]);
+                $pdo->prepare(
+                    'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
+                     VALUES (?, ?, ?, ?, ?)'
+                )->execute([$appId, (string) $app['status'], (string) $app['status'], $uid, 'Session marked as completed with behavior rating']);
+                Security::auditLog($uid, 'application.session_completed', 'application', $appId);
+            }
 
             // Determine who is being reviewed:
             // Field Agent reviews the assigned Manager (handler), whereas Manager/Admin reviews the Field Agent.

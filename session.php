@@ -65,23 +65,6 @@ if ($basePath === '.' || $basePath === '/') {
             </div>
             <span class="badge badge-light border mono px-2 py-1 d-none d-md-inline-flex" id="sessLockBadge">-</span>
             <span class="pf-live-pill d-none d-sm-inline-flex"><span class="pf-live-dot"></span><span>Live Sync</span></span>
-            <button type="button" class="btn btn-sm btn-gradient-emerald" id="sessMarkCompleteBtn">
-                <i class="fas fa-check-circle"></i><span>Mark as Completed</span>
-            </button>
-            <div class="btn-group" id="sessFinalDropdownWrap">
-                <button type="button" class="btn btn-sm btn-outline-light dropdown-toggle" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-                    <span>Actions</span>
-                </button>
-                <div class="dropdown-menu dropdown-menu-right">
-                    <a class="dropdown-item sess-final-act" href="#" data-action="push_admin_review" data-perm="can_push_admin_review"><i class="fas fa-paper-plane text-warning mr-2"></i>Push for Admin Review</a>
-                    <a class="dropdown-item sess-status-act" href="#" data-status="Documents Required" data-perm="can_update_status"><i class="fas fa-file-upload text-warning mr-2"></i>Request Re-Upload Docs</a>
-                    <a class="dropdown-item sess-final-act" href="#" data-action="direct_approve" data-perm="can_direct_approve"><i class="fas fa-check text-success mr-2"></i>Direct Approve</a>
-                    <a class="dropdown-item sess-final-act" href="#" data-action="approve_with_credit" data-perm="can_approve_with_credit"><i class="fas fa-coins text-success mr-2"></i>Approve + Credit Balance</a>
-                    <a class="dropdown-item sess-final-act" href="#" data-action="hold" data-perm="can_hold"><i class="fas fa-pause-circle text-secondary mr-2"></i>Put On Hold</a>
-                    <div class="dropdown-divider"></div>
-                    <a class="dropdown-item text-danger sess-final-act" href="#" data-action="reject" data-perm="can_reject"><i class="fas fa-times-circle mr-2"></i>Reject Application</a>
-                </div>
-            </div>
         </div>
     </header>
 
@@ -98,43 +81,6 @@ if ($basePath === '.' || $basePath === '/') {
                     </div>
                 </div>
                 <span class="badge badge-status pf-pill-indigo"><i class="fas fa-check-double mr-1"></i>Read Receipts On</span>
-            </div>
-
-            <!-- Inline Quick Actions Bar while Chat is Ongoing & Not Completed -->
-            <div id="sessQuickActionsBar" class="px-3 py-2 border-bottom d-flex flex-wrap align-items-center justify-content-between gap-2" style="background:#ffffff;">
-                <div class="d-flex flex-wrap align-items-center gap-1">
-                    <span class="small font-weight-bold text-secondary mr-1"><i class="fas fa-bolt text-warning mr-1"></i>Session Actions:</span>
-                    <button type="button" class="btn btn-xs btn-outline-primary sess-final-act" data-action="push_admin_review" data-perm="can_push_admin_review">
-                        <i class="fas fa-paper-plane mr-1"></i>Push to Admin
-                    </button>
-                    <button type="button" class="btn btn-xs btn-outline-success sess-final-act" data-action="approve_with_credit" data-perm="can_approve_with_credit">
-                        <i class="fas fa-coins mr-1"></i>Approve + Credit
-                    </button>
-                    <button type="button" class="btn btn-xs btn-outline-success sess-final-act" data-action="direct_approve" data-perm="can_direct_approve">
-                        <i class="fas fa-check mr-1"></i>Direct Approve
-                    </button>
-                    <button type="button" class="btn btn-xs btn-outline-warning sess-status-act" data-status="Documents Required" data-perm="can_update_status">
-                        <i class="fas fa-file-upload mr-1"></i>Docs Req
-                    </button>
-                    <button type="button" class="btn btn-xs btn-outline-secondary sess-final-act" data-action="hold" data-perm="can_hold">
-                        <i class="fas fa-pause-circle mr-1"></i>Hold
-                    </button>
-                    <button type="button" class="btn btn-xs btn-outline-danger sess-final-act" data-action="reject" data-perm="can_reject">
-                        <i class="fas fa-times-circle mr-1"></i>Reject
-                    </button>
-                </div>
-                <span class="badge badge-light border text-muted d-none" id="sessChosenActionPill"></span>
-            </div>
-
-            <!-- Completed & Review Hyperlink Banner -->
-            <div id="sessCompletedBanner" class="px-3 py-2 border-bottom d-none justify-content-between align-items-center flex-wrap gap-2" style="background:#ecfdf5;">
-                <div class="d-flex align-items-center gap-2 small">
-                    <i class="fas fa-check-circle text-success"></i>
-                    <span class="font-weight-bold text-success" id="sessCompletedText">Session Completed</span>
-                </div>
-                <a href="#" target="_blank" id="sessReviewHyperlink" class="btn btn-xs btn-primary font-weight-bold">
-                    <i class="fas fa-star text-warning mr-1"></i><span>Open Review Page &amp; Rate Agent &rarr;</span>
-                </a>
             </div>
 
             <div class="wa-chat-canvas" id="sessChatCanvas"></div>
@@ -181,9 +127,40 @@ if ($basePath === '.' || $basePath === '/') {
 
             <div class="pf-inset-card p-3 mt-auto">
                 <div class="small font-weight-bold text-secondary mb-2">Finish Session</div>
-                <button type="button" class="btn btn-sm btn-gradient-emerald btn-block mb-2" id="sessSideCompleteBtn">
+
+                <!-- Step 1: Session Actions (Shown first until an action is submitted) -->
+                <div id="sessSideActionsBox" class="mb-2">
+                    <div class="d-flex flex-wrap gap-1 mb-2" style="gap:0.4rem;">
+                        <button type="button" class="btn btn-xs btn-outline-primary flex-fill sess-final-act" data-action="push_admin_review" data-perm="can_push_admin_review">
+                            <i class="fas fa-paper-plane mr-1"></i>Push to Admin
+                        </button>
+                        <button type="button" class="btn btn-xs btn-outline-success flex-fill sess-final-act" data-action="approve_with_credit" data-perm="can_approve_with_credit">
+                            <i class="fas fa-coins mr-1"></i>Approve + Credit
+                        </button>
+                        <button type="button" class="btn btn-xs btn-outline-success flex-fill sess-final-act" data-action="direct_approve" data-perm="can_direct_approve">
+                            <i class="fas fa-check mr-1"></i>Direct Approve
+                        </button>
+                        <button type="button" class="btn btn-xs btn-outline-warning flex-fill sess-status-act" data-status="Documents Required" data-perm="can_update_status">
+                            <i class="fas fa-file-upload mr-1"></i>Docs Req
+                        </button>
+                        <button type="button" class="btn btn-xs btn-outline-secondary flex-fill sess-final-act" data-action="hold" data-perm="can_hold">
+                            <i class="fas fa-pause-circle mr-1"></i>Hold
+                        </button>
+                        <button type="button" class="btn btn-xs btn-outline-danger flex-fill sess-final-act" data-action="reject" data-perm="can_reject">
+                            <i class="fas fa-times-circle mr-1"></i>Reject
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Step 2: Mark as Completed (Shown only after Session Actions are submitted) -->
+                <button type="button" class="btn btn-sm btn-gradient-emerald btn-block mb-2 d-none" id="sessSideCompleteBtn">
                     <i class="fas fa-check-circle"></i><span>Mark as Completed</span>
                 </button>
+
+                <div id="sessSideCompletedBadge" class="alert alert-success py-1 px-2 small mb-2 d-none">
+                    <i class="fas fa-check-circle mr-1"></i><span>Session Completed</span>
+                </div>
+
                 <button type="button" class="btn btn-sm btn-outline-primary btn-block" id="sessSideOpenInfoBtn">
                     <i class="fas fa-info-circle"></i><span>View &amp; Download Customer Details</span>
                 </button>
@@ -239,6 +216,52 @@ if ($basePath === '.' || $basePath === '/') {
                 <h6 class="small font-weight-bold text-uppercase text-muted mb-2"><i class="fas fa-folder-open mr-1"></i>Uploaded Documents</h6>
                 <div class="row" id="sessDrawerDocs"></div>
             </div>
+        </div>
+    </div>
+</div>
+
+<!-- Mark as Completed & Customer Behavior Rating Modal -->
+<div class="modal fade" id="sessFinishReviewModal" tabindex="-1" role="dialog" data-backdrop="static">
+    <div class="modal-dialog modal-dialog-centered" role="document">
+        <div class="modal-content">
+            <div class="modal-header py-2">
+                <div class="d-flex align-items-center" style="gap:0.55rem;">
+                    <span class="pf-toast-icon" style="width:32px;height:32px;font-size:0.88rem;background:#059669;"><i class="fas fa-star"></i></span>
+                    <div>
+                        <h6 class="modal-title font-weight-bold mb-0">Complete Session &amp; Rate Behavior</h6>
+                        <small class="text-muted" id="sessRevSubTitle">-</small>
+                    </div>
+                </div>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <form id="sessFinishReviewForm">
+                <div class="modal-body">
+                    <div class="pf-inset-card p-3 mb-2">
+                        <div class="small font-weight-bold mb-1">1. How was the customer / agent behavior?</div>
+                        <div class="d-flex align-items-center justify-content-between">
+                            <div class="d-flex" style="gap:0.35rem;" data-star-group="q_behavior"></div>
+                            <span class="small font-weight-bold text-primary" id="lbl_q_behavior">5/5</span>
+                        </div>
+                    </div>
+                    <div class="pf-inset-card p-3 mb-3">
+                        <div class="small font-weight-bold mb-1">2. How cooperative &amp; smooth was the session?</div>
+                        <div class="d-flex align-items-center justify-content-between">
+                            <div class="d-flex" style="gap:0.35rem;" data-star-group="q_communication"></div>
+                            <span class="small font-weight-bold text-primary" id="lbl_q_communication">5/5</span>
+                        </div>
+                    </div>
+                    <div class="form-group mb-0">
+                        <label class="small font-weight-bold text-secondary mb-1" for="sessRevAdminNote">Additional Note for Admin (optional)</label>
+                        <textarea class="form-control form-control-sm" id="sessRevAdminNote" rows="2" maxlength="1000" placeholder="Any remark about customer behavior or handling..."></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer py-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-sm btn-gradient-emerald font-weight-bold" id="sessFinishReviewSubmitBtn">
+                        <i class="fas fa-check-circle mr-1"></i><span>Submit &amp; Complete</span>
+                    </button>
+                </div>
+            </form>
         </div>
     </div>
 </div>

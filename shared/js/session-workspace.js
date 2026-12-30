@@ -121,28 +121,17 @@ $(function () {
                 const req = $(this).data('perm');
                 $(this).toggleClass('d-none', req ? !p[req] : false);
             });
-            $('#sessMarkCompleteBtn, #sessSideCompleteBtn').prop('disabled', !p.can_complete);
+            $('#sessSideCompleteBtn').prop('disabled', !p.can_complete && !a.session_action);
             $('#sessOtpCard').toggleClass('d-none', !p.can_request_otp);
             $('#sessChatInput, #sessChatAttachBtn, #sessChatSendBtn').prop('disabled', !p.can_chat);
         }
 
         const isCompleted = Boolean(a.completed_at || a.agent_completed_at || a.is_session_completed);
-        $('#sessQuickActionsBar').toggleClass('d-none', isCompleted).toggleClass('d-flex', !isCompleted);
-        if (a.session_action && !isCompleted) {
-            $('#sessChosenActionPill')
-                .removeClass('d-none')
-                .html(`<i class="fas fa-check text-success mr-1"></i>Action: ${PF.esc(a.session_action.replace(/_/g, ' '))} &bull; Agent can Mark Completed`);
-        } else {
-            $('#sessChosenActionPill').addClass('d-none');
-        }
-        if (isCompleted) {
-            const reviewHref = a.review_url || `${PF.baseUrl || ''}/review.php?app_id=${a.id}`;
-            $('#sessCompletedBanner').removeClass('d-none').addClass('d-flex');
-            $('#sessReviewHyperlink').attr('href', reviewHref);
-            $('#sessCompletedText').text(a.has_my_review ? 'Session Completed • Review Submitted ✓' : 'Session Completed • Ready for Review');
-        } else {
-            $('#sessCompletedBanner').addClass('d-none').removeClass('d-flex');
-        }
+        const hasSessionAction = Boolean(a.session_action);
+        // Step 1: Show Session Actions until submitted; Step 2: Then show ONLY Mark as Completed
+        $('#sessSideActionsBox').toggleClass('d-none', hasSessionAction || isCompleted);
+        $('#sessSideCompleteBtn').toggleClass('d-none', !hasSessionAction || isCompleted);
+        $('#sessSideCompletedBadge').toggleClass('d-none', !isCompleted);
 
         // Chat Rendering (WhatsApp left-right: Field Agent LEFT, Admin/Manager RIGHT)
         const publicChat = (a.notes || []).filter(n => Number(n.is_internal) === 0).slice().reverse();
@@ -470,29 +459,78 @@ $(function () {
         PF.toast(`Downloaded ${a.app_uid}-details.csv`, 'success', 'Export Complete');
     });
 
-    // Mark as Completed (Two-Option: Verified / Credited) + Final Actions
-    function markCompleted() {
-        if (!appId) return;
-        const a = currentApp || {};
-        const perms = a.manager_permissions || {};
-        const isAdmin = currentUser && currentUser.role === 'super_admin';
-        PF.openCompletionOutcomeDialog({
-            appId,
-            appUid: a.app_uid || `#${appId}`,
-            campaignTitle: a.campaign_title || '',
-            customerName: a.customer_name || '',
-            commission: a.commission_snapshot || 0,
-            completionMode: a.completion_payout_mode || 'verify_and_credit',
-            lockVersion: Number(a.lock_version || 1),
-            canVerified: isAdmin || !a.manager_permissions || Boolean(perms.can_complete),
-            canCredited: isAdmin || !a.manager_permissions || Boolean(perms.can_approve_with_credit),
-            onDone: (updated) => {
-                if (updated) renderSession(updated);
+    // Mark as Completed -> Rating Pop-up -> Submit -> Close Tab & Return to Source Window
+    const revScores = { q_behavior: 5, q_communication: 5 };
+
+    function renderFinishStars() {
+        $('[data-star-group]').each(function () {
+            const key = $(this).data('star-group');
+            const val = Number(revScores[key] || 5);
+            let html = '';
+            for (let i = 1; i <= 5; i++) {
+                const active = i <= val;
+                html += `<button type="button" class="btn btn-sm ${active ? 'btn-warning text-white' : 'btn-outline-secondary'} sess-star-pick" data-key="${key}" data-val="${i}" style="width:36px;height:36px;padding:0;"><i class="fas fa-star"></i></button>`;
             }
+            $(this).html(html);
+            $(`#lbl_${key}`).text(`${val}/5`);
         });
     }
 
-    $('#sessMarkCompleteBtn, #sessSideCompleteBtn').on('click', markCompleted);
+    $(document).on('click', '.sess-star-pick', function () {
+        const key = $(this).data('key');
+        revScores[key] = Number($(this).data('val') || 5);
+        renderFinishStars();
+    });
+
+    function openFinishReviewModal() {
+        if (!appId) return;
+        const a = currentApp || {};
+        revScores.q_behavior = 5;
+        revScores.q_communication = 5;
+        $('#sessRevSubTitle').text(`${a.app_uid || ('#' + appId)} • ${a.customer_name || ''}`);
+        $('#sessRevAdminNote').val('');
+        $('#sessFinishReviewSubmitBtn').prop('disabled', false);
+        renderFinishStars();
+        $('#sessFinishReviewModal').modal('show');
+    }
+
+    $('#sessSideCompleteBtn').on('click', openFinishReviewModal);
+
+    $('#sessFinishReviewForm').on('submit', function (e) {
+        e.preventDefault();
+        if (!appId) return;
+        const overall = Math.round((revScores.q_behavior + revScores.q_communication) / 2);
+        const $btn = $('#sessFinishReviewSubmitBtn').prop('disabled', true);
+        PF.api('POST', `applications/${appId}/review`, {
+            overall_rating: overall,
+            q_behavior: revScores.q_behavior,
+            q_professionalism: revScores.q_communication,
+            q_communication: revScores.q_communication,
+            q_speed: overall,
+            admin_message: ($('#sessRevAdminNote').val() || '').trim(),
+            mark_completed: 1
+        }).done(() => {
+            $('#sessFinishReviewModal').modal('hide');
+            PF.toast('Session completed and review saved!', 'success', 'Completed');
+            try {
+                if (window.opener && !window.opener.closed) {
+                    window.opener.postMessage({ type: 'pf_session_completed', appId }, '*');
+                }
+            } catch (_) {}
+            setTimeout(() => {
+                window.close();
+                setTimeout(() => {
+                    const fallback = (currentUser && currentUser.role === 'super_admin')
+                        ? `${PF.baseUrl || ''}/admin/`
+                        : `${PF.baseUrl || ''}/manager/`;
+                    window.location.href = fallback;
+                }, 250);
+            }, 350);
+        }).fail(xhr => {
+            $btn.prop('disabled', false);
+            PF.toast(xhr.responseJSON?.message || 'Unable to save review.', 'error');
+        });
+    });
 
     $(document).on('click', '.sess-status-act', function (e) {
         e.preventDefault();

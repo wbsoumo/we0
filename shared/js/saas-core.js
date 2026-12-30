@@ -359,6 +359,14 @@ window.PulseFlow = (function ($) {
             }
             api('POST', `applications/${id}/start-session`, {}).done(res => {
                 const targetUrl = `${basePath}/session.php?app_id=${id}`;
+                const onMsg = (ev) => {
+                    if (ev && ev.data && ev.data.type === 'pf_session_completed' && Number(ev.data.appId) === id) {
+                        window.removeEventListener('message', onMsg);
+                        if (typeof onDone === 'function') onDone(null);
+                        toast('Processing session completed and feedback saved.', 'success', 'Session Completed');
+                    }
+                };
+                window.addEventListener('message', onMsg);
                 if (sessionWin && !sessionWin.closed) {
                     sessionWin.location.href = targetUrl;
                     toast('Application session opened in new tab.', 'success', 'Session Started');
