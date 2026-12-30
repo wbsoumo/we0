@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import '../../core/network/api_client.dart';
 import '../models/agent_user.dart';
@@ -261,31 +262,81 @@ class AgentRepository {
     if (!await file.exists()) {
       throw ApiException('Selected photo file is no longer accessible.', 422);
     }
-    final bytes = await file.readAsBytes();
+    var uploadPath = filePath;
+    var resolvedName = (fileName != null && fileName.trim().isNotEmpty)
+        ? fileName.trim()
+        : file.uri.pathSegments.last;
+    var mime = _inferMimeType(resolvedName);
+
+    // Shrink heavy scanner/camera JPEGs cleanly on Android (<250 KB) before upload
+    final origLen = await file.length();
+    if (origLen > 220 * 1024 && mime.startsWith('image/')) {
+      try {
+        const ch = MethodChannel('com.pulseflow.in/alert_sound');
+        final compressedPath = await ch
+            .invokeMethod<String>('compressImage', {
+              'path': filePath,
+              'maxDim': 1440,
+              'quality': 78,
+            })
+            .timeout(const Duration(seconds: 6));
+        if (compressedPath != null && compressedPath.isNotEmpty) {
+          final cf = File(compressedPath);
+          if (await cf.exists()) {
+            final cLen = await cf.length();
+            if (cLen > 0 && cLen < origLen) {
+              uploadPath = compressedPath;
+              if (!resolvedName.toLowerCase().endsWith('.jpg') &&
+                  !resolvedName.toLowerCase().endsWith('.jpeg')) {
+                resolvedName = '$resolvedName.jpg';
+              }
+              mime = 'image/jpeg';
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    final uploadFile = File(uploadPath);
+    final bytes = await uploadFile.readAsBytes();
     if (bytes.isEmpty) {
       throw ApiException('Selected photo is empty (0 bytes).', 422);
     }
-    final resolvedName = (fileName != null && fileName.trim().isNotEmpty)
-        ? fileName.trim()
-        : file.uri.pathSegments.last;
-    final mime = _inferMimeType(resolvedName);
-    final res = await apiClient.uploadFileWithProgress(
-      'documents/stage',
-      bytes,
-      resolvedName,
-      fieldName: 'file',
-      mimeType: mime,
-      fields: {'field_key': fieldKey},
-      onProgress: onProgress,
-    );
-    final staged = res['staged'];
-    final token = (staged is Map ? staged['staged_token'] : res['staged_token'])
-        ?.toString()
-        .trim();
-    if (token == null || token.isEmpty) {
-      throw ApiException('Server did not return staged upload token.', 500);
+
+    ApiException? lastErr;
+    for (var attempt = 1; attempt <= 2; attempt++) {
+      try {
+        if (attempt > 1) {
+          onProgress?.call(0.06);
+          await Future<void>.delayed(const Duration(milliseconds: 400));
+        }
+        final res = await apiClient.uploadFileWithProgress(
+          'documents/stage',
+          bytes,
+          resolvedName,
+          fieldName: 'file',
+          mimeType: mime,
+          fields: {'field_key': fieldKey},
+          onProgress: onProgress,
+        );
+        final staged = res['staged'];
+        final token =
+            (staged is Map ? staged['staged_token'] : res['staged_token'])
+                ?.toString()
+                .trim();
+        if (token == null || token.isEmpty) {
+          throw ApiException('Server did not return staged upload token.', 500);
+        }
+        return token;
+      } on ApiException catch (e) {
+        lastErr = e;
+        if ((e.statusCode == 408 || e.statusCode == 503) && attempt < 2) {
+          continue;
+        }
+        rethrow;
+      }
     }
-    return token;
+    throw lastErr ?? ApiException('Upload failed. Please tap retry.', 503);
   }
 
   Future<ApplicationRecord> submitApplication({

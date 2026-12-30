@@ -176,8 +176,8 @@ class ApiClient {
     void Function(double progress)? onProgress,
   }) async {
     final ioClient = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 20)
-      ..idleTimeout = const Duration(seconds: 8);
+      ..connectionTimeout = const Duration(seconds: 15)
+      ..idleTimeout = const Duration(seconds: 5);
     try {
       final boundary =
           '----PulseFlowBoundary${DateTime.now().microsecondsSinceEpoch}';
@@ -207,7 +207,7 @@ class ApiClient {
 
       final req = await ioClient
           .postUrl(_uri(path))
-          .timeout(const Duration(seconds: 20));
+          .timeout(const Duration(seconds: 18));
       req.headers.set(HttpHeaders.acceptHeader, 'application/json');
       req.headers.set(HttpHeaders.connectionHeader, 'close');
       req.headers.set(
@@ -219,31 +219,31 @@ class ApiClient {
         req.headers.set('X-Auth-Token', bearerToken!);
       }
       req.contentLength = totalLen;
+      req.bufferOutput = totalLen <= 64 * 1024;
 
-      if (fieldsBytes.isNotEmpty) {
-        req.add(fieldsBytes);
-      }
-      req.add(headerBytes);
-      var sent = fieldsBytes.length + headerBytes.length;
-      const chunkSize = 32 * 1024;
-      var chunksSinceFlush = 0;
-      for (var offset = 0; offset < bytes.length; offset += chunkSize) {
-        final end = (offset + chunkSize) > bytes.length
-            ? bytes.length
-            : (offset + chunkSize);
-        req.add(bytes.sublist(offset, end));
-        chunksSinceFlush++;
-        if (chunksSinceFlush >= 4) {
-          chunksSinceFlush = 0;
-          await req.flush().timeout(const Duration(seconds: 20));
+      Stream<List<int>> bodyStream() async* {
+        if (fieldsBytes.isNotEmpty) {
+          yield fieldsBytes;
         }
-        sent += (end - offset);
-        onProgress?.call((sent / totalLen).clamp(0.05, 0.90));
+        yield headerBytes;
+        var sent = fieldsBytes.length + headerBytes.length;
+        const chunkSize = 16 * 1024;
+        for (var offset = 0; offset < bytes.length; offset += chunkSize) {
+          final end = (offset + chunkSize) > bytes.length
+              ? bytes.length
+              : (offset + chunkSize);
+          yield bytes.sublist(offset, end);
+          sent += (end - offset);
+          onProgress?.call((sent / totalLen).clamp(0.05, 0.90));
+        }
+        yield footerBytes;
       }
-      req.add(footerBytes);
+
+      onProgress?.call(0.05);
+      await req.addStream(bodyStream()).timeout(const Duration(seconds: 40));
       onProgress?.call(0.92);
 
-      final httpResp = await req.close().timeout(const Duration(seconds: 35));
+      final httpResp = await req.close().timeout(const Duration(seconds: 30));
       onProgress?.call(0.97);
       final respBody = await utf8
           .decodeStream(httpResp)

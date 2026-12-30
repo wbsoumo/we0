@@ -2,7 +2,11 @@ package com.pulseflow.`in`
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.media.AudioAttributes
+import android.media.ExifInterface
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
@@ -134,6 +138,15 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
+                "compressImage" -> {
+                    val srcPath = call.argument<String>("path") ?: ""
+                    val maxDim = (call.argument<Number>("maxDim")?.toInt() ?: 1440).coerceIn(600, 2400)
+                    val quality = (call.argument<Number>("quality")?.toInt() ?: 78).coerceIn(40, 95)
+                    Thread {
+                        val outPath = compressImageFile(srcPath, maxDim, quality)
+                        runOnUiThread { result.success(outPath) }
+                    }.start()
+                }
                 else -> result.notImplemented()
             }
         }
@@ -221,6 +234,75 @@ class MainActivity : FlutterActivity() {
             }
             activePlayer = player
         } catch (_: Exception) {
+        }
+    }
+
+    private fun compressImageFile(srcPath: String, maxDim: Int, quality: Int): String? {
+        if (srcPath.isBlank()) return null
+        val srcFile = File(srcPath)
+        if (!srcFile.exists() || srcFile.length() <= 0L) return null
+        var decoded: Bitmap? = null
+        var rotated: Bitmap? = null
+        var scaled: Bitmap? = null
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(srcPath, bounds)
+            val srcW = bounds.outWidth
+            val srcH = bounds.outHeight
+            if (srcW <= 0 || srcH <= 0) return null
+
+            var inSample = 1
+            while ((srcW / inSample) > maxDim * 2 || (srcH / inSample) > maxDim * 2) {
+                inSample *= 2
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = inSample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            decoded = BitmapFactory.decodeFile(srcPath, opts) ?: return null
+
+            val exifDeg = try {
+                when (ExifInterface(srcPath).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            } catch (_: Exception) {
+                0f
+            }
+
+            val oriented = if (exifDeg != 0f) {
+                val m = Matrix().apply { postRotate(exifDeg) }
+                Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, m, true).also {
+                    rotated = it
+                }
+            } else {
+                decoded
+            }
+
+            val maxSide = maxOf(oriented.width, oriented.height)
+            val finalBmp = if (maxSide > maxDim) {
+                val ratio = maxDim.toFloat() / maxSide.toFloat()
+                val nw = (oriented.width * ratio).toInt().coerceAtLeast(1)
+                val nh = (oriented.height * ratio).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(oriented, nw, nh, true).also { scaled = it }
+            } else {
+                oriented
+            }
+
+            val outFile = File(cacheDir, "pf_cmp_${System.currentTimeMillis()}_${(1000..9999).random()}.jpg")
+            FileOutputStream(outFile).use { fos ->
+                finalBmp.compress(Bitmap.CompressFormat.JPEG, quality, fos)
+                fos.flush()
+            }
+            if (outFile.exists() && outFile.length() > 0L) outFile.absolutePath else null
+        } catch (_: Exception) {
+            null
+        } finally {
+            if (scaled != null && scaled !== rotated && scaled !== decoded) scaled?.recycle()
+            if (rotated != null && rotated !== decoded) rotated?.recycle()
+            decoded?.recycle()
         }
     }
 
