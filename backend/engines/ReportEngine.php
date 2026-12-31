@@ -3,10 +3,39 @@ declare(strict_types=1);
 
 class ReportEngine
 {
+    /**
+     * SQL predicate matching applications actively progressing right now:
+     * started processing / OTP / docs / verification, OR assigned/re-verify with non-internal chat initiated.
+     */
+    private static function inProgressExpr(string $alias = 'a'): string
+    {
+        return "({$alias}.status IN ('Processing','OTP Required','Documents Required','Verification Pending') OR ({$alias}.status IN ('Assigned','Re-Verify') AND EXISTS (SELECT 1 FROM application_notes _pn WHERE _pn.application_id = {$alias}.id AND _pn.is_internal = 0 AND _pn.message_type IN ('text','document'))))";
+    }
+
+    /**
+     * SQL predicate matching leads still sitting untouched in queue.
+     */
+    private static function queuedOnlyExpr(string $alias = 'a'): string
+    {
+        return "({$alias}.status IN ('New','Submitted','Queued'))";
+    }
+
+    /**
+     * SQL CASE expression distinguishing In Progress vs Queued vs Assigned vs Terminal statuses.
+     */
+    private static function progressStateExpr(string $alias = 'a'): string
+    {
+        $inProg = self::inProgressExpr($alias);
+        $queued = self::queuedOnlyExpr($alias);
+        return "CASE WHEN {$inProg} THEN 'In Progress' WHEN {$queued} THEN 'Queued' WHEN {$alias}.status IN ('Assigned','Re-Verify') THEN 'Assigned' WHEN {$alias}.status IN ('Processing Completed','Pending Admin Review','In Review','Verification Successful') THEN 'Pending Review' ELSE {$alias}.status END";
+    }
+
     public static function adminDashboard(): array
     {
         $pdo = Database::pdo();
         QueueEngine::runThrottledMaintenance($pdo);
+        $inProgA = self::inProgressExpr('a');
+        $queuedA = self::queuedOnlyExpr('a');
 
         $kpis = [
             'total_campaigns'         => (int) $pdo->query('SELECT COUNT(*) FROM campaigns')->fetchColumn(),
@@ -16,21 +45,23 @@ class ReportEngine
             'total_applications'      => (int) $pdo->query('SELECT COUNT(*) FROM applications')->fetchColumn(),
             'successful_applications' => (int) $pdo->query('SELECT COUNT(*) FROM applications WHERE status IN ("Approved","Completed","Processing Completed")')->fetchColumn(),
             'pending_approvals'       => (int) $pdo->query('SELECT COUNT(*) FROM applications WHERE status IN ("Pending Admin Review","Processing Completed","Completed","In Review","Verification Successful")')->fetchColumn(),
-            'queued_applications'     => (int) $pdo->query('SELECT COUNT(*) FROM applications WHERE status = "Queued"')->fetchColumn(),
+            'in_progress_applications'=> (int) $pdo->query("SELECT COUNT(*) FROM applications a WHERE {$inProgA}")->fetchColumn(),
+            'queued_applications'     => (int) $pdo->query("SELECT COUNT(*) FROM applications a WHERE {$queuedA}")->fetchColumn(),
             'pending_withdrawals'     => (int) $pdo->query('SELECT COUNT(*) FROM withdrawal_requests WHERE status = "pending"')->fetchColumn(),
             'total_commissions_paid'  => (float) $pdo->query('SELECT COALESCE(SUM(amount),0) FROM wallet_transactions WHERE tx_type="credit" AND category="commission"')->fetchColumn(),
         ];
 
         $campaignStats = $pdo->query(
-            'SELECT c.id, c.title, c.category, c.status, c.commission_amount,
+            "SELECT c.id, c.title, c.category, c.status, c.commission_amount,
                     COUNT(a.id) AS total_apps,
-                    SUM(CASE WHEN a.status = "Queued" THEN 1 ELSE 0 END) AS queued_apps,
-                    SUM(CASE WHEN a.status IN ("Approved","Completed") THEN 1 ELSE 0 END) AS approved_apps,
-                    SUM(CASE WHEN a.status = "Rejected" THEN 1 ELSE 0 END) AS rejected_apps
+                    SUM(CASE WHEN {$inProgA} THEN 1 ELSE 0 END) AS in_progress_apps,
+                    SUM(CASE WHEN {$queuedA} THEN 1 ELSE 0 END) AS queued_apps,
+                    SUM(CASE WHEN a.status IN ('Approved','Completed') THEN 1 ELSE 0 END) AS approved_apps,
+                    SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_apps
              FROM campaigns c
              LEFT JOIN applications a ON a.campaign_id = c.id
              GROUP BY c.id
-             ORDER BY total_apps DESC, c.id DESC'
+             ORDER BY total_apps DESC, c.id DESC"
         )->fetchAll();
 
         $agentStats = $pdo->query(
@@ -352,13 +383,17 @@ class ReportEngine
         $transactions = WalletEngine::listTransactions($agentId);
         $withdrawals = WalletEngine::listWithdrawals($agentId);
 
+        $inProgA = self::inProgressExpr('a');
+        $queuedA = self::queuedOnlyExpr('a');
         $sStmt = $pdo->prepare(
-            'SELECT COUNT(*) AS total_submitted,
-                    SUM(CASE WHEN status IN ("Queued","Assigned","Processing","OTP Required","Documents Required","Pending Admin Review","Verification Pending","In Review") THEN 1 ELSE 0 END) AS in_progress,
-                    SUM(CASE WHEN status IN ("Approved","Completed") THEN 1 ELSE 0 END) AS approved_count,
-                    SUM(CASE WHEN status = "Rejected" THEN 1 ELSE 0 END) AS rejected_count,
-                    SUM(CASE WHEN status = "On Hold" THEN 1 ELSE 0 END) AS on_hold_count
-             FROM applications WHERE agent_id = ?'
+            "SELECT COUNT(*) AS total_submitted,
+                    SUM(CASE WHEN {$inProgA} THEN 1 ELSE 0 END) AS in_progress,
+                    SUM(CASE WHEN {$queuedA} THEN 1 ELSE 0 END) AS queued_count,
+                    SUM(CASE WHEN a.status IN ('Queued','Assigned','Processing','OTP Required','Documents Required','Pending Admin Review','Verification Pending','In Review') THEN 1 ELSE 0 END) AS pending_total,
+                    SUM(CASE WHEN a.status IN ('Approved','Completed') THEN 1 ELSE 0 END) AS approved_count,
+                    SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count,
+                    SUM(CASE WHEN a.status = 'On Hold' THEN 1 ELSE 0 END) AS on_hold_count
+             FROM applications a WHERE a.agent_id = ?"
         );
         $sStmt->execute([$agentId]);
         $summary = $sStmt->fetch() ?: [];
@@ -399,7 +434,8 @@ class ReportEngine
             'summary'       => [
                 'total_submitted' => (int) ($summary['total_submitted'] ?? 0),
                 'in_progress'     => (int) ($summary['in_progress'] ?? 0),
-                'pending_count'   => (int) ($summary['in_progress'] ?? 0),
+                'queued_count'    => (int) ($summary['queued_count'] ?? 0),
+                'pending_count'   => (int) ($summary['pending_total'] ?? 0),
                 'approved_count'  => (int) ($summary['approved_count'] ?? 0),
                 'rejected_count'  => (int) ($summary['rejected_count'] ?? 0),
                 'on_hold_count'   => (int) ($summary['on_hold_count'] ?? 0),
@@ -418,12 +454,15 @@ class ReportEngine
         $pdo = Database::pdo();
         $wallet = WalletEngine::getWalletSummary($agentId, $pdo);
 
+        $inProgA = self::inProgressExpr('a');
+        $queuedA = self::queuedOnlyExpr('a');
         $statsStmt = $pdo->prepare(
-            'SELECT COUNT(*) AS total_submitted,
-                    SUM(CASE WHEN status IN ("Queued","Assigned","Processing","Verification Pending","In Review") THEN 1 ELSE 0 END) AS in_progress,
-                    SUM(CASE WHEN status IN ("Approved","Completed") THEN 1 ELSE 0 END) AS approved_count,
-                    SUM(CASE WHEN status = "Rejected" THEN 1 ELSE 0 END) AS rejected_count
-             FROM applications WHERE agent_id = ?'
+            "SELECT COUNT(*) AS total_submitted,
+                    SUM(CASE WHEN {$inProgA} THEN 1 ELSE 0 END) AS in_progress,
+                    SUM(CASE WHEN {$queuedA} THEN 1 ELSE 0 END) AS queued_count,
+                    SUM(CASE WHEN a.status IN ('Approved','Completed') THEN 1 ELSE 0 END) AS approved_count,
+                    SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count
+             FROM applications a WHERE a.agent_id = ?"
         );
         $statsStmt->execute([$agentId]);
         $stats = $statsStmt->fetch() ?: [];
@@ -444,6 +483,7 @@ class ReportEngine
             'active_campaigns'=> $liveCount,
             'total_submitted' => (int) ($stats['total_submitted'] ?? 0),
             'in_progress'     => (int) ($stats['in_progress'] ?? 0),
+            'queued_count'    => (int) ($stats['queued_count'] ?? 0),
             'approved_count'  => (int) ($stats['approved_count'] ?? 0),
             'rejected_count'  => (int) ($stats['rejected_count'] ?? 0),
         ];
@@ -485,6 +525,8 @@ class ReportEngine
         $pdo = Database::pdo();
         $hbTtl = max(30, (int) (env('MANAGER_HEARTBEAT_TTL_SECONDS', '90') ?: 90));
         $appFilter = self::buildAppFilterSql($filters, 'a');
+        $inProgA = self::inProgressExpr('a');
+        $queuedA = self::queuedOnlyExpr('a');
         $search = trim((string) ($filters['search'] ?? ''));
         $statusFilter = trim((string) ($filters['status'] ?? ''));
 
@@ -505,7 +547,9 @@ class ReportEngine
                            u.full_name, u.mobile, u.email, u.status, u.last_login_at, u.created_at,
                            COUNT(CASE WHEN a.id IS NOT NULL AND a.status != 'Draft' THEN 1 END) AS total_done,
                            SUM(CASE WHEN a.status IN ('Approved', 'Completed') THEN 1 ELSE 0 END) AS approved_done,
-                           SUM(CASE WHEN a.status IN ('Queued','Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted') THEN 1 ELSE 0 END) AS pending_done,
+                           SUM(CASE WHEN {$inProgA} THEN 1 ELSE 0 END) AS in_progress_count,
+                           SUM(CASE WHEN {$queuedA} THEN 1 ELSE 0 END) AS queued_count,
+                           SUM(CASE WHEN a.status IN ('Queued','Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted','Re-Verify') THEN 1 ELSE 0 END) AS pending_done,
                            SUM(CASE WHEN a.status = 'On Hold' THEN 1 ELSE 0 END) AS hold_count,
                            SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count,
                            SUM(CASE WHEN a.status = 'Draft' THEN 1 ELSE 0 END) AS drafts_count,
@@ -526,7 +570,7 @@ class ReportEngine
                     LEFT JOIN applications a ON a.agent_id = u.id AND {$appFilter['sql']}
                     {$whereUser}
                     GROUP BY u.id
-                    ORDER BY total_done DESC, approved_done DESC, u.id DESC
+                    ORDER BY in_progress_count DESC, total_done DESC, approved_done DESC, u.id DESC
                     LIMIT 500";
             $stmt = $pdo->prepare($sql);
             $stmt->execute(array_merge($appFilter['params'], $uParams));
@@ -534,12 +578,16 @@ class ReportEngine
 
             $sumTotal = 0;
             $sumApproved = 0;
+            $sumInProgress = 0;
+            $sumQueued = 0;
             $sumPending = 0;
             $sumRejected = 0;
             foreach ($rows as &$r) {
                 $r['id'] = (int) $r['id'];
                 $r['total_done'] = (int) ($r['total_done'] ?? 0);
                 $r['approved_done'] = (int) ($r['approved_done'] ?? 0);
+                $r['in_progress_count'] = (int) ($r['in_progress_count'] ?? 0);
+                $r['queued_count'] = (int) ($r['queued_count'] ?? 0);
                 $r['pending_done'] = (int) ($r['pending_done'] ?? 0);
                 $r['hold_count'] = (int) ($r['hold_count'] ?? 0);
                 $r['rejected_count'] = (int) ($r['rejected_count'] ?? 0);
@@ -558,6 +606,8 @@ class ReportEngine
                 $r['avg_speed'] = round((float) ($r['avg_speed'] ?? 0), 2);
                 $sumTotal += $r['total_done'];
                 $sumApproved += $r['approved_done'];
+                $sumInProgress += $r['in_progress_count'];
+                $sumQueued += $r['queued_count'];
                 $sumPending += $r['pending_done'];
                 $sumRejected += $r['rejected_count'];
             }
@@ -567,6 +617,8 @@ class ReportEngine
                     'entities' => count($rows),
                     'total_done' => $sumTotal,
                     'approved_done' => $sumApproved,
+                    'in_progress_count' => $sumInProgress,
+                    'queued_count' => $sumQueued,
                     'pending_done' => $sumPending,
                     'rejected_count' => $sumRejected,
                 ],
@@ -602,6 +654,8 @@ class ReportEngine
                            u.max_active_leads, u.daily_target, u.monthly_target, u.last_heartbeat_at, u.last_login_at,
                            COUNT(a.id) AS total_handled,
                            SUM(CASE WHEN a.status IN ('Assigned','Processing','OTP Required','Documents Required','Verification Pending') THEN 1 ELSE 0 END) AS active_assigned,
+                           SUM(CASE WHEN {$inProgA} THEN 1 ELSE 0 END) AS in_progress_count,
+                           SUM(CASE WHEN a.status IN ('Assigned','Re-Verify') AND NOT {$inProgA} THEN 1 ELSE 0 END) AS queued_count,
                            SUM(CASE WHEN a.status IN ('Processing Completed','Pending Admin Review','Completed','In Review','Approved') THEN 1 ELSE 0 END) AS completed_done,
                            SUM(CASE WHEN a.status = 'Approved' THEN 1 ELSE 0 END) AS approved_done,
                            SUM(CASE WHEN a.status IN ('Pending Admin Review','Processing Completed','In Review','Verification Successful') THEN 1 ELSE 0 END) AS pending_review,
@@ -621,7 +675,7 @@ class ReportEngine
                     LEFT JOIN applications a ON a.assigned_manager_id = u.id AND {$appFilter['sql']}
                     {$whereMgr}
                     GROUP BY u.id
-                    ORDER BY completed_done DESC, total_handled DESC, u.id DESC
+                    ORDER BY in_progress_count DESC, completed_done DESC, total_handled DESC, u.id DESC
                     LIMIT 500";
             $stmt = $pdo->prepare($sql);
             $stmt->execute(array_merge($appFilter['params'], $mParams));
@@ -629,6 +683,8 @@ class ReportEngine
 
             $sumHandled = 0;
             $sumCompleted = 0;
+            $sumInProgress = 0;
+            $sumQueued = 0;
             $sumActive = 0;
             $sumRejected = 0;
             foreach ($rows as &$r) {
@@ -638,6 +694,8 @@ class ReportEngine
                 $r['monthly_target'] = (int) ($r['monthly_target'] ?? 200);
                 $r['total_handled'] = (int) ($r['total_handled'] ?? 0);
                 $r['active_assigned'] = (int) ($r['active_assigned'] ?? 0);
+                $r['in_progress_count'] = (int) ($r['in_progress_count'] ?? 0);
+                $r['queued_count'] = (int) ($r['queued_count'] ?? 0);
                 $r['completed_done'] = (int) ($r['completed_done'] ?? 0);
                 $r['approved_done'] = (int) ($r['approved_done'] ?? 0);
                 $r['pending_review'] = (int) ($r['pending_review'] ?? 0);
@@ -657,6 +715,8 @@ class ReportEngine
                 $r['completion_rate'] = $r['total_handled'] > 0 ? round(($r['completed_done'] / $r['total_handled']) * 100, 1) : 0.0;
                 $sumHandled += $r['total_handled'];
                 $sumCompleted += $r['completed_done'];
+                $sumInProgress += $r['in_progress_count'];
+                $sumQueued += $r['queued_count'];
                 $sumActive += $r['active_assigned'];
                 $sumRejected += $r['rejected_count'];
             }
@@ -666,6 +726,8 @@ class ReportEngine
                     'entities' => count($rows),
                     'total_done' => $sumHandled,
                     'approved_done' => $sumCompleted,
+                    'in_progress_count' => $sumInProgress,
+                    'queued_count' => $sumQueued,
                     'pending_done' => $sumActive,
                     'rejected_count' => $sumRejected,
                 ],
@@ -693,8 +755,9 @@ class ReportEngine
             $sql = "SELECT c.id, c.title, c.category, c.status, c.visibility, c.commission_amount,
                            COUNT(CASE WHEN a.id IS NOT NULL AND a.status != 'Draft' THEN 1 END) AS total_done,
                            SUM(CASE WHEN a.status IN ('Approved', 'Completed') THEN 1 ELSE 0 END) AS approved_done,
-                           SUM(CASE WHEN a.status IN ('Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted') THEN 1 ELSE 0 END) AS pending_done,
-                           SUM(CASE WHEN a.status = 'Queued' THEN 1 ELSE 0 END) AS queued_count,
+                           SUM(CASE WHEN {$inProgA} THEN 1 ELSE 0 END) AS in_progress_count,
+                           SUM(CASE WHEN {$queuedA} THEN 1 ELSE 0 END) AS queued_count,
+                           SUM(CASE WHEN a.status IN ('Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted','Re-Verify') THEN 1 ELSE 0 END) AS pending_done,
                            SUM(CASE WHEN a.status = 'On Hold' THEN 1 ELSE 0 END) AS hold_count,
                            SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count,
                            SUM(CASE WHEN a.status = 'Draft' THEN 1 ELSE 0 END) AS drafts_count,
@@ -707,13 +770,15 @@ class ReportEngine
                     LEFT JOIN applications a ON a.campaign_id = c.id AND {$appFilter['sql']}
                     {$whereCamp}
                     GROUP BY c.id
-                    ORDER BY total_done DESC, c.id DESC";
+                    ORDER BY in_progress_count DESC, total_done DESC, c.id DESC";
             $stmt = $pdo->prepare($sql);
             $stmt->execute(array_merge($appFilter['params'], $cParams));
             $rows = $stmt->fetchAll();
 
             $sumTotal = 0;
             $sumApproved = 0;
+            $sumInProgress = 0;
+            $sumQueued = 0;
             $sumPending = 0;
             $sumRejected = 0;
             foreach ($rows as &$r) {
@@ -721,8 +786,9 @@ class ReportEngine
                 $r['commission_amount'] = round((float) ($r['commission_amount'] ?? 0), 2);
                 $r['total_done'] = (int) ($r['total_done'] ?? 0);
                 $r['approved_done'] = (int) ($r['approved_done'] ?? 0);
-                $r['pending_done'] = (int) ($r['pending_done'] ?? 0);
+                $r['in_progress_count'] = (int) ($r['in_progress_count'] ?? 0);
                 $r['queued_count'] = (int) ($r['queued_count'] ?? 0);
+                $r['pending_done'] = (int) ($r['pending_done'] ?? 0);
                 $r['hold_count'] = (int) ($r['hold_count'] ?? 0);
                 $r['rejected_count'] = (int) ($r['rejected_count'] ?? 0);
                 $r['drafts_count'] = (int) ($r['drafts_count'] ?? 0);
@@ -734,6 +800,8 @@ class ReportEngine
                 $r['approval_rate'] = $r['total_done'] > 0 ? round(($r['approved_done'] / $r['total_done']) * 100, 1) : 0.0;
                 $sumTotal += $r['total_done'];
                 $sumApproved += $r['approved_done'];
+                $sumInProgress += $r['in_progress_count'];
+                $sumQueued += $r['queued_count'];
                 $sumPending += $r['pending_done'] + $r['queued_count'];
                 $sumRejected += $r['rejected_count'];
             }
@@ -743,6 +811,8 @@ class ReportEngine
                     'entities' => count($rows),
                     'total_done' => $sumTotal,
                     'approved_done' => $sumApproved,
+                    'in_progress_count' => $sumInProgress,
+                    'queued_count' => $sumQueued,
                     'pending_done' => $sumPending,
                     'rejected_count' => $sumRejected,
                 ],
@@ -764,8 +834,9 @@ class ReportEngine
         $sql = "SELECT {$periodExpr} AS period_label,
                        COUNT(CASE WHEN a.status != 'Draft' THEN 1 END) AS total_done,
                        SUM(CASE WHEN a.status IN ('Approved', 'Completed') THEN 1 ELSE 0 END) AS approved_done,
-                       SUM(CASE WHEN a.status IN ('Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted') THEN 1 ELSE 0 END) AS pending_done,
-                       SUM(CASE WHEN a.status = 'Queued' THEN 1 ELSE 0 END) AS queued_count,
+                       SUM(CASE WHEN {$inProgA} THEN 1 ELSE 0 END) AS in_progress_count,
+                       SUM(CASE WHEN {$queuedA} THEN 1 ELSE 0 END) AS queued_count,
+                       SUM(CASE WHEN a.status IN ('Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted','Re-Verify') THEN 1 ELSE 0 END) AS pending_done,
                        SUM(CASE WHEN a.status = 'On Hold' THEN 1 ELSE 0 END) AS hold_count,
                        SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count,
                        SUM(CASE WHEN a.status = 'Draft' THEN 1 ELSE 0 END) AS drafts_count,
@@ -788,13 +859,16 @@ class ReportEngine
 
         $sumTotal = 0;
         $sumApproved = 0;
+        $sumInProgress = 0;
+        $sumQueued = 0;
         $sumPending = 0;
         $sumRejected = 0;
         foreach ($rows as &$r) {
             $r['total_done'] = (int) ($r['total_done'] ?? 0);
             $r['approved_done'] = (int) ($r['approved_done'] ?? 0);
-            $r['pending_done'] = (int) ($r['pending_done'] ?? 0);
+            $r['in_progress_count'] = (int) ($r['in_progress_count'] ?? 0);
             $r['queued_count'] = (int) ($r['queued_count'] ?? 0);
+            $r['pending_done'] = (int) ($r['pending_done'] ?? 0);
             $r['hold_count'] = (int) ($r['hold_count'] ?? 0);
             $r['rejected_count'] = (int) ($r['rejected_count'] ?? 0);
             $r['drafts_count'] = (int) ($r['drafts_count'] ?? 0);
@@ -804,6 +878,8 @@ class ReportEngine
             $r['approval_rate'] = $r['total_done'] > 0 ? round(($r['approved_done'] / $r['total_done']) * 100, 1) : 0.0;
             $sumTotal += $r['total_done'];
             $sumApproved += $r['approved_done'];
+            $sumInProgress += $r['in_progress_count'];
+            $sumQueued += $r['queued_count'];
             $sumPending += $r['pending_done'] + $r['queued_count'];
             $sumRejected += $r['rejected_count'];
         }
@@ -815,6 +891,8 @@ class ReportEngine
                 'entities' => count($rows),
                 'total_done' => $sumTotal,
                 'approved_done' => $sumApproved,
+                'in_progress_count' => $sumInProgress,
+                'queued_count' => $sumQueued,
                 'pending_done' => $sumPending,
                 'rejected_count' => $sumRejected,
             ],
@@ -827,6 +905,7 @@ class ReportEngine
         $pdo = Database::pdo();
         $base = self::agentDetailReport($agentId);
         $appFilter = self::buildAppFilterSql($filters, 'a');
+        $progressCase = self::progressStateExpr('a');
 
         // Campaign-wise breakdown for this agent
         $cStmt = $pdo->prepare(
@@ -873,6 +952,7 @@ class ReportEngine
         // Filtered leads list
         $lStmt = $pdo->prepare(
             "SELECT a.id, a.app_uid, a.customer_name, a.customer_mobile, a.status,
+                    ({$progressCase}) AS progress_state,
                     a.commission_snapshot, a.created_at, c.title AS campaign_title, mg.full_name AS manager_name
              FROM applications a
              INNER JOIN campaigns c ON c.id = a.campaign_id
@@ -896,13 +976,15 @@ class ReportEngine
     {
         return [
             'agents' => [
-                'agent_campaigns' => 'Campaign-wise Breakdown',
-                'agent_timeline'  => 'Date / Time-wise Activity',
-                'agent_leads'     => 'Lead Submissions Log',
-                'agent_wallet'    => 'Wallet & Payout Summary',
-                'reviews_log'     => 'Ratings & Survey Feedback',
+                'in_progress_leads' => 'Live In-Progress Leads',
+                'agent_campaigns'   => 'Campaign-wise Breakdown',
+                'agent_timeline'    => 'Date / Time-wise Activity',
+                'agent_leads'       => 'Lead Submissions Log',
+                'agent_wallet'      => 'Wallet & Payout Summary',
+                'reviews_log'       => 'Ratings & Survey Feedback',
             ],
             'managers' => [
+                'in_progress_leads' => 'Live In-Progress Leads',
                 'manager_campaigns' => 'Campaign-wise Workload',
                 'manager_targets'   => 'Daily & Monthly Targets',
                 'manager_otp'       => 'OTP Verification Activity',
@@ -910,6 +992,7 @@ class ReportEngine
                 'reviews_log'       => 'Ratings & Survey Feedback',
             ],
             'overall' => [
+                'in_progress_leads' => 'Live In-Progress Leads',
                 'overall_status'    => 'Status Funnel Breakdown',
                 'overall_hourly'    => 'Hourly Time-Slot Traffic',
                 'overall_campaigns' => 'Campaign Performance Summary',
@@ -917,6 +1000,7 @@ class ReportEngine
                 'reviews_log'       => 'Ratings & Survey Feedback',
             ],
             'campaigns' => [
+                'in_progress_leads' => 'Live In-Progress Leads',
                 'campaign_agents'   => 'Agent-wise Breakdown',
                 'campaign_timeline' => 'Date & Time-wise Trend',
                 'campaign_access'   => 'Access & Offer Requests',
@@ -937,6 +1021,9 @@ class ReportEngine
 
         $hbTtl = max(30, (int) (env('MANAGER_HEARTBEAT_TTL_SECONDS', '90') ?: 90));
         $appFilter = self::buildAppFilterSql($filters, 'a');
+        $inProgA = self::inProgressExpr('a');
+        $queuedA = self::queuedOnlyExpr('a');
+        $progressCase = self::progressStateExpr('a');
         $search = trim((string) ($filters['sub_search'] ?? $filters['search'] ?? ''));
         $groupBy = in_array(($filters['group_by'] ?? 'daily'), ['daily', 'hourly', 'monthly'], true)
             ? (string) $filters['group_by']
@@ -951,6 +1038,49 @@ class ReportEngine
         $rows = [];
 
         switch ($subType) {
+            case 'in_progress_leads':
+                $columns = [
+                    ['key' => 'app_uid', 'label' => 'App ID', 'type' => 'text'],
+                    ['key' => 'progress_state', 'label' => 'Progress State', 'type' => 'text'],
+                    ['key' => 'status', 'label' => 'Current Stage', 'type' => 'text'],
+                    ['key' => 'campaign_title', 'label' => 'Campaign', 'type' => 'text'],
+                    ['key' => 'agent_code', 'label' => 'Agent Code', 'type' => 'text'],
+                    ['key' => 'agent_name', 'label' => 'Agent Name', 'type' => 'text'],
+                    ['key' => 'manager_name', 'label' => 'Manager', 'type' => 'text'],
+                    ['key' => 'customer_name', 'label' => 'Customer', 'type' => 'text'],
+                    ['key' => 'chat_count', 'label' => 'Chat Msgs', 'type' => 'int'],
+                    ['key' => 'pending_otp_count', 'label' => 'Pending OTPs', 'type' => 'int'],
+                    ['key' => 'last_activity_at', 'label' => 'Last Activity', 'type' => 'text'],
+                ];
+                $extraWhere = '';
+                $extraParams = [];
+                if ($search !== '') {
+                    $like = '%' . $search . '%';
+                    $extraWhere = ' AND (a.app_uid LIKE ? OR a.customer_name LIKE ? OR c.title LIKE ? OR ag.full_name LIKE ? OR COALESCE(ag.agent_code, "") LIKE ? OR COALESCE(mg.full_name, "") LIKE ? OR a.status LIKE ?)';
+                    array_push($extraParams, $like, $like, $like, $like, $like, $like, $like);
+                }
+                $stmt = $pdo->prepare(
+                    "SELECT a.app_uid, 'In Progress' AS progress_state, a.status,
+                            c.title AS campaign_title,
+                            COALESCE(ag.agent_code, CONCAT('AG', LPAD(ag.id, 4, '0'))) AS agent_code,
+                            ag.full_name AS agent_name,
+                            COALESCE(mg.full_name, 'Unassigned') AS manager_name,
+                            a.customer_name,
+                            (SELECT COUNT(*) FROM application_notes an WHERE an.application_id = a.id AND an.is_internal = 0 AND an.message_type IN ('text','document')) AS chat_count,
+                            (SELECT COUNT(*) FROM application_otp_requests r WHERE r.application_id = a.id AND r.status = 'pending') AS pending_otp_count,
+                            GREATEST(COALESCE((SELECT MAX(an2.created_at) FROM application_notes an2 WHERE an2.application_id = a.id), a.updated_at), a.updated_at) AS last_activity_at
+                     FROM applications a
+                     INNER JOIN campaigns c ON c.id = a.campaign_id
+                     INNER JOIN users ag ON ag.id = a.agent_id
+                     LEFT JOIN users mg ON mg.id = a.assigned_manager_id
+                     WHERE {$inProgA} AND {$appFilter['sql']} {$extraWhere}
+                     ORDER BY last_activity_at DESC, a.id DESC
+                     LIMIT 500"
+                );
+                $stmt->execute(array_merge($appFilter['params'], $extraParams));
+                $rows = $stmt->fetchAll();
+                break;
+
             case 'agent_campaigns':
             case 'campaign_agents':
                 $columns = [
@@ -960,6 +1090,8 @@ class ReportEngine
                     ['key' => 'agent_id', 'label' => 'Agent ID', 'type' => 'int'],
                     ['key' => 'agent_name', 'label' => 'Agent Name', 'type' => 'text'],
                     ['key' => 'total_done', 'label' => 'Total Done', 'type' => 'int'],
+                    ['key' => 'in_progress_count', 'label' => 'In Progress', 'type' => 'int'],
+                    ['key' => 'queued_count', 'label' => 'Queued', 'type' => 'int'],
                     ['key' => 'approved_done', 'label' => 'Approved', 'type' => 'int'],
                     ['key' => 'pending_done', 'label' => 'Pending', 'type' => 'int'],
                     ['key' => 'rejected_count', 'label' => 'Rejected', 'type' => 'int'],
@@ -978,8 +1110,10 @@ class ReportEngine
                             u.id AS agent_id, COALESCE(u.agent_code, CONCAT('AG', LPAD(u.id, 4, '0'))) AS agent_code,
                             u.full_name AS agent_name,
                             COUNT(CASE WHEN a.status != 'Draft' THEN 1 END) AS total_done,
+                            SUM(CASE WHEN {$inProgA} THEN 1 ELSE 0 END) AS in_progress_count,
+                            SUM(CASE WHEN {$queuedA} THEN 1 ELSE 0 END) AS queued_count,
                             SUM(CASE WHEN a.status IN ('Approved','Completed') THEN 1 ELSE 0 END) AS approved_done,
-                            SUM(CASE WHEN a.status IN ('Queued','Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted') THEN 1 ELSE 0 END) AS pending_done,
+                            SUM(CASE WHEN a.status IN ('Queued','Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted','Re-Verify') THEN 1 ELSE 0 END) AS pending_done,
                             SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count,
                             COALESCE(SUM(CASE WHEN a.status IN ('Approved','Completed') THEN a.commission_snapshot ELSE 0 END), 0) AS earned_commission
                      FROM applications a
@@ -1001,6 +1135,8 @@ class ReportEngine
                     ['key' => 'agent_id', 'label' => 'Agent ID', 'type' => 'int'],
                     ['key' => 'agent_name', 'label' => 'Agent Name', 'type' => 'text'],
                     ['key' => 'total_done', 'label' => 'Total Done', 'type' => 'int'],
+                    ['key' => 'in_progress_count', 'label' => 'In Progress', 'type' => 'int'],
+                    ['key' => 'queued_count', 'label' => 'Queued', 'type' => 'int'],
                     ['key' => 'approved_done', 'label' => 'Approved', 'type' => 'int'],
                     ['key' => 'pending_done', 'label' => 'Pending', 'type' => 'int'],
                     ['key' => 'rejected_count', 'label' => 'Rejected', 'type' => 'int'],
@@ -1017,8 +1153,10 @@ class ReportEngine
                             u.id AS agent_id, COALESCE(u.agent_code, CONCAT('AG', LPAD(u.id, 4, '0'))) AS agent_code,
                             u.full_name AS agent_name,
                             COUNT(CASE WHEN a.status != 'Draft' THEN 1 END) AS total_done,
+                            SUM(CASE WHEN {$inProgA} THEN 1 ELSE 0 END) AS in_progress_count,
+                            SUM(CASE WHEN {$queuedA} THEN 1 ELSE 0 END) AS queued_count,
                             SUM(CASE WHEN a.status IN ('Approved','Completed') THEN 1 ELSE 0 END) AS approved_done,
-                            SUM(CASE WHEN a.status IN ('Queued','Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted') THEN 1 ELSE 0 END) AS pending_done,
+                            SUM(CASE WHEN a.status IN ('Queued','Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted','Re-Verify') THEN 1 ELSE 0 END) AS pending_done,
                             SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count
                      FROM applications a
                      INNER JOIN users u ON u.id = a.agent_id
@@ -1036,13 +1174,15 @@ class ReportEngine
             case 'campaign_leads':
                 $columns = [
                     ['key' => 'app_uid', 'label' => 'App ID', 'type' => 'text'],
+                    ['key' => 'progress_state', 'label' => 'Progress State', 'type' => 'text'],
+                    ['key' => 'status', 'label' => 'Current Stage', 'type' => 'text'],
                     ['key' => 'campaign_title', 'label' => 'Campaign', 'type' => 'text'],
                     ['key' => 'agent_code', 'label' => 'Agent Code', 'type' => 'text'],
                     ['key' => 'agent_name', 'label' => 'Agent Name', 'type' => 'text'],
                     ['key' => 'manager_name', 'label' => 'Manager', 'type' => 'text'],
                     ['key' => 'customer_name', 'label' => 'Customer', 'type' => 'text'],
                     ['key' => 'customer_mobile', 'label' => 'Customer Mobile', 'type' => 'text'],
-                    ['key' => 'status', 'label' => 'Status', 'type' => 'text'],
+                    ['key' => 'chat_count', 'label' => 'Chat Msgs', 'type' => 'int'],
                     ['key' => 'commission_snapshot', 'label' => 'Commission', 'type' => 'money'],
                     ['key' => 'created_at', 'label' => 'Submitted At', 'type' => 'text'],
                 ];
@@ -1054,16 +1194,19 @@ class ReportEngine
                     array_push($extraParams, $like, $like, $like, $like, $like, $like, $like, $like);
                 }
                 $stmt = $pdo->prepare(
-                    "SELECT a.app_uid, c.title AS campaign_title,
+                    "SELECT a.app_uid, ({$progressCase}) AS progress_state, a.status,
+                            c.title AS campaign_title,
                             COALESCE(ag.agent_code, CONCAT('AG', LPAD(ag.id, 4, '0'))) AS agent_code,
                             ag.full_name AS agent_name, COALESCE(mg.full_name, 'Unassigned') AS manager_name,
-                            a.customer_name, a.customer_mobile, a.status, a.commission_snapshot, a.created_at
+                            a.customer_name, a.customer_mobile,
+                            (SELECT COUNT(*) FROM application_notes an WHERE an.application_id = a.id AND an.is_internal = 0 AND an.message_type IN ('text','document')) AS chat_count,
+                            a.commission_snapshot, a.created_at
                      FROM applications a
                      INNER JOIN campaigns c ON c.id = a.campaign_id
                      INNER JOIN users ag ON ag.id = a.agent_id
                      LEFT JOIN users mg ON mg.id = a.assigned_manager_id
                      WHERE {$appFilter['sql']} {$extraWhere}
-                     ORDER BY a.id DESC
+                     ORDER BY ({$inProgA}) DESC, a.id DESC
                      LIMIT 500"
                 );
                 $stmt->execute(array_merge($appFilter['params'], $extraParams));
@@ -1230,7 +1373,8 @@ class ReportEngine
 
             case 'overall_status':
                 $columns = [
-                    ['key' => 'status', 'label' => 'Lead Status', 'type' => 'text'],
+                    ['key' => 'progress_state', 'label' => 'Progress State', 'type' => 'text'],
+                    ['key' => 'status', 'label' => 'System Status', 'type' => 'text'],
                     ['key' => 'total_count', 'label' => 'Total Leads', 'type' => 'int'],
                     ['key' => 'share_pct', 'label' => 'Share %', 'type' => 'percent'],
                     ['key' => 'unique_agents', 'label' => 'Unique Agents', 'type' => 'int'],
@@ -1240,17 +1384,19 @@ class ReportEngine
                 $extraWhere = '';
                 $extraParams = [];
                 if ($search !== '') {
-                    $extraWhere = ' AND a.status LIKE ?';
+                    $extraWhere = " AND (a.status LIKE ? OR ({$progressCase}) LIKE ?)";
+                    $extraParams[] = '%' . $search . '%';
                     $extraParams[] = '%' . $search . '%';
                 }
                 $stmt = $pdo->prepare(
-                    "SELECT a.status, COUNT(*) AS total_count,
+                    "SELECT ({$progressCase}) AS progress_state,
+                            a.status, COUNT(*) AS total_count,
                             COUNT(DISTINCT a.agent_id) AS unique_agents,
                             COUNT(DISTINCT a.campaign_id) AS unique_campaigns,
                             COALESCE(SUM(a.commission_snapshot), 0) AS commission_value
                      FROM applications a
                      WHERE {$appFilter['sql']} {$extraWhere}
-                     GROUP BY a.status
+                     GROUP BY progress_state, a.status
                      ORDER BY total_count DESC"
                 );
                 $stmt->execute(array_merge($appFilter['params'], $extraParams));
@@ -1267,6 +1413,8 @@ class ReportEngine
                 $columns = [
                     ['key' => 'hour_slot', 'label' => 'Hour Slot', 'type' => 'text'],
                     ['key' => 'total_done', 'label' => 'Total Done', 'type' => 'int'],
+                    ['key' => 'in_progress_count', 'label' => 'In Progress', 'type' => 'int'],
+                    ['key' => 'queued_count', 'label' => 'Queued', 'type' => 'int'],
                     ['key' => 'approved_done', 'label' => 'Approved', 'type' => 'int'],
                     ['key' => 'pending_done', 'label' => 'Pending', 'type' => 'int'],
                     ['key' => 'rejected_count', 'label' => 'Rejected', 'type' => 'int'],
@@ -1275,8 +1423,10 @@ class ReportEngine
                 $stmt = $pdo->prepare(
                     "SELECT DATE_FORMAT(a.created_at, '%H:00') AS hour_slot,
                             COUNT(CASE WHEN a.status != 'Draft' THEN 1 END) AS total_done,
+                            SUM(CASE WHEN {$inProgA} THEN 1 ELSE 0 END) AS in_progress_count,
+                            SUM(CASE WHEN {$queuedA} THEN 1 ELSE 0 END) AS queued_count,
                             SUM(CASE WHEN a.status IN ('Approved','Completed') THEN 1 ELSE 0 END) AS approved_done,
-                            SUM(CASE WHEN a.status IN ('Queued','Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted') THEN 1 ELSE 0 END) AS pending_done,
+                            SUM(CASE WHEN a.status IN ('Queued','Assigned','Processing','OTP Required','Documents Required','Processing Completed','Pending Admin Review','Verification Pending','Verification Successful','In Review','New','Submitted','Re-Verify') THEN 1 ELSE 0 END) AS pending_done,
                             SUM(CASE WHEN a.status = 'Rejected' THEN 1 ELSE 0 END) AS rejected_count,
                             COUNT(DISTINCT a.agent_id) AS active_agents
                      FROM applications a
@@ -1299,6 +1449,8 @@ class ReportEngine
                     ['key' => 'category', 'label' => 'Category', 'type' => 'text'],
                     ['key' => 'status', 'label' => 'Status', 'type' => 'text'],
                     ['key' => 'total_done', 'label' => 'Total Done', 'type' => 'int'],
+                    ['key' => 'in_progress_count', 'label' => 'In Progress', 'type' => 'int'],
+                    ['key' => 'queued_count', 'label' => 'Queued', 'type' => 'int'],
                     ['key' => 'approved_done', 'label' => 'Approved', 'type' => 'int'],
                     ['key' => 'pending_done', 'label' => 'Pending', 'type' => 'int'],
                     ['key' => 'rejected_count', 'label' => 'Rejected', 'type' => 'int'],
@@ -1494,6 +1646,8 @@ class ReportEngine
                 'email'               => ['Email', 'text'],
                 'status'              => ['Account Status', 'text'],
                 'total_done'          => ['Total Done', 'int'],
+                'in_progress_count'   => ['In Progress', 'int'],
+                'queued_count'        => ['Queued', 'int'],
                 'approved_done'       => ['Approved Done', 'int'],
                 'pending_done'        => ['Pending Done', 'int'],
                 'rejected_count'      => ['Rejected', 'int'],
@@ -1520,6 +1674,7 @@ class ReportEngine
                 'mobile'               => ['Mobile', 'text'],
                 'email'                => ['Email', 'text'],
                 'availability_status'  => ['Availability', 'text'],
+                'in_progress_count'    => ['In Progress', 'int'],
                 'active_assigned'      => ['Active Assigned', 'int'],
                 'total_handled'        => ['Total Handled', 'int'],
                 'completed_done'       => ['Completed Done', 'int'],
@@ -1547,9 +1702,10 @@ class ReportEngine
                 'category'          => ['Category', 'text'],
                 'status'            => ['Status', 'text'],
                 'total_done'        => ['Total Done', 'int'],
+                'in_progress_count' => ['In Progress', 'int'],
+                'queued_count'      => ['Queued', 'int'],
                 'approved_done'     => ['Approved Done', 'int'],
                 'pending_done'      => ['Pending Done', 'int'],
-                'queued_count'      => ['Queued', 'int'],
                 'rejected_count'    => ['Rejected', 'int'],
                 'reviews_count'     => ['Reviews Count', 'int'],
                 'avg_rating'        => ['Avg Rating (1-5)', 'text'],
@@ -1565,9 +1721,10 @@ class ReportEngine
             default => [
                 'period_label'        => ['Date / Time Period', 'text'],
                 'total_done'          => ['Total Done', 'int'],
+                'in_progress_count'   => ['In Progress', 'int'],
+                'queued_count'        => ['Queued', 'int'],
                 'approved_done'       => ['Approved Done', 'int'],
                 'pending_done'        => ['Pending Done', 'int'],
-                'queued_count'        => ['Queued', 'int'],
                 'rejected_count'      => ['Rejected', 'int'],
                 'commission_credited' => ['Commission Earned', 'money'],
                 'approval_rate'       => ['Approval Rate %', 'percent'],
@@ -1643,6 +1800,8 @@ class ReportEngine
             'summary'  => [
                 ['Records', (int) ($s['entities'] ?? count($rows))],
                 ['Total Done', (int) ($s['total_done'] ?? 0)],
+                ['In Progress', (int) ($s['in_progress_count'] ?? 0)],
+                ['Queued', (int) ($s['queued_count'] ?? 0)],
                 ['Approved', (int) ($s['approved_done'] ?? 0)],
                 ['Pending', (int) ($s['pending_done'] ?? 0)],
                 ['Rejected', (int) ($s['rejected_count'] ?? 0)],

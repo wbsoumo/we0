@@ -259,7 +259,8 @@ window.PulseFlow = (function ($) {
             'public': 'pf-pill-green',
 
             'Assigned': 'pf-pill-indigo',
-            'Processing': 'pf-pill-indigo',
+            'Processing': 'pf-pill-teal',
+            'In Progress': 'pf-pill-teal',
 
             'Queued': 'pf-pill-sky',
             'Submitted': 'pf-pill-sky',

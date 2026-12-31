@@ -585,7 +585,7 @@ $(function () {
     function initPfSelect2($el, placeholder) {
         if (!$el || !$el.length || typeof $el.select2 !== 'function') return;
         if ($el.hasClass('select2-hidden-accessible')) {
-            try { $el.select2('destroy'); } catch (_) {}
+            try { $el.select2('destroy'); } catch (_) { }
         }
         $el.select2({
             theme: 'bootstrap4',
@@ -1156,7 +1156,7 @@ $(function () {
                     $sel.append(`<option value="${id}">${PF.esc(name)}${m.mobile ? ' (' + PF.esc(m.mobile) + ')' : ''}</option>`);
                 });
                 if ($sel.hasClass('select2-hidden-accessible')) {
-                    try { $sel.select2('destroy'); } catch (_) {}
+                    try { $sel.select2('destroy'); } catch (_) { }
                 }
                 if (typeof $sel.select2 === 'function') {
                     $sel.select2({
@@ -2676,6 +2676,8 @@ $(function () {
             { key: 'email', label: 'Email', def: false, fmt: r => PF.esc(r.email || '-'), raw: r => r.email || '' },
             { key: 'status', label: 'Account Status', def: true, fmt: r => PF.statusBadge(r.status), raw: r => r.status },
             { key: 'total_done', label: 'Total Done', def: true, fmt: r => `<strong>${r.total_done}</strong>`, raw: r => r.total_done },
+            { key: 'in_progress_count', label: 'In Progress', def: true, fmt: r => Number(r.in_progress_count || 0) > 0 ? `<span class="badge pf-pill-teal font-weight-bold"><i class="fas fa-spinner fa-spin mr-1"></i>${r.in_progress_count}</span>` : '<span class="text-muted">0</span>', raw: r => r.in_progress_count || 0 },
+            { key: 'queued_count', label: 'Queued', def: true, fmt: r => `<span class="text-info font-weight-bold">${r.queued_count || 0}</span>`, raw: r => r.queued_count || 0 },
             { key: 'approved_done', label: 'Approved Done', def: true, fmt: r => `<span class="text-success font-weight-bold">${r.approved_done}</span>`, raw: r => r.approved_done },
             { key: 'pending_done', label: 'Pending Done', def: true, fmt: r => `<span class="text-warning font-weight-bold">${r.pending_done}</span>`, raw: r => r.pending_done },
             { key: 'rejected_count', label: 'Rejected', def: true, fmt: r => `<span class="text-danger font-weight-bold">${r.rejected_count}</span>`, raw: r => r.rejected_count },
@@ -2702,6 +2704,7 @@ $(function () {
             { key: 'mobile', label: 'Mobile', def: false, fmt: r => `<span class="mono">${PF.esc(r.mobile)}</span>`, raw: r => r.mobile },
             { key: 'email', label: 'Email', def: false, fmt: r => PF.esc(r.email || '-'), raw: r => r.email || '' },
             { key: 'availability_status', label: 'Availability', def: true, fmt: r => PF.statusBadge(r.availability_status || 'offline'), raw: r => r.availability_status },
+            { key: 'in_progress_count', label: 'In Progress', def: true, fmt: r => Number(r.in_progress_count || 0) > 0 ? `<span class="badge pf-pill-teal font-weight-bold"><i class="fas fa-spinner fa-spin mr-1"></i>${r.in_progress_count}</span>` : '<span class="text-muted">0</span>', raw: r => r.in_progress_count || 0 },
             { key: 'active_assigned', label: 'Active Assigned', def: true, fmt: r => `${r.active_assigned} / ${r.max_active_leads}`, raw: r => r.active_assigned },
             { key: 'total_handled', label: 'Total Handled', def: true, fmt: r => `<strong>${r.total_handled}</strong>`, raw: r => r.total_handled },
             { key: 'completed_done', label: 'Completed Done', def: true, fmt: r => `<span class="text-primary font-weight-bold">${r.completed_done}</span>`, raw: r => r.completed_done },
@@ -2726,9 +2729,10 @@ $(function () {
         overall: [
             { key: 'period_label', label: 'Date / Time Period', def: true, fmt: r => `<span class="mono font-weight-bold">${PF.esc(r.period_label || '-')}</span>`, raw: r => r.period_label },
             { key: 'total_done', label: 'Total Done', def: true, fmt: r => `<strong>${r.total_done}</strong>`, raw: r => r.total_done },
+            { key: 'in_progress_count', label: 'In Progress', def: true, fmt: r => Number(r.in_progress_count || 0) > 0 ? `<span class="badge pf-pill-teal font-weight-bold"><i class="fas fa-spinner fa-spin mr-1"></i>${r.in_progress_count}</span>` : '<span class="text-muted">0</span>', raw: r => r.in_progress_count || 0 },
+            { key: 'queued_count', label: 'Queued', def: true, fmt: r => r.queued_count, raw: r => r.queued_count },
             { key: 'approved_done', label: 'Approved Done', def: true, fmt: r => `<span class="text-success font-weight-bold">${r.approved_done}</span>`, raw: r => r.approved_done },
             { key: 'pending_done', label: 'Pending Done', def: true, fmt: r => `<span class="text-warning font-weight-bold">${r.pending_done}</span>`, raw: r => r.pending_done },
-            { key: 'queued_count', label: 'Queued', def: true, fmt: r => r.queued_count, raw: r => r.queued_count },
             { key: 'rejected_count', label: 'Rejected', def: true, fmt: r => `<span class="text-danger font-weight-bold">${r.rejected_count}</span>`, raw: r => r.rejected_count },
             { key: 'commission_credited', label: 'Commission Earned', def: true, fmt: r => `<strong>${PF.money(r.commission_credited)}</strong>`, raw: r => r.commission_credited },
             { key: 'approval_rate', label: 'Approval Rate %', def: false, fmt: r => `${r.approval_rate}%`, raw: r => r.approval_rate + '%' },
@@ -2743,9 +2747,10 @@ $(function () {
             { key: 'category', label: 'Category', def: true, fmt: r => PF.esc(r.category), raw: r => r.category },
             { key: 'status', label: 'Status', def: true, fmt: r => PF.statusBadge(r.status), raw: r => r.status },
             { key: 'total_done', label: 'Total Done', def: true, fmt: r => `<strong>${r.total_done}</strong>`, raw: r => r.total_done },
+            { key: 'in_progress_count', label: 'In Progress', def: true, fmt: r => Number(r.in_progress_count || 0) > 0 ? `<span class="badge pf-pill-teal font-weight-bold"><i class="fas fa-spinner fa-spin mr-1"></i>${r.in_progress_count}</span>` : '<span class="text-muted">0</span>', raw: r => r.in_progress_count || 0 },
+            { key: 'queued_count', label: 'Queued', def: true, fmt: r => r.queued_count, raw: r => r.queued_count },
             { key: 'approved_done', label: 'Approved Done', def: true, fmt: r => `<span class="text-success font-weight-bold">${r.approved_done}</span>`, raw: r => r.approved_done },
             { key: 'pending_done', label: 'Pending Done', def: true, fmt: r => `<span class="text-warning font-weight-bold">${r.pending_done}</span>`, raw: r => r.pending_done },
-            { key: 'queued_count', label: 'Queued', def: true, fmt: r => r.queued_count, raw: r => r.queued_count },
             { key: 'rejected_count', label: 'Rejected', def: true, fmt: r => `<span class="text-danger font-weight-bold">${r.rejected_count}</span>`, raw: r => r.rejected_count },
             { key: 'visibility', label: 'Visibility', def: false, fmt: r => PF.statusBadge(r.visibility), raw: r => r.visibility },
             { key: 'commission_amount', label: 'Commission / Lead', def: false, fmt: r => PF.money(r.commission_amount), raw: r => r.commission_amount },
@@ -2807,6 +2812,7 @@ $(function () {
 
     const SUB_REPORT_CATALOG = {
         agents: [
+            { key: 'in_progress_leads', label: 'Live In-Progress Leads', icon: 'fas fa-spinner' },
             { key: 'agent_campaigns', label: 'Campaign-wise Breakdown', icon: 'fas fa-bullhorn' },
             { key: 'agent_timeline', label: 'Date / Time-wise Activity', icon: 'fas fa-calendar-alt' },
             { key: 'agent_leads', label: 'Lead Submissions Log', icon: 'fas fa-list-alt' },
@@ -2814,6 +2820,7 @@ $(function () {
             { key: 'reviews_log', label: 'Ratings & Survey Feedback', icon: 'fas fa-star' }
         ],
         managers: [
+            { key: 'in_progress_leads', label: 'Live In-Progress Leads', icon: 'fas fa-spinner' },
             { key: 'manager_campaigns', label: 'Campaign-wise Workload', icon: 'fas fa-bullhorn' },
             { key: 'manager_targets', label: 'Daily & Monthly Targets', icon: 'fas fa-bullseye' },
             { key: 'manager_otp', label: 'OTP Verification Activity', icon: 'fas fa-key' },
@@ -2821,6 +2828,7 @@ $(function () {
             { key: 'reviews_log', label: 'Ratings & Survey Feedback', icon: 'fas fa-star' }
         ],
         overall: [
+            { key: 'in_progress_leads', label: 'Live In-Progress Leads', icon: 'fas fa-spinner' },
             { key: 'overall_status', label: 'Status Funnel Breakdown', icon: 'fas fa-filter' },
             { key: 'overall_hourly', label: 'Hourly Time-Slot Traffic', icon: 'fas fa-clock' },
             { key: 'overall_campaigns', label: 'Campaign Performance Summary', icon: 'fas fa-chart-line' },
@@ -2828,6 +2836,7 @@ $(function () {
             { key: 'reviews_log', label: 'Ratings & Survey Feedback', icon: 'fas fa-star' }
         ],
         campaigns: [
+            { key: 'in_progress_leads', label: 'Live In-Progress Leads', icon: 'fas fa-spinner' },
             { key: 'campaign_agents', label: 'Agent-wise Breakdown', icon: 'fas fa-users' },
             { key: 'campaign_timeline', label: 'Date & Time-wise Trend', icon: 'fas fa-calendar-alt' },
             { key: 'campaign_access', label: 'Access & Offer Requests', icon: 'fas fa-user-check' },
@@ -2917,8 +2926,18 @@ $(function () {
 
     function formatSubCell(col, row) {
         const val = row[col.key];
-        if (col.key === 'status' || col.key === 'access_status' || col.key === 'availability_status') {
+        if (col.key === 'status' || col.key === 'access_status' || col.key === 'availability_status' || col.key === 'progress_state') {
             return PF.statusBadge(val || '-');
+        }
+        if (col.key === 'in_progress_count') {
+            return Number(val || 0) > 0
+                ? `<span class="badge pf-pill-teal font-weight-bold"><i class="fas fa-spinner fa-spin mr-1"></i>${PF.esc(val)}</span>`
+                : '<span class="text-muted">0</span>';
+        }
+        if (col.key === 'chat_count') {
+            return Number(val || 0) > 0
+                ? `<span class="badge pf-pill-indigo"><i class="fas fa-comments mr-1"></i>${PF.esc(val)}</span>`
+                : '<span class="text-muted">0</span>';
         }
         if (col.type === 'money') {
             return `<span class="font-weight-bold">${PF.money(val)}</span>`;
@@ -2977,8 +2996,9 @@ $(function () {
         const cards = [
             [entityLabel, s.entities ?? rows.length, 'text-dark'],
             ['Total Done', s.total_done ?? 0, 'text-primary'],
+            ['In Progress', s.in_progress_count ?? 0, 'text-info'],
+            ['Queued', s.queued_count ?? 0, 'text-secondary'],
             ['Approved Done', s.approved_done ?? 0, 'text-success'],
-            ['Pending Done', s.pending_done ?? 0, 'text-warning'],
             ['Rejected', s.rejected_count ?? 0, 'text-danger']
         ];
         $('#repSummaryRow').html(cards.map(([lbl, val, cls]) => `
@@ -3290,7 +3310,7 @@ $(function () {
                     <td>${PF.esc(l.campaign_title)}</td>
                     <td>${PF.esc(l.customer_name)} (${PF.esc(l.customer_mobile)})</td>
                     <td>${PF.esc(l.manager_name || 'Unassigned')}</td>
-                    <td>${PF.statusBadge(l.status)}</td>
+                    <td>${PF.statusBadge(l.progress_state || l.status)} <small class="text-muted ml-1">(${PF.esc(l.status)})</small></td>
                     <td class="text-muted">${PF.esc(l.created_at)}</td>
                 </tr>`).join('') || '<tr><td colspan="6" class="text-center text-muted py-2">No leads found for active filters.</td></tr>';
 

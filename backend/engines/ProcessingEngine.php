@@ -1093,6 +1093,31 @@ class ProcessingEngine
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
         )->execute([$appId, (int) $user['id'], $isInternal ? 1 : 0, $msgType, $clean, $docId, $attName, $attMime]);
 
+        // Initiating non-internal chat by manager guarantees the application moves to Processing (In Progress)
+        if (
+            !$isInternal
+            && $user['role_slug'] === 'backend_manager'
+            && in_array((string) $app['status'], ['New', 'Submitted', 'Queued', 'Assigned', 'Re-Verify'], true)
+        ) {
+            $fromStatus = (string) $app['status'];
+            $ttl = max(60, (int) env('APPLICATION_LOCK_TTL_SECONDS', '300'));
+            $mgrId = (int) $user['id'];
+            $pdo->prepare(
+                "UPDATE applications
+                 SET status = 'Processing',
+                     assigned_manager_id = COALESCE(assigned_manager_id, ?),
+                     assigned_at = COALESCE(assigned_at, NOW()),
+                     lock_expires_at = DATE_ADD(NOW(), INTERVAL {$ttl} SECOND),
+                     lock_version = lock_version + 1
+                 WHERE id = ? AND status IN ('New','Submitted','Queued','Assigned','Re-Verify')"
+            )->execute([$mgrId, $appId]);
+
+            $pdo->prepare(
+                'INSERT INTO application_status_history (application_id, from_status, to_status, changed_by, note)
+                 VALUES (?, ?, "Processing", ?, ?)'
+            )->execute([$appId, $fromStatus, $mgrId, 'Chat initiated by manager; application in progress']);
+        }
+
         if (!$isInternal) {
             $chatLink = 'pulseflow://application/' . $appId . '/chat';
             $preview = mb_substr($clean, 0, 140, 'UTF-8');

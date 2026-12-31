@@ -632,6 +632,7 @@ body.saas-bg {
 }
 
 .pf-pill-green { background: #dcfce7; color: #166534; border-color: #86efac; }
+.pf-pill-teal { background: #ccfbf1; color: #0f766e; border-color: #5eead4; }
 .pf-pill-indigo { background: #e0e7ff; color: #3730a3; border-color: #a5b4fc; }
 .pf-pill-sky { background: #e0f2fe; color: #075985; border-color: #7dd3fc; }
 .pf-pill-amber { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
