@@ -526,11 +526,13 @@ class ProcessingEngine
                 )->execute([$appId, $fromStatus, $uid, $histMsg]);
 
                 self::addSystemChatNote($pdo, $appId, $uid, ($fromStatus === 'Re-Verify' ? 'Re-verification session started by ' : 'Processing session started by ') . ($user['full_name'] ?? 'Manager') . '.');
+                $mgrDisp = (string) ($user['full_name'] ?? 'Manager');
+                $custDisp = (string) ($app['customer_name'] ?? 'Customer');
                 NotificationEngine::notifyUser(
                     (int) $app['agent_id'],
                     'processing_started',
-                    ($fromStatus === 'Re-Verify' ? 'Re-Verification Started: ' : 'Processing Started: ') . $app['app_uid'],
-                    ($user['full_name'] ?? 'Manager') . ' started working on your lead.',
+                    ($fromStatus === 'Re-Verify' ? '🟢 LIVE RE-VERIFY · ' : '🟢 LIVE NOW · ') . $mgrDisp . ' Started Session',
+                    $custDisp . ' (' . $app['app_uid'] . ') desk is open — tap now to join live chat!',
                     'application',
                     $appId,
                     'pulseflow://application/' . $appId . '/chat'
@@ -671,16 +673,18 @@ class ProcessingEngine
             );
 
             $deepLink = 'pulseflow://application/' . $appId . '/chat';
+            $mgrDisp = (string) ($manager['full_name'] ?? 'Manager');
+            $custDisp = (string) ($app['customer_name'] ?? 'Customer');
             if ($toStatus === 'Processing') {
-                NotificationEngine::notifyUser((int) $app['agent_id'], 'processing_started', 'Processing Started: ' . $app['app_uid'], 'Your application is now being processed.', 'application', $appId, $deepLink);
+                NotificationEngine::notifyUser((int) $app['agent_id'], 'processing_started', '🟢 LIVE NOW · ' . $mgrDisp . ' Started Session', $custDisp . ' (' . $app['app_uid'] . ') desk is open — tap now to join live chat!', 'application', $appId, $deepLink);
             } elseif ($toStatus === 'Documents Required') {
-                NotificationEngine::notifyUser((int) $app['agent_id'], 'documents_required', 'Documents Required: ' . $app['app_uid'], $note !== '' ? $note : 'Manager requested updated documents. Tap to re-upload.', 'application', $appId, 'pulseflow://application/' . $appId . '/documents');
+                NotificationEngine::notifyUser((int) $app['agent_id'], 'documents_required', '📄 Quick Fix Needed · Re-upload Docs', ($note !== '' ? $note : 'Manager requested clearer files.') . ' Tap to upload for ' . $custDisp . '.', 'application', $appId, 'pulseflow://application/' . $appId . '/documents');
             } elseif ($toStatus === 'Rejected') {
-                NotificationEngine::notifyUser((int) $app['agent_id'], 'application_rejected', 'Application Rejected: ' . $app['app_uid'], $note !== '' ? $note : 'Application was rejected during processing.', 'application', $appId, $deepLink);
+                NotificationEngine::notifyUser((int) $app['agent_id'], 'application_rejected', '❌ Not Approved · ' . $custDisp, $note !== '' ? $note : 'Lead could not be approved during review.', 'application', $appId, $deepLink);
             } elseif ($toStatus === 'On Hold') {
-                NotificationEngine::notifyUser((int) $app['agent_id'], 'application_on_hold', 'Application On Hold: ' . $app['app_uid'], $note !== '' ? $note : 'Application placed on hold by manager.', 'application', $appId, $deepLink);
+                NotificationEngine::notifyUser((int) $app['agent_id'], 'application_on_hold', '⏸️ Placed On Hold · ' . $custDisp, $note !== '' ? $note : 'Lead placed on hold by manager. Tap for remarks.', 'application', $appId, $deepLink);
             } elseif (in_array($toStatus, ['Pending Admin Review', 'Processing Completed', 'In Review', 'Completed'], true)) {
-                NotificationEngine::notifyRole('super_admin', 'application_review', 'Ready for Review: ' . $app['app_uid'], 'Marked ' . $toStatus . ' by ' . $manager['full_name'], 'application', $appId, $deepLink);
+                NotificationEngine::notifyRole('super_admin', 'application_review', '📋 Ready for Review: ' . $app['app_uid'], 'Marked ' . $toStatus . ' by ' . $mgrDisp, 'application', $appId, $deepLink);
             }
 
             Security::auditLog((int) $manager['id'], 'application.status_' . strtolower(str_replace(' ', '_', $toStatus)), 'application', $appId);
@@ -754,11 +758,12 @@ class ProcessingEngine
 
                 $amtText = number_format((float) $app['commission_snapshot'], 2);
                 self::addSystemChatNote($pdo, $appId, $uid, "Application marked Completed & Credited! Commission ({$amtText}) added to wallet. Submit Review: {$reviewUrl}");
+                $amtWhole = number_format((float) $app['commission_snapshot'], 0);
                 NotificationEngine::notifyUser(
                     (int) $app['agent_id'],
                     'commission_credited',
-                    'Commission Credited: ' . $app['app_uid'],
-                    "Completed & credited {$amtText} to your wallet. Tap to rate your session.",
+                    '🎉 +INR ' . $amtWhole . ' Credited! Happy Earning!',
+                    $app['customer_name'] . ' (' . $app['app_uid'] . ') approved & credited! Tap to rate your session.',
                     'application',
                     $appId,
                     $deepLink
@@ -787,8 +792,8 @@ class ProcessingEngine
                 NotificationEngine::notifyUser(
                     (int) $app['agent_id'],
                     'application_verified',
-                    'Campaign Verified: ' . $app['app_uid'],
-                    'Your lead is Verified and completed. Tap to rate your session.',
+                    '✅ Verified & Completed · ' . $app['customer_name'],
+                    'Lead (' . $app['app_uid'] . ') passed verification! Tap to submit session review.',
                     'application',
                     $appId,
                     $deepLink
@@ -1280,11 +1285,11 @@ class ProcessingEngine
 
             $custName = !empty($perms['can_view_customer']) ? (string) $app['customer_name'] : 'Customer';
             $pushTitle = $seq > 1
-                ? "New OTP #{$seq} Required: {$purpose}"
-                : "OTP Required: {$purpose}";
+                ? "🔐 Action Needed · New OTP #{$seq}: {$purpose}"
+                : "🔐 Action Needed · {$purpose}";
             $pushBody = $seq > 1
-                ? "Manager {$manager['full_name']} sent a NEW {$purpose} request for {$custName} ({$reqUid})."
-                : "Manager {$manager['full_name']} requested {$purpose} for {$custName} ({$reqUid}).";
+                ? "Manager {$manager['full_name']} sent a NEW {$purpose} prompt for {$custName} ({$reqUid}). Tap to enter."
+                : "Manager {$manager['full_name']} requested {$purpose} for {$custName} ({$reqUid}). Tap to submit.";
             NotificationEngine::notifyUser(
                 (int) $app['agent_id'],
                 'otp_requested',
@@ -1465,8 +1470,8 @@ class ProcessingEngine
             NotificationEngine::notifyUser(
                 (int) $app['agent_id'],
                 'otp_wrong',
-                "Incorrect OTP — Re-enter {$purpose}",
-                "Previous {$purpose} ({$req['request_uid']}) was incorrect ({$cleanReason}). Re-enter {$purpose} for {$app['customer_name']}.",
+                "⚠️ Re-enter {$purpose} · Code Didn't Match",
+                "Previous {$purpose} ({$req['request_uid']}) was marked wrong ({$cleanReason}). Tap now to submit a fresh code for {$app['customer_name']}.",
                 'application',
                 $appId,
                 'pulseflow://application/' . $appId . '/otp/' . $newReqId
@@ -1523,8 +1528,8 @@ class ProcessingEngine
             NotificationEngine::notifyUser(
                 (int) $app['agent_id'],
                 'otp_verified',
-                'OTP Verified: ' . $app['app_uid'],
-                "OTP {$req['request_uid']} verified cleanly.",
+                '✅ OTP Verified · ' . $app['customer_name'],
+                "Code {$req['request_uid']} confirmed! Processing is moving forward.",
                 'application',
                 $appId,
                 'pulseflow://application/' . $appId . '/chat'
@@ -1623,13 +1628,16 @@ class ProcessingEngine
                         ? 'Admin approved lead and credited agent balance.'
                         : 'Admin approved lead (no wallet credit).'
                 );
+                $amtApprove = number_format((float) $app['commission_snapshot'], 0);
                 NotificationEngine::notifyUser(
                     (int) $app['agent_id'],
                     'application_approved',
-                    'Application Approved: ' . $app['app_uid'],
                     $creditBalance
-                        ? ('Commission credited: ' . number_format((float) $app['commission_snapshot'], 2))
-                        : 'Approved by Admin.',
+                        ? ('🏆 Approved & +INR ' . $amtApprove . ' Credited!')
+                        : ('🏆 Lead Approved · ' . $app['customer_name']),
+                    $creditBalance
+                        ? ($app['app_uid'] . ' approved by Admin! +INR ' . $amtApprove . ' added to your wallet.')
+                        : ($app['app_uid'] . ' passed final Admin review.'),
                     'application',
                     $appId,
                     $deepLink
@@ -1663,11 +1671,17 @@ class ProcessingEngine
                     'Documents Required' => 'documents_required',
                     default => 'application_in_review',
                 };
+                $evTitle = match ($decision) {
+                    'Documents Required' => '📄 Quick Fix Needed · Re-upload Docs',
+                    'Rejected' => '❌ Not Approved · ' . $app['customer_name'],
+                    'On Hold' => '⏸️ Placed On Hold · ' . $app['customer_name'],
+                    default => '📋 Lead In Review · ' . $app['customer_name'],
+                };
                 NotificationEngine::notifyUser(
                     (int) $app['agent_id'],
                     $evType,
-                    'Application ' . $decision . ': ' . $app['app_uid'],
-                    $cleanNote !== '' ? $cleanNote : ('Status updated to ' . $decision . ' by Admin.'),
+                    $evTitle,
+                    $cleanNote !== '' ? $cleanNote : ('Status updated to ' . $decision . ' by Admin (' . $app['app_uid'] . ').'),
                     'application',
                     $appId,
                     $decision === 'Documents Required' ? ('pulseflow://application/' . $appId . '/documents') : $deepLink

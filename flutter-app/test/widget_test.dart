@@ -1207,4 +1207,50 @@ void main() {
       store.dispose();
     },
   );
+
+  testWidgets(
+    'Processing started triggers LIVE DESK banner with Open Live Chat CTA',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'onboarding_seen': true,
+        'user_id': 101,
+      });
+      final tokenStore = SecureTokenStore(usePlatformStorage: false);
+      await tokenStore.writeToken('live_desk_tok');
+
+      final repo = _TestAgentRepository();
+      repo._notifications.add(
+        const AppNotification(
+          id: 145,
+          eventType: 'processing_started',
+          title: 'LIVE NOW · Manager Started Session',
+          body: 'Riya Chatterjee desk is open — tap now to join live chat!',
+          deepLink: 'pulseflow://application/501/chat',
+          isRead: false,
+          createdAt: 'Just now',
+        ),
+      );
+
+      final store = AgentStore(
+        repositoryOverride: repo,
+        tokenStoreOverride: tokenStore,
+      );
+      await store.bootstrap();
+
+      await tester.pumpWidget(
+        PulseFlowAgentApp(storeOverride: store, skipSplash: true),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(find.text('LIVE DESK'), findsOneWidget);
+      expect(find.text('Open Live Chat'), findsOneWidget);
+
+      await tester.tap(find.text('Skip'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('LIVE DESK'), findsNothing);
+      store.dispose();
+    },
+  );
 }

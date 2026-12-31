@@ -187,6 +187,8 @@ class AgentStore extends ChangeNotifier {
     for (final n in notifications) {
       if (!n.isRead &&
           (n.eventType == 'commission_credited' ||
+              n.eventType == 'withdrawal_paid' ||
+              n.eventType == 'withdrawal_approved' ||
               n.eventType == 'application_verified' ||
               n.eventType == 'application_approved')) {
         idsToMark.add(n.id);
@@ -484,11 +486,13 @@ class AgentStore extends ChangeNotifier {
       final unseenOutcomeIds = <int>[];
       AppNotification? newestOutcome;
 
-      // Show Uber-style bottom alert for newly arrived unread campaign launch/approval
+      // Show Uber-style bottom alert for newly arrived unread live sessions, campaigns, or docs actions
       for (final n in notifications) {
         if (!n.isRead &&
             (n.eventType == 'campaign_published' ||
-                n.eventType == 'campaign_access_approved') &&
+                n.eventType == 'campaign_access_approved' ||
+                n.eventType == 'processing_started' ||
+                n.eventType == 'documents_required') &&
             !_seenBannerNotifIds.contains(n.id)) {
           _seenBannerNotifIds.add(n.id);
           prefsDirty = true;
@@ -510,6 +514,8 @@ class AgentStore extends ChangeNotifier {
         if (!n.isRead &&
             (n.eventType == 'application_verified' ||
                 n.eventType == 'commission_credited' ||
+                n.eventType == 'withdrawal_paid' ||
+                n.eventType == 'withdrawal_approved' ||
                 n.eventType == 'application_approved') &&
             !_seenOutcomeNotifIds.contains(n.id)) {
           _seenOutcomeNotifIds.add(n.id);
@@ -523,11 +529,14 @@ class AgentStore extends ChangeNotifier {
         if (activeOutcomePrompt == null) {
           final isCredited =
               newestOutcome.eventType == 'commission_credited' ||
+              newestOutcome.eventType == 'withdrawal_paid' ||
+              newestOutcome.eventType == 'withdrawal_approved' ||
               newestOutcome.eventType == 'application_approved';
           activeOutcomePrompt = {
             'notif_id': newestOutcome.id,
             'notif_ids': unseenOutcomeIds,
             'type': isCredited ? 'credited' : 'verified',
+            'event_type': newestOutcome.eventType,
             'title': newestOutcome.title,
             'body': newestOutcome.body,
             'deep_link': newestOutcome.deepLink ?? '',

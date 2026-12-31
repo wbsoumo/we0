@@ -693,8 +693,8 @@ class QueueEngine
                 NotificationEngine::notifyUser(
                     (int) $app['agent_id'],
                     'application_assigned',
-                    ($origStatus === 'Re-Verify' ? 'Re-Verify Manager Connected: ' : 'Manager Connected: ') . $app['app_uid'],
-                    $mgr['full_name'] . ' is ready to process ' . $app['customer_name'] . '. Opening chat.',
+                    ($origStatus === 'Re-Verify' ? '🔄 Re-Verify Desk Matched · ' : '⚡ Desk Matched · ') . $app['customer_name'],
+                    $mgr['full_name'] . ' picked up ' . $app['app_uid'] . ' — live session starting shortly.',
                     'application',
                     $appId,
                     'pulseflow://application/' . $appId . '/chat'
@@ -831,8 +831,8 @@ class QueueEngine
             NotificationEngine::notifyUser(
                 (int) $target['agent_id'],
                 'application_assigned',
-                'Application Assigned: ' . $target['app_uid'],
-                'Assigned to manager ' . $manager['full_name'] . ' for processing.',
+                '⚡ Desk Matched · ' . $target['customer_name'],
+                $manager['full_name'] . ' claimed ' . $target['app_uid'] . ' — session starting shortly.',
                 'application',
                 $targetId,
                 'pulseflow://application/' . $targetId

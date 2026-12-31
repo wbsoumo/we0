@@ -377,12 +377,13 @@ class CampaignEngine
             ]);
 
             if ($status === 'published' && $oldStatus !== 'published') {
+                $commFmt = number_format($commission, 0);
                 if ($visibility === 'public') {
                     NotificationEngine::notifyRole(
                         'field_agent',
                         'campaign_published',
-                        'New Campaign Live: ' . $title,
-                        'Tap to fill form • Commission: ' . number_format($commission, 2),
+                        '🚀 Live Offer · Earn INR ' . $commFmt . '/Lead',
+                        $title . ' is LIVE now! Tap to add customer details & earn INR ' . $commFmt . '.',
                         'campaign',
                         $campaignId,
                         'pulseflow://campaign/' . $campaignId . '/form'
@@ -391,8 +392,8 @@ class CampaignEngine
                     NotificationEngine::notifyRole(
                         'field_agent',
                         'campaign_published',
-                        'Apply to Join Campaign: ' . $title,
-                        'Request admin approval • Commission: ' . number_format($commission, 2),
+                        '🚀 Apply Now · Earn INR ' . $commFmt . '/Lead',
+                        'Request access to ' . $title . ' and earn INR ' . $commFmt . ' per approved lead.',
                         'campaign',
                         $campaignId,
                         'pulseflow://campaign/' . $campaignId
@@ -402,8 +403,8 @@ class CampaignEngine
                         NotificationEngine::notifyUser(
                             $agId,
                             'campaign_published',
-                            'Private Campaign Assigned: ' . $title,
-                            'Tap to submit leads • Commission: ' . number_format($commission, 2),
+                            '🚀 Private Offer · Earn INR ' . $commFmt . '/Lead',
+                            'You are approved for ' . $title . '! Tap now to submit your first lead.',
                             'campaign',
                             $campaignId,
                             'pulseflow://campaign/' . $campaignId . '/form'
@@ -647,8 +648,8 @@ class CampaignEngine
             NotificationEngine::notifyUser(
                 $agentId,
                 'campaign_access_approved',
-                'Campaign Approved: ' . $c['title'],
-                'Tap to open customer registration form.',
+                '🚀 Unlocked: ' . $c['title'],
+                'Your access is approved! Tap now to submit your first lead.',
                 'campaign',
                 $campaignId,
                 'pulseflow://campaign/' . $campaignId . '/form'
@@ -978,8 +979,8 @@ class CampaignEngine
                         NotificationEngine::notifyUser(
                             $userId,
                             'campaign_access_approved',
-                            'Campaign Assigned: ' . $cr['title'],
-                            'Tap to submit leads or view campaign details.',
+                            '🚀 Unlocked: ' . $cr['title'],
+                            'Admin assigned you this campaign — tap to submit customer leads!',
                             'campaign',
                             (int) $cr['id'],
                             'pulseflow://campaign/' . $cr['id'] . '/form'

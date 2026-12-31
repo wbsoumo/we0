@@ -741,6 +741,7 @@ class NotificationEngine
             } elseif ($plat === 'web' && $entityType === 'application' && $entityId !== null && $eventType === 'application_chat') {
                 $webUrl = $baseAppUrl . '/session.php?app_id=' . $entityId;
             }
+            $style = self::resolveEventStyle($eventType);
             $rowData = array_filter([
                 'notification_id' => (string) $notifId,
                 'event_type'      => $eventType,
@@ -751,6 +752,11 @@ class NotificationEngine
                 'icon_url'        => $iconUrl,
                 'image_url'       => $imageUrl,
                 'device_platform' => $plat,
+                'channel_id'      => $style['channel_id'],
+                'category'        => $style['category'],
+                'badge_label'     => $style['badge_label'],
+                'cta_label'       => $style['cta_label'],
+                'accent_color'    => $style['accent_color'],
             ], static fn($v): bool => $v !== null && $v !== '');
             $rowDataJson = json_encode($rowData, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
@@ -933,6 +939,111 @@ class NotificationEngine
         return $token;
     }
 
+    /**
+     * Resolve channel routing, badge text, accent color, and CTA button per event type.
+     */
+    public static function resolveEventStyle(string $eventType): array
+    {
+        return match ($eventType) {
+            'commission_credited' => [
+                'channel_id'   => 'pulseflow_rewards_v1',
+                'category'     => 'money',
+                'badge_label'  => 'MONEY CREDITED',
+                'cta_label'    => 'Open Wallet',
+                'accent_color' => '#10B981',
+                'is_high_bell' => true,
+            ],
+            'withdrawal_paid', 'withdrawal_approved' => [
+                'channel_id'   => 'pulseflow_rewards_v1',
+                'category'     => 'money',
+                'badge_label'  => 'PAYOUT SENT',
+                'cta_label'    => 'Open Wallet',
+                'accent_color' => '#10B981',
+                'is_high_bell' => true,
+            ],
+            'application_approved' => [
+                'channel_id'   => 'pulseflow_rewards_v1',
+                'category'     => 'money',
+                'badge_label'  => 'APPROVED',
+                'cta_label'    => 'View Lead',
+                'accent_color' => '#10B981',
+                'is_high_bell' => true,
+            ],
+            'application_verified' => [
+                'channel_id'   => 'pulseflow_rewards_v1',
+                'category'     => 'money',
+                'badge_label'  => 'VERIFIED',
+                'cta_label'    => 'Rate Session',
+                'accent_color' => '#2563EB',
+                'is_high_bell' => true,
+            ],
+            'processing_started' => [
+                'channel_id'   => 'pulseflow_live_session_v1',
+                'category'     => 'live',
+                'badge_label'  => 'LIVE DESK',
+                'cta_label'    => 'Open Live Chat',
+                'accent_color' => '#059669',
+                'is_high_bell' => true,
+            ],
+            'otp_requested' => [
+                'channel_id'   => 'pulseflow_live_session_v1',
+                'category'     => 'live',
+                'badge_label'  => 'OTP NEEDED',
+                'cta_label'    => 'Enter OTP',
+                'accent_color' => '#F59E0B',
+                'is_high_bell' => true,
+            ],
+            'otp_wrong' => [
+                'channel_id'   => 'pulseflow_live_session_v1',
+                'category'     => 'live',
+                'badge_label'  => 'RETRY OTP',
+                'cta_label'    => 'Retry OTP',
+                'accent_color' => '#D97706',
+                'is_high_bell' => true,
+            ],
+            'documents_required' => [
+                'channel_id'   => 'pulseflow_live_session_v1',
+                'category'     => 'action',
+                'badge_label'  => 'FIX DOCS',
+                'cta_label'    => 'Re-Upload Docs',
+                'accent_color' => '#E11D48',
+                'is_high_bell' => true,
+            ],
+            'application_assigned', 'application_reverify' => [
+                'channel_id'   => 'pulseflow_live_session_v1',
+                'category'     => 'live',
+                'badge_label'  => $eventType === 'application_reverify' ? 'RE-VERIFY' : 'MATCHED',
+                'cta_label'    => 'View Queue',
+                'accent_color' => '#0284C7',
+                'is_high_bell' => true,
+            ],
+            'campaign_published', 'campaign_access_approved' => [
+                'channel_id'   => 'pulseflow_live_session_v1',
+                'category'     => 'campaign',
+                'badge_label'  => $eventType === 'campaign_access_approved' ? 'UNLOCKED' : 'LIVE OFFER',
+                'cta_label'    => 'Accept & Start',
+                'accent_color' => '#6366F1',
+                'is_high_bell' => true,
+            ],
+            'application_chat' => [
+                'channel_id'   => 'pulseflow_high_priority',
+                'category'     => 'chat',
+                'badge_label'  => 'CHAT',
+                'cta_label'    => 'Reply',
+                'accent_color' => '#2563EB',
+                'is_high_bell' => false,
+            ],
+            default => [
+                'channel_id'   => 'pulseflow_high_priority',
+                'category'     => 'update',
+                'badge_label'  => 'UPDATE',
+                'cta_label'    => 'Open',
+                'accent_color' => '#475569',
+                'is_high_bell' => false,
+            ],
+        };
+    }
+
     private static function sendFcmV1(
         string $projectId,
         string $accessToken,
@@ -954,16 +1065,8 @@ class NotificationEngine
         $strData['body'] = $body;
 
         $eventType = (string) ($strData['event_type'] ?? '');
-        $isHighBell = in_array($eventType, [
-            'campaign_published',
-            'campaign_access_approved',
-            'otp_requested',
-            'documents_required',
-            'commission_credited',
-            'application_approved',
-            'application_verified',
-            'application_assigned',
-        ], true);
+        $style = self::resolveEventStyle($eventType);
+        $isHighBell = $style['is_high_bell'];
         $bannerImg = trim((string) ($strData['image_url'] ?? ''));
         $iconImg = trim((string) ($strData['icon_url'] ?? ''));
         $pushImg = $bannerImg !== '' ? $bannerImg : ($iconImg !== '' ? $iconImg : null);
@@ -1004,7 +1107,8 @@ class NotificationEngine
         } else {
             $notifBlock = ['title' => $title, 'body' => $body];
             $androidNotif = [
-                'channel_id' => 'pulseflow_high_priority',
+                'channel_id' => $style['channel_id'],
+                'color' => $style['accent_color'],
                 'sound' => 'default',
                 'notification_priority' => 'PRIORITY_HIGH',
             ];

@@ -752,7 +752,9 @@ class _QueueCard extends StatelessWidget {
             app.status == 'Verification Failed'
         ? AppColors.rose
         : (isActionWarn ? AppColors.amber : AppColors.blue);
+    final isLiveDesk = app.hasManagerStarted && !app.isChatClosed;
     return GlassCard(
+      accentColor: isLiveDesk ? AppColors.emerald : null,
       onTap: onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -985,10 +987,20 @@ class _QueueCard extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton.icon(
+                  child: FilledButton.icon(
                     onPressed: onTap,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.emerald,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
                     icon: const Icon(Icons.chat_rounded, size: 17),
-                    label: const Text('Open Chat'),
+                    label: const Text(
+                      'Open Chat',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),

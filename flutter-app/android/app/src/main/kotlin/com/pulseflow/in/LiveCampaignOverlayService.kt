@@ -30,6 +30,15 @@ import android.widget.TextView
 import androidx.core.app.NotificationCompat
 
 class LiveCampaignOverlayService : Service() {
+    data class OverlayStyle(
+        val badgeText: String,
+        val accentHex: String,
+        val ctaText: String,
+        val cardBgHex: String,
+        val borderHex: String,
+        val isReward: Boolean,
+    )
+
     companion object {
         const val ACTION_SHOW = "com.pulseflow.in.ACTION_SHOW_LIVE_OVERLAY"
         const val ACTION_DISMISS = "com.pulseflow.in.ACTION_DISMISS_LIVE_OVERLAY"
@@ -37,9 +46,101 @@ class LiveCampaignOverlayService : Service() {
         const val EXTRA_BODY = "extra_body"
         const val EXTRA_DEEP_LINK = "extra_deep_link"
         const val EXTRA_EVENT_TYPE = "extra_event_type"
-        private const val FGS_CHANNEL_ID = "pulseflow_uber_live_v1"
+        private const val FGS_LIVE_CHANNEL_ID = "pulseflow_live_session_v1"
+        private const val FGS_REWARD_CHANNEL_ID = "pulseflow_rewards_v1"
         private const val NOTIF_ID = 94102
         private const val NOTIF_FALLBACK_ID = 94103
+
+        fun styleForEvent(eventType: String): OverlayStyle = when (eventType) {
+            "processing_started" -> OverlayStyle(
+                badgeText = "LIVE DESK",
+                accentHex = "#059669",
+                ctaText = "Open Live Chat",
+                cardBgHex = "#06281E",
+                borderHex = "#10B981",
+                isReward = false,
+            )
+            "commission_credited" -> OverlayStyle(
+                badgeText = "MONEY CREDITED",
+                accentHex = "#10B981",
+                ctaText = "Open Wallet",
+                cardBgHex = "#062E22",
+                borderHex = "#34D399",
+                isReward = true,
+            )
+            "withdrawal_paid", "withdrawal_approved" -> OverlayStyle(
+                badgeText = "PAYOUT SENT",
+                accentHex = "#10B981",
+                ctaText = "Open Wallet",
+                cardBgHex = "#062E22",
+                borderHex = "#34D399",
+                isReward = true,
+            )
+            "otp_requested" -> OverlayStyle(
+                badgeText = "OTP NEEDED",
+                accentHex = "#F59E0B",
+                ctaText = "Enter OTP",
+                cardBgHex = "#1F1706",
+                borderHex = "#FBBF24",
+                isReward = false,
+            )
+            "otp_wrong" -> OverlayStyle(
+                badgeText = "RETRY OTP",
+                accentHex = "#D97706",
+                ctaText = "Retry OTP",
+                cardBgHex = "#241506",
+                borderHex = "#F59E0B",
+                isReward = false,
+            )
+            "documents_required" -> OverlayStyle(
+                badgeText = "FIX DOCS",
+                accentHex = "#E11D48",
+                ctaText = "Re-Upload Docs",
+                cardBgHex = "#240B14",
+                borderHex = "#FB7185",
+                isReward = false,
+            )
+            "application_verified" -> OverlayStyle(
+                badgeText = "VERIFIED",
+                accentHex = "#2563EB",
+                ctaText = "Rate Session",
+                cardBgHex = "#0B1B34",
+                borderHex = "#60A5FA",
+                isReward = true,
+            )
+            "application_approved" -> OverlayStyle(
+                badgeText = "APPROVED",
+                accentHex = "#10B981",
+                ctaText = "View Lead",
+                cardBgHex = "#062E22",
+                borderHex = "#34D399",
+                isReward = true,
+            )
+            "application_assigned", "application_reverify" -> OverlayStyle(
+                badgeText = if (eventType == "application_reverify") "RE-VERIFY" else "MATCHED",
+                accentHex = "#0284C7",
+                ctaText = "Open Queue",
+                cardBgHex = "#091E32",
+                borderHex = "#38BDF8",
+                isReward = false,
+            )
+            "campaign_published", "campaign_access_approved" -> OverlayStyle(
+                badgeText = if (eventType == "campaign_access_approved") "UNLOCKED" else "LIVE OFFER",
+                accentHex = "#6366F1",
+                ctaText = "Accept & Start",
+                cardBgHex = "#111633",
+                borderHex = "#818CF8",
+                isReward = false,
+            )
+            else -> OverlayStyle(
+                badgeText = "PULSEFLOW ALERT",
+                accentHex = "#2563EB",
+                ctaText = "Open Now",
+                cardBgHex = "#0F172A",
+                borderHex = "#334155",
+                isReward = false,
+            )
+        }
     }
 
     private var windowManager: WindowManager? = null
@@ -60,9 +161,10 @@ class LiveCampaignOverlayService : Service() {
         val body = intent?.getStringExtra(EXTRA_BODY) ?: "Tap Accept & Start to open customer form."
         val deepLink = intent?.getStringExtra(EXTRA_DEEP_LINK) ?: ""
         val eventType = intent?.getStringExtra(EXTRA_EVENT_TYPE) ?: ""
+        val style = styleForEvent(eventType)
 
-        ensureChannel()
-        val notif = buildForegroundNotification(title, body, deepLink, eventType)
+        ensureChannel(style)
+        val notif = buildForegroundNotification(title, body, deepLink, style)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
@@ -74,10 +176,14 @@ class LiveCampaignOverlayService : Service() {
             startForeground(NOTIF_ID, notif)
         }
 
-        playLoudBell()
+        if (style.isReward) {
+            playRewardChime()
+        } else {
+            playLoudBell()
+        }
 
         if (Settings.canDrawOverlays(this)) {
-            showBottomOverlay(title, body, deepLink, eventType)
+            showBottomOverlay(title, body, deepLink, style)
             handler.removeCallbacks(autoDismissRunnable)
             handler.postDelayed(autoDismissRunnable, 45_000L)
         } else {
@@ -90,23 +196,32 @@ class LiveCampaignOverlayService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun ensureChannel() {
+    private fun ensureChannel(style: OverlayStyle) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (mgr.getNotificationChannel(FGS_CHANNEL_ID) == null) {
-                val bellUri = Uri.parse("android.resource://$packageName/${R.raw.pulse_bell}")
+            val targetChannelId = if (style.isReward) FGS_REWARD_CHANNEL_ID else FGS_LIVE_CHANNEL_ID
+            if (mgr.getNotificationChannel(targetChannelId) == null) {
+                val bellUri = if (style.isReward) {
+                    android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+                } else {
+                    Uri.parse("android.resource://$packageName/${R.raw.pulse_bell}")
+                }
                 val ch = NotificationChannel(
-                    FGS_CHANNEL_ID,
-                    "PulseFlow Live Campaign Alerts",
+                    targetChannelId,
+                    if (style.isReward) "PulseFlow Rewards & Payouts" else "PulseFlow Live Sessions & OTP",
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    description = "High-priority alerts when approved campaigns go live."
+                    description = if (style.isReward) {
+                        "Celebratory payout and wallet credit notifications."
+                    } else {
+                        "High-priority alerts when manager starts a session or requests OTP."
+                    }
                     enableVibration(true)
-                    vibrationPattern = longArrayOf(0, 450, 180, 450, 180, 500)
+                    vibrationPattern = if (style.isReward) longArrayOf(0, 120, 70, 220) else longArrayOf(0, 450, 180, 450, 180, 500)
                     setSound(
                         bellUri,
                         AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setUsage(if (style.isReward) AudioAttributes.USAGE_NOTIFICATION_EVENT else AudioAttributes.USAGE_ALARM)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                             .build()
                     )
@@ -116,7 +231,7 @@ class LiveCampaignOverlayService : Service() {
         }
     }
 
-    private fun buildForegroundNotification(title: String, body: String, deepLink: String, eventType: String): android.app.Notification {
+    private fun buildForegroundNotification(title: String, body: String, deepLink: String, style: OverlayStyle): android.app.Notification {
         val acceptIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_DEEP_LINK, deepLink)
@@ -138,30 +253,24 @@ class LiveCampaignOverlayService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val primaryLabel = when (eventType) {
-            "otp_requested" -> "Enter OTP"
-            "documents_required" -> "Re-Upload Docs"
-            "commission_credited" -> "Open Wallet"
-            "campaign_published", "campaign_access_approved" -> "Accept & Start"
-            else -> "Open"
-        }
-
-        return NotificationCompat.Builder(this, FGS_CHANNEL_ID)
+        val targetChannelId = if (style.isReward) FGS_REWARD_CHANNEL_ID else FGS_LIVE_CHANNEL_ID
+        return NotificationCompat.Builder(this, targetChannelId)
             .setSmallIcon(R.mipmap.ic_launcher)
+            .setColor(Color.parseColor(style.accentHex))
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setCategory(if (style.isReward) NotificationCompat.CATEGORY_STATUS else NotificationCompat.CATEGORY_CALL)
             .setAutoCancel(true)
             .setContentIntent(acceptPi)
-            .setFullScreenIntent(acceptPi, true)
-            .addAction(0, primaryLabel, acceptPi)
-            .addAction(0, "Skip", skipPi)
+            .setFullScreenIntent(acceptPi, !style.isReward)
+            .addAction(0, style.ctaText, acceptPi)
+            .addAction(0, "Dismiss", skipPi)
             .build()
     }
 
-    private fun showBottomOverlay(title: String, body: String, deepLink: String, eventType: String) {
+    private fun showBottomOverlay(title: String, body: String, deepLink: String, style: OverlayStyle) {
         removeOverlayView()
         val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         windowManager = wm
@@ -169,22 +278,17 @@ class LiveCampaignOverlayService : Service() {
         val density = resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density).toInt()
 
-        val (badgeText, accentHex, ctaText) = when (eventType) {
-            "otp_requested" -> Triple("OTP REQUIRED", "#F59E0B", "Enter OTP")
-            "documents_required" -> Triple("DOCS REQUIRED", "#E11D48", "Re-Upload Docs")
-            "commission_credited" -> Triple("PAYOUT CREDITED", "#10B981", "Open Wallet")
-            "application_verified", "application_approved" -> Triple("VERIFIED", "#2563EB", "View Lead")
-            "campaign_published", "campaign_access_approved" -> Triple("LIVE NOW", "#10B981", "Accept & Start")
-            else -> Triple("PULSEFLOW ALERT", "#2563EB", "Open Now")
-        }
+        val badgeText = style.badgeText
+        val accentHex = style.accentHex
+        val ctaText = style.ctaText
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#0F172A"))
+                setColor(Color.parseColor(style.cardBgHex))
                 cornerRadius = dp(20).toFloat()
-                setStroke(dp(1), Color.parseColor("#334155"))
+                setStroke(dp(2), Color.parseColor(style.borderHex))
             }
             elevation = dp(12).toFloat()
         }
@@ -312,6 +416,14 @@ class LiveCampaignOverlayService : Service() {
         try {
             wm.addView(container, params)
             overlayView = container
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun playRewardChime() {
+        try {
+            val uri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+            android.media.RingtoneManager.getRingtone(applicationContext, uri)?.play()
         } catch (_: Exception) {
         }
     }

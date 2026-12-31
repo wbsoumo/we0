@@ -139,6 +139,7 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
       _outcomeDialogOpen = true;
       FcmService.instance.playAlertBell();
       WidgetsBinding.instance.addPostFrameCallback((_) async {
+        final evType = prompt['event_type']?.toString() ?? '';
         final ctx = _navigatorKey.currentContext;
         if (ctx != null && ctx.mounted) {
           final isCredited = prompt['type'] == 'credited';
@@ -147,6 +148,7 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
             context: ctx,
             builder: (dCtx) => _CampaignOutcomeDialog(
               isCredited: isCredited,
+              eventType: evType,
               title: (prompt['title'] ?? (isCredited ? 'Commission Credited' : 'Campaign Verified')).toString(),
               subtitle: (prompt['body'] ?? '').toString(),
               application: appRec,
@@ -554,6 +556,9 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
                               title: (banner['title'] ?? 'Campaign Live Now')
                                   .toString(),
                               body: (banner['body'] ?? '').toString(),
+                              eventType: (banner['event_type'] ?? '').toString(),
+                              badgeOverride: banner['badge_label']?.toString(),
+                              ctaOverride: banner['cta_label']?.toString(),
                               iconUrl: banner['icon_url']?.toString(),
                               imageUrl: banner['image_url']?.toString(),
                               onAccept: () {
@@ -583,9 +588,12 @@ class _PulseFlowAgentAppState extends State<PulseFlowAgentApp>
   }
 }
 
-class _UberLiveBannerCard extends StatelessWidget {
+class _UberLiveBannerCard extends StatefulWidget {
   final String title;
   final String body;
+  final String eventType;
+  final String? badgeOverride;
+  final String? ctaOverride;
   final String? iconUrl;
   final String? imageUrl;
   final VoidCallback onAccept;
@@ -594,6 +602,9 @@ class _UberLiveBannerCard extends StatelessWidget {
   const _UberLiveBannerCard({
     required this.title,
     required this.body,
+    this.eventType = '',
+    this.badgeOverride,
+    this.ctaOverride,
     this.iconUrl,
     this.imageUrl,
     required this.onAccept,
@@ -601,11 +612,81 @@ class _UberLiveBannerCard extends StatelessWidget {
   });
 
   @override
+  State<_UberLiveBannerCard> createState() => _UberLiveBannerCardState();
+}
+
+class _UberLiveBannerCardState extends State<_UberLiveBannerCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulseCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 950),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _pulseCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final (
+      String defaultBadge,
+      Color accent,
+      Color bgColor,
+      String defaultCta,
+      IconData ctaIcon,
+    ) = switch (widget.eventType) {
+      'processing_started' => (
+        'LIVE DESK',
+        AppColors.emerald,
+        const Color(0xFF05291E),
+        'Open Live Chat',
+        Icons.chat_rounded,
+      ),
+      'documents_required' => (
+        'DOCS NEEDED',
+        AppColors.rose,
+        const Color(0xFF280B16),
+        'Re-Upload Docs',
+        Icons.upload_file_rounded,
+      ),
+      'otp_wrong' => (
+        'RETRY OTP',
+        AppColors.amber,
+        const Color(0xFF261805),
+        'Retry OTP',
+        Icons.pin_rounded,
+      ),
+      'campaign_access_approved' => (
+        'UNLOCKED',
+        const Color(0xFF6366F1),
+        const Color(0xFF101533),
+        'Accept & Start',
+        Icons.bolt_rounded,
+      ),
+      _ => (
+        'LIVE NOW',
+        AppColors.emerald,
+        const Color(0xFF0F172A),
+        'Accept & Start',
+        Icons.bolt_rounded,
+      ),
+    };
+    final badgeText = (widget.badgeOverride ?? '').trim().isNotEmpty
+        ? widget.badgeOverride!.trim()
+        : defaultBadge;
+    final ctaText = (widget.ctaOverride ?? '').trim().isNotEmpty
+        ? widget.ctaOverride!.trim()
+        : defaultCta;
+
     return Material(
-      elevation: 14,
-      borderRadius: BorderRadius.circular(20),
-      color: const Color(0xFF0F172A),
+      elevation: 16,
+      color: bgColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: accent.withValues(alpha: 0.72), width: 1.5),
+      ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
         child: Column(
@@ -614,39 +695,52 @@ class _UberLiveBannerCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.emerald,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.notifications_active_rounded,
-                        size: 13,
-                        color: Colors.white,
+                AnimatedBuilder(
+                  animation: _pulseCtrl,
+                  builder: (_, _) => Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Color.lerp(
+                        accent,
+                        accent.withValues(alpha: 0.78),
+                        _pulseCtrl.value,
                       ),
-                      SizedBox(width: 5),
-                      Text(
-                        'LIVE NOW',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w800,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(
+                              alpha: 0.55 + (0.45 * _pulseCtrl.value),
+                            ),
+                            shape: BoxShape.circle,
+                          ),
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 5),
+                        Text(
+                          badgeText,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    title,
+                    widget.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -656,12 +750,12 @@ class _UberLiveBannerCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (iconUrl != null && iconUrl!.isNotEmpty) ...[
+                if (widget.iconUrl != null && widget.iconUrl!.isNotEmpty) ...[
                   const SizedBox(width: 8),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(8),
                     child: Image.network(
-                      iconUrl!,
+                      widget.iconUrl!,
                       width: 30,
                       height: 30,
                       fit: BoxFit.cover,
@@ -671,24 +765,24 @@ class _UberLiveBannerCard extends StatelessWidget {
                 ],
               ],
             ),
-            if (body.isNotEmpty) ...[
+            if (widget.body.isNotEmpty) ...[
               const SizedBox(height: 6),
               Text(
-                body,
+                widget.body,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.78),
+                  color: Colors.white.withValues(alpha: 0.84),
                   fontSize: 12.5,
                 ),
               ),
             ],
-            if (imageUrl != null && imageUrl!.isNotEmpty) ...[
+            if (widget.imageUrl != null && widget.imageUrl!.isNotEmpty) ...[
               const SizedBox(height: 8),
               ClipRRect(
                 borderRadius: BorderRadius.circular(10),
                 child: Image.network(
-                  imageUrl!,
+                  widget.imageUrl!,
                   width: double.infinity,
                   height: 110,
                   fit: BoxFit.cover,
@@ -701,7 +795,7 @@ class _UberLiveBannerCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: OutlinedButton(
-                    onPressed: onSkip,
+                    onPressed: widget.onSkip,
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.white70,
                       side: BorderSide(
@@ -718,18 +812,18 @@ class _UberLiveBannerCard extends StatelessWidget {
                 Expanded(
                   flex: 2,
                   child: FilledButton.icon(
-                    onPressed: onAccept,
+                    onPressed: widget.onAccept,
                     style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.emerald,
+                      backgroundColor: accent,
                       foregroundColor: Colors.white,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
                       ),
                     ),
-                    icon: const Icon(Icons.bolt_rounded, size: 18),
-                    label: const Text(
-                      'Accept & Start',
-                      style: TextStyle(fontWeight: FontWeight.w800),
+                    icon: Icon(ctaIcon, size: 18),
+                    label: Text(
+                      ctaText,
+                      style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
                   ),
                 ),
@@ -744,6 +838,7 @@ class _UberLiveBannerCard extends StatelessWidget {
 
 class _CampaignOutcomeDialog extends StatelessWidget {
   final bool isCredited;
+  final String eventType;
   final String title;
   final String subtitle;
   final ApplicationRecord? application;
@@ -752,6 +847,7 @@ class _CampaignOutcomeDialog extends StatelessWidget {
 
   const _CampaignOutcomeDialog({
     required this.isCredited,
+    this.eventType = '',
     required this.title,
     required this.subtitle,
     this.application,
@@ -762,6 +858,10 @@ class _CampaignOutcomeDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = isCredited ? AppColors.emerald : AppColors.blue;
+    final isPayout =
+        eventType == 'commission_credited' ||
+        eventType == 'withdrawal_paid' ||
+        eventType == 'withdrawal_approved';
     return Dialog(
       backgroundColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 22),
@@ -773,25 +873,98 @@ class _CampaignOutcomeDialog extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 56,
-              height: 56,
-              decoration: BoxDecoration(
-                gradient: isCredited
-                    ? AppColors.emeraldGradient
-                    : AppColors.primaryGradient,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Icon(
-                isCredited ? Icons.paid_rounded : Icons.verified_rounded,
-                color: Colors.white,
-                size: 30,
-              ),
+            Stack(
+              alignment: Alignment.center,
+              children: [
+                if (isCredited || isPayout)
+                  Container(
+                    width: 82,
+                    height: 82,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: [
+                          AppColors.emerald.withValues(alpha: 0.24),
+                          AppColors.amber.withValues(alpha: 0.08),
+                          Colors.transparent,
+                        ],
+                      ),
+                    ),
+                  ),
+                Container(
+                  width: 58,
+                  height: 58,
+                  decoration: BoxDecoration(
+                    gradient: isCredited
+                        ? AppColors.emeraldGradient
+                        : AppColors.primaryGradient,
+                    borderRadius: BorderRadius.circular(18),
+                    boxShadow: [
+                      BoxShadow(
+                        color: accent.withValues(alpha: 0.30),
+                        blurRadius: 14,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: Icon(
+                    isCredited
+                        ? Icons.celebration_rounded
+                        : Icons.verified_rounded,
+                    color: Colors.white,
+                    size: 30,
+                  ),
+                ),
+                if (isCredited) ...[
+                  const Positioned(
+                    top: 6,
+                    right: 10,
+                    child: Icon(
+                      Icons.auto_awesome_rounded,
+                      size: 16,
+                      color: AppColors.amber,
+                    ),
+                  ),
+                  const Positioned(
+                    bottom: 8,
+                    left: 8,
+                    child: Icon(
+                      Icons.star_rounded,
+                      size: 14,
+                      color: AppColors.emerald,
+                    ),
+                  ),
+                ],
+              ],
             ),
-            const SizedBox(height: 14),
-            StatusBadge(
-              status: isCredited ? 'Approved' : 'Verification Successful',
-            ),
+            const SizedBox(height: 12),
+            if (isCredited)
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.emerald.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: AppColors.emerald.withValues(alpha: 0.38),
+                  ),
+                ),
+                child: Text(
+                  eventType == 'withdrawal_paid'
+                      ? '💸 PAYOUT COMPLETED'
+                      : '🎉 WALLET REWARD UNLOCKED',
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.emerald,
+                    letterSpacing: 0.4,
+                  ),
+                ),
+              )
+            else
+              const StatusBadge(status: 'Verification Successful'),
             const SizedBox(height: 10),
             Text(
               title,

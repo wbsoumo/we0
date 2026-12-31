@@ -18,7 +18,8 @@ class PulseFlowLiveOverlayReceiver : BroadcastReceiver() {
     companion object {
         private var lastFingerprint: String = ""
         private var lastHandledAtMs: Long = 0L
-        private const val POPUP_CHANNEL_ID = "pulseflow_uber_live_v1"
+        private const val LIVE_CHANNEL_ID = "pulseflow_live_session_v1"
+        private const val REWARDS_CHANNEL_ID = "pulseflow_rewards_v1"
         private const val FALLBACK_POPUP_NOTIF_ID = 94105
     }
 
@@ -91,20 +92,30 @@ class PulseFlowLiveOverlayReceiver : BroadcastReceiver() {
         deepLink: String
     ) {
         val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && mgr.getNotificationChannel(POPUP_CHANNEL_ID) == null) {
-            val bellUri = Uri.parse("android.resource://${context.packageName}/${R.raw.pulse_bell}")
+        val style = LiveCampaignOverlayService.styleForEvent(eventType)
+        val channelId = if (style.isReward) REWARDS_CHANNEL_ID else LIVE_CHANNEL_ID
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && mgr.getNotificationChannel(channelId) == null) {
+            val bellUri = if (style.isReward) {
+                android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+            } else {
+                Uri.parse("android.resource://${context.packageName}/${R.raw.pulse_bell}")
+            }
             val ch = NotificationChannel(
-                POPUP_CHANNEL_ID,
-                "PulseFlow Live Campaign Alerts",
+                channelId,
+                if (style.isReward) "PulseFlow Rewards & Payouts" else "PulseFlow Live Sessions & OTP",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "High-priority pop-up alerts even when PulseFlow is closed."
+                description = if (style.isReward) {
+                    "Happy payout & commission credit alerts."
+                } else {
+                    "High-priority live manager sessions, OTP prompts, and document alerts."
+                }
                 enableVibration(true)
-                vibrationPattern = longArrayOf(0, 450, 180, 450, 180, 500)
+                vibrationPattern = if (style.isReward) longArrayOf(0, 120, 70, 220) else longArrayOf(0, 450, 180, 450, 180, 500)
                 setSound(
                     bellUri,
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setUsage(if (style.isReward) AudioAttributes.USAGE_NOTIFICATION_EVENT else AudioAttributes.USAGE_ALARM)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build()
                 )
@@ -118,34 +129,27 @@ class PulseFlowLiveOverlayReceiver : BroadcastReceiver() {
         }
         val openPi = PendingIntent.getActivity(
             context,
-            FALLBACK_POPUP_NOTIF_ID,
+            FALLBACK_POPUP_NOTIF_ID + eventType.hashCode().and(0xFFF),
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val ctaLabel = when (eventType) {
-            "otp_requested" -> "Enter OTP"
-            "documents_required" -> "Re-Upload Docs"
-            "commission_credited" -> "Open Wallet"
-            "campaign_published", "campaign_access_approved" -> "Accept & Start"
-            else -> "Open"
-        }
-
-        val notif = NotificationCompat.Builder(context, POPUP_CHANNEL_ID)
+        val notif = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
+            .setColor(android.graphics.Color.parseColor(style.accentHex))
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setCategory(if (style.isReward) NotificationCompat.CATEGORY_STATUS else NotificationCompat.CATEGORY_CALL)
             .setDefaults(NotificationCompat.DEFAULT_VIBRATE)
             .setAutoCancel(true)
             .setContentIntent(openPi)
-            .setFullScreenIntent(openPi, true)
-            .addAction(0, ctaLabel, openPi)
+            .setFullScreenIntent(openPi, !style.isReward)
+            .addAction(0, style.ctaText, openPi)
             .build()
 
-        mgr.notify(FALLBACK_POPUP_NOTIF_ID, notif)
+        mgr.notify(FALLBACK_POPUP_NOTIF_ID + (if (style.isReward) 1 else 0), notif)
     }
 
     private fun isAppInForeground(context: Context): Boolean {

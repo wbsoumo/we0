@@ -98,11 +98,12 @@ class WalletEngine
             $adminId,
         ]);
 
+        $amtFormatted = number_format($creditAmount, 0);
         NotificationEngine::notifyUser(
             $agentId,
             'commission_credited',
-            'Commission Credited: ' . number_format($creditAmount, 2),
-            'Credited to your wallet for ' . $app['app_uid'],
+            '🎉 +INR ' . $amtFormatted . ' Credited to Wallet!',
+            'Earned from ' . $app['app_uid'] . ' (' . $app['customer_name'] . '). Balance is ready to withdraw.',
             'wallet',
             $walletId,
             'pulseflow://wallet'
@@ -405,11 +406,22 @@ class WalletEngine
                 $newStatus = 'paid';
             }
 
+            $wAmt = number_format((float) $wr['amount'], 0);
+            $wTitle = match ($newStatus) {
+                'paid' => '💸 Payout Sent! INR ' . $wAmt . ' Transferred',
+                'approved' => '✅ Payout Approved · INR ' . $wAmt,
+                default => '⚠️ Withdrawal Declined · INR ' . $wAmt,
+            };
+            $wBody = match ($newStatus) {
+                'paid' => 'Your withdrawal (' . $wr['request_uid'] . ') is completed.' . ($paymentRef !== '' ? (' Ref: ' . $paymentRef) : ''),
+                'approved' => 'Admin approved ' . $wr['request_uid'] . '. Transfer processing shortly.',
+                default => $wr['request_uid'] . ' was declined' . ($adminNote !== '' ? (': ' . $adminNote) : '. Balance remains in wallet.'),
+            };
             NotificationEngine::notifyUser(
                 (int) $wr['user_id'],
                 'withdrawal_' . $newStatus,
-                'Withdrawal ' . ucfirst($newStatus) . ': ' . $wr['request_uid'],
-                'Amount: ' . number_format((float) $wr['amount'], 2) . ($paymentRef !== '' ? (' • Ref: ' . $paymentRef) : ''),
+                $wTitle,
+                $wBody,
                 'withdrawal',
                 $withdrawalId,
                 'pulseflow://wallet'
