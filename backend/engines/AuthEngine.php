@@ -425,9 +425,9 @@ class AuthEngine
             unset($al);
         }
 
-        // Flush any queued push notifications reliably while managers are active
+        // Schedule queued push flush strictly post-response so heartbeat returns immediately
         if ($user['role_slug'] === 'backend_manager') {
-            NotificationEngine::flushIfPending(10);
+            NotificationEngine::scheduleOutboxFlushIfPending(10);
         }
 
         $latestNotif = null;

@@ -497,6 +497,36 @@ class NotificationEngine
         }
     }
 
+    /**
+     * Checks throttled (once per 10s) whether failed/retried push items are ready,
+     * and schedules flush strictly post-response so GET endpoints return in <200ms.
+     */
+    public static function scheduleOutboxFlushIfPending(int $cooldownSec = 10): void
+    {
+        try {
+            $tsFile = STORAGE_LOGS_DIR . '/.outbox_sched.ts';
+            $last = is_file($tsFile) ? (int) @file_get_contents($tsFile) : 0;
+            if ((time() - $last) < $cooldownSec) {
+                return;
+            }
+            if (!is_dir(STORAGE_LOGS_DIR)) {
+                @mkdir(STORAGE_LOGS_DIR, 0750, true);
+            }
+            @file_put_contents($tsFile, (string) time());
+            $pdo = Database::pdo();
+            $hasPending = $pdo->query(
+                'SELECT 1 FROM notification_outbox
+                 WHERE status = "pending" AND next_retry_at <= NOW() AND attempts < max_attempts
+                 LIMIT 1'
+            )->fetchColumn();
+            if ($hasPending) {
+                self::schedulePostResponseFlush();
+            }
+        } catch (Throwable $e) {
+            error_log('[PulseFlow] Outbox scheduleOutboxFlushIfPending error: ' . $e->getMessage());
+        }
+    }
+
     public static function markReadById(array $user, int $notifId): void
     {
         if ($notifId <= 0) {

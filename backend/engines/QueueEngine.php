@@ -23,7 +23,7 @@ class QueueEngine
             @file_put_contents($tsFile, (string) time());
             self::releaseExpiredLocks($pdo);
             self::autoAssignQueuedApplications(null, false);
-            NotificationEngine::flushIfPending(15);
+            NotificationEngine::scheduleOutboxFlushIfPending(10);
         } finally {
             if ($gotLock) {
                 try {

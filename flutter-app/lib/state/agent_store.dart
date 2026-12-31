@@ -38,6 +38,7 @@ class AgentStore extends ChangeNotifier {
   String? sessionNotice;
   String _lastSyncToken = '';
   DateTime? _lastSlowSyncAt;
+  int _consecutiveSyncFailures = 0;
   String? pendingDeepLink;
   void Function(String deepLink)? onDeepLinkRequested;
   void Function(ApplicationRecord application)? onAutoOpenChatRequested;
@@ -427,22 +428,25 @@ class AgentStore extends ChangeNotifier {
 
     final shouldFetchCatalog = !appsAndNotifsOnly ||
         _lastSlowSyncAt == null ||
-        DateTime.now().difference(_lastSlowSyncAt!).inSeconds >= 30;
+        DateTime.now().difference(_lastSlowSyncAt!).inSeconds >= 60;
     if (shouldFetchCatalog) {
       _lastSlowSyncAt = DateTime.now();
     }
 
-    final cFuture = shouldFetchCatalog ? safeCall(repository.fetchLiveCampaigns) : Future<List<Campaign>?>.value(null);
+    // Pipeline 2-at-a-time cleanly so shared cPanel servers never drop parallel TCP SYNs
     final aFuture = safeCall(repository.fetchApplications);
-    final wFuture = shouldFetchCatalog
-        ? safeCall(repository.fetchWallet)
-        : Future<(WalletSummary, List<WalletTransaction>, List<WithdrawalRequest>)? >.value(null);
     final nFuture = safeCall(repository.fetchNotifications);
-
-    final cRes = await cFuture;
     final aRes = await aFuture;
-    final wRes = await wFuture;
     final nRes = await nFuture;
+
+    List<Campaign>? cRes;
+    (WalletSummary, List<WalletTransaction>, List<WithdrawalRequest>)? wRes;
+    if (shouldFetchCatalog && !unauthorized) {
+      final cFuture = safeCall(repository.fetchLiveCampaigns);
+      final wFuture = safeCall(repository.fetchWallet);
+      cRes = await cFuture;
+      wRes = await wFuture;
+    }
 
     if (unauthorized) {
       // Confirm via /auth/me before ever clearing an authenticated agent session.
@@ -541,7 +545,17 @@ class AgentStore extends ChangeNotifier {
       }
     }
 
-    errorMessage = firstError;
+    final anySuccess = cRes != null || aRes != null || wRes != null || nRes != null;
+    if (anySuccess) {
+      _consecutiveSyncFailures = 0;
+      errorMessage = null;
+    } else if (firstError != null) {
+      _consecutiveSyncFailures++;
+      final hasCachedData = applications.isNotEmpty || campaigns.isNotEmpty;
+      if (!silent || !hasCachedData || _consecutiveSyncFailures >= 2) {
+        errorMessage = firstError;
+      }
+    }
     _updateAdaptiveInterval();
     loading = false;
     _isRefreshing = false;
@@ -686,10 +700,14 @@ class AgentStore extends ChangeNotifier {
     if (!authenticated) return;
     try {
       final res = await repository.fetchLiveQueue();
-      final nextSec = (res['poll_interval'] as num?)?.toInt() ?? 5;
+      final nextSec = (res['poll_interval'] as num?)?.toInt() ?? 6;
       final token = (res['sync_token'] ?? '').toString();
-      if (nextSec != pollIntervalSeconds) {
-        pollIntervalSeconds = nextSec.clamp(3, 15);
+      final hasActiveLead = queuedAndActiveApplications.isNotEmpty;
+      pollIntervalSeconds = hasActiveLead ? nextSec.clamp(5, 12) : 12;
+      _consecutiveSyncFailures = 0;
+      if (errorMessage != null) {
+        errorMessage = null;
+        notifyListeners();
       }
       if (token.isEmpty || token != _lastSyncToken) {
         _lastSyncToken = token;
@@ -699,7 +717,8 @@ class AgentStore extends ChangeNotifier {
   }
 
   void _updateAdaptiveInterval() {
-    pollIntervalSeconds = 6;
+    final hasActiveLead = queuedAndActiveApplications.isNotEmpty;
+    pollIntervalSeconds = hasActiveLead ? 6 : 12;
   }
 
   void setForegroundState(bool inForeground) {

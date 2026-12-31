@@ -22,7 +22,17 @@ class ApiClient {
   final http.Client _client;
 
   ApiClient({this.bearerToken, http.Client? client})
-    : _client = client ?? http.Client();
+    : _client = client ?? _createDefaultClient();
+
+  static http.Client _createDefaultClient() {
+    // Cap concurrent TLS connections per host to avoid tripping cPanel/LiteSpeed
+    // per-IP connection rate limits while keeping Keep-Alive sockets warm.
+    final ioHttp = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 12)
+      ..idleTimeout = const Duration(seconds: 12)
+      ..maxConnectionsPerHost = 2;
+    return IOClient(ioHttp);
+  }
 
   Uri _uri(String path, [Map<String, String>? query]) {
     final cleanPath = path.replaceAll(RegExp(r'^/+'), '');
@@ -64,21 +74,36 @@ class ApiClient {
     String path, {
     Map<String, String>? query,
   }) async {
-    try {
-      final resp = await _client
-          .get(_uri(path, query), headers: _headers())
-          .timeout(const Duration(seconds: 12));
-      return _parse(resp);
-    } on TimeoutException {
-      throw ApiException('Connection timed out. Please try again.', 408);
-    } on SocketException catch (e) {
-      throw ApiException(
-        _socketMessage(e, 'No internet connection. Check your network.'),
-        503,
-      );
-    } on http.ClientException catch (e) {
-      throw ApiException('Network error: ${e.message}', 503);
+    for (var attempt = 1; attempt <= 2; attempt++) {
+      try {
+        final resp = await _client
+            .get(_uri(path, query), headers: _headers())
+            .timeout(const Duration(seconds: 18));
+        return _parse(resp);
+      } on TimeoutException {
+        if (attempt < 2) {
+          await Future<void>.delayed(const Duration(milliseconds: 350));
+          continue;
+        }
+        throw ApiException('Connection timed out. Please try again.', 408);
+      } on SocketException catch (e) {
+        if (attempt < 2) {
+          await Future<void>.delayed(const Duration(milliseconds: 350));
+          continue;
+        }
+        throw ApiException(
+          _socketMessage(e, 'No internet connection. Check your network.'),
+          503,
+        );
+      } on http.ClientException catch (e) {
+        if (attempt < 2) {
+          await Future<void>.delayed(const Duration(milliseconds: 350));
+          continue;
+        }
+        throw ApiException('Network error: ${e.message}', 503);
+      }
     }
+    throw ApiException('Connection timed out. Please try again.', 408);
   }
 
   Future<Uint8List> getBytes(String path) async {
